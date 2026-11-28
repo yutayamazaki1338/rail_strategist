@@ -1,4 +1,4 @@
-# 要件定義書：RAIL STRATEGIST: Signal of Fate（ブラウザ版）
+# 01. 要件定義書：RAIL STRATEGIST: Signal of Fate（ブラウザ版）
 
 - **ステータス**: Draft（アーキテクチャ設計並行レビュー中）
 - **対象スコープ**: 初期リリース（10ルーム / 最大20同時接続・単一ノード前提）

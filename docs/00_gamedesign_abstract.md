@@ -1,4 +1,4 @@
-# 01. 機能要件定義書（Functional Requirements）
+# 00. 機能要件定義書（Functional Requirements）
 
 ## 1. ゲーム概要・勝利条件
 - **ジャンル**: 2社連携型・鉄道運行指令パニックシミュレーション（デジタルボードゲーム）
