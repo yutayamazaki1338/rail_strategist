@@ -30,7 +30,7 @@ export type LineColor = "green" | "blue";
 /** すべての路線カラー（ループ・初期化用）。 */
 export const LINE_COLORS: readonly LineColor[] = ["green", "blue"] as const;
 
-/** 盤面ID（例: "board-2"＝A社・盤面2, "board-3"＝B社・盤面3）。 */
+/** 盤面ID（例: "board-A"＝A社担当エリア, "board-B"＝B社担当エリア）。 */
 export type BoardId = string;
 
 /** ノードID（盤面内で一意）。 */
