@@ -7,8 +7,8 @@ rail_strategist/
 ├── src/
 │   ├── shared/                    # フロント・サーバ共通の型定義・メッセージ定義
 │   │   ├── types/
-│   │   │   ├── board.ts           # 駅・路線・分岐・車庫・港の型
-│   │   │   ├── train.ts           # 列車種別・進行/停止・向きの型
+│   │   │   ├── board.ts           # ブロック・有向エッジ・駅・特殊拠点（車両基地/積み込み基地/終点車庫）の型
+│   │   │   ├── train.ts           # 列車種別・現在位置（ブロック）・路線・運行状態の型
 │   │   │   ├── passenger.ts       # 乗客・山札の型
 │   │   │   └── game.ts            # ターン・フェーズ・要請・減点の型
 │   │   └── messages/
@@ -18,11 +18,11 @@ rail_strategist/
 │   │   ├── mocks/
 │   │   │   └── sampleBoardState.ts# AWS/サーバ不要でUIを動かすためのモックデータ
 │   │   ├── state/
-│   │   │   ├── localActions.ts    # 未確定の列車/車庫/要請操作の状態管理
+│   │   │   ├── localActions.ts    # 未確定の列車操作（移動先選択）/要請の状態管理
 │   │   │   └── timerView.ts       # 残り時間カウントダウン表示用ロジック
 │   │   ├── components/
 │   │   │   ├── BoardCanvas.tsx    # 2D路線図・駅・列車の描画
-│   │   │   ├── TrainControls.tsx  # 進行/停止・分岐・車庫操作UI
+│   │   │   ├── TrainControls.tsx  # 列車ごとの移動先選択（停止・入出庫・直通を含む）UI
 │   │   │   ├── SidebarStatus.tsx  # ターン・減点・カウントダウン・要請UI
 │   │   │   └── CommitBar.tsx      # 「操作確定」ボタンと送信処理
 │   │   └── network/
@@ -30,7 +30,7 @@ rail_strategist/
 │   │
 │   └── server/                    # バックエンド（Node.js / TypeScript + Colyseus）
 │       ├── engine/
-│       │   ├── applyActions.ts    # 操作反映・車庫出し入れ・直通受け渡し
+│       │   ├── applyActions.ts    # 操作反映（ブロック移動）・拠点の入出庫・直通受け渡し
 │       │   ├── evaluatePenalties.ts# 減点判定（定員オーバー・閉塞・王宮停止・貨物未到着）
 │       │   ├── spawnAndAdvance.ts # 山札乗客発生・貨物/王宮カウントダウン・王宮自動進行
 │       │   └── botPolicy.ts       # 簡易Botの行動決定
