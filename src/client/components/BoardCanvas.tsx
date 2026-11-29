@@ -22,6 +22,7 @@ import { DECK_KINDS, PASSENGER_COLORS, getTotalPassengers } from "../../shared/t
 import type { Train } from "../../shared/types/train";
 import { getTrainDirection, isPlayerControllable } from "../../shared/types/train";
 import { createInitialSampleBoardState } from "../mocks/sampleBoardState";
+import { createCoopSampleState, markOpponentReady, pressReady } from "../mocks/mockMatchmaking";
 import type { ResolutionStep, SampleMessage } from "../mocks/resolveSampleTurn";
 import {
   RESOLUTION_STEPS,
@@ -62,8 +63,14 @@ const EDGE_VERB = { advance: "進む", reversal: "引き返す", entry: "入庫"
 const CLOSING_MS = 800;
 const STEP_MS = 1000;
 
-/** 画面の操作フェーズ（モック内の表示用）。 */
-type ScreenPhase = "operation" | "closing" | "resolving" | "finished";
+/**
+ * 画面の操作フェーズ（モック内の表示用）。
+ * ready は協力プレイの Ready 待ち（列車の操作はできない）。ソロプレイは従来どおり ready を使わない。
+ */
+type ScreenPhase = "ready" | "operation" | "closing" | "resolving" | "finished";
+
+/** 盤面を開くモード。solo は従来の運行モック、coop は Ready 待ちから始める協力プレイ（模擬）。 */
+export type BoardMode = "solo" | "coop";
 
 /** 解決演出で強調する対象。 */
 interface ResolutionFx {
@@ -289,16 +296,23 @@ function Rails({ board, layout }: { board: Board; layout: BoardLayout }) {
 // Layer 3：ブロック・拠点
 // ---------------------------------------------------------------------------
 
-function BlockShape({ block, node }: { block: BlockNode; node: NodeLayout }) {
+function BlockShape({ block, node, occupied }: { block: BlockNode; node: NodeLayout; occupied: boolean }) {
   const x = node.cx - node.w / 2;
   const y = node.cy - node.h / 2;
   if (block.location === "station") {
     return (
       <g className={`bc-block bc-block--station bc-block--${block.line}`}>
         <rect x={x} y={y} width={node.w} height={node.h} rx={5} className="bc-block__body" />
-        <text x={x + 3} y={y - 4} className="bc-block__label">
-          {block.line === "green" ? "緑" : "青"}・{block.track === "main" ? "本線" : "待避線"}
-        </text>
+        {/* 列車がいるときは、列車のアイコンと重ならないよう番線名を隠す（ツールチップで確認できる） */}
+        {!occupied && (
+          <text x={x + 3} y={y - 4} className="bc-block__label">
+            {block.line === "green" ? "緑" : "青"}・{block.track === "main" ? "本線" : "待避線"}
+          </text>
+        )}
+        <title>
+          {block.line === "green" ? "緑線" : "青線"}
+          {block.track === "main" ? "本線" : "待避線"}
+        </title>
       </g>
     );
   }
@@ -551,7 +565,25 @@ function TrainToken({
 // 上部バー（山札・ターン・特殊列車の残りターン）と解決ステップ
 // ---------------------------------------------------------------------------
 
-function TopBar({ state, company, phase }: { state: GameState; company: CompanyId; phase: ScreenPhase }) {
+const PHASE_LABEL: Record<ScreenPhase, string> = {
+  ready: "Ready待ち",
+  operation: "操作中",
+  closing: "解決中",
+  resolving: "解決中",
+  finished: "終了",
+};
+
+function TopBar({
+  state,
+  company,
+  phase,
+  modeLabel,
+}: {
+  state: GameState;
+  company: CompanyId;
+  phase: ScreenPhase;
+  modeLabel: string;
+}) {
   const decks = state.decks[company];
   const turn = state.turnState.turn;
   const countdown = (kind: "royal" | "freight") => {
@@ -562,7 +594,9 @@ function TopBar({ state, company, phase }: { state: GameState; company: CompanyI
     <header className="bc-top">
       <div className="bc-top__title">
         <span className="bc-top__logo">RAIL STRATEGIST</span>
-        <span className="bc-top__sub">{company}社 運行指令</span>
+        <span className="bc-top__sub">
+          {modeLabel}・{company}社 運行指令
+        </span>
       </div>
       <div className="bc-decks" aria-label="山札">
         {DECK_KINDS.map((kind) => (
@@ -583,21 +617,20 @@ function TopBar({ state, company, phase }: { state: GameState; company: CompanyI
           <span>♛ 王宮列車：{countdown("royal")}</span>
           <span>▤ 貨物列車：{countdown("freight")}</span>
         </div>
-        <span className={`bc-phase bc-phase--${phase}`}>
-          {phase === "operation" ? "操作中" : phase === "finished" ? "終了" : "解決中"}
-        </span>
+        <span className={`bc-phase bc-phase--${phase}`}>{PHASE_LABEL[phase]}</span>
       </div>
     </header>
   );
 }
 
+/** 解決ステップの帯。盤面の位置がずれないよう常に表示し、解決中だけ進行中の項目を強調する。 */
 function StepBar({ fx, messages }: { fx: ResolutionFx | null; messages: SampleMessage[] }) {
-  if (!fx || fx.step === "done") return null;
-  const activeIndex = RESOLUTION_STEPS.indexOf(fx.step);
+  const resolving = !!fx && fx.step !== "done";
+  const activeIndex = resolving ? RESOLUTION_STEPS.indexOf(fx.step as ResolutionStep) : -1;
   return (
-    <ol className="bc-steps" aria-label="ターン解決">
+    <ol className={`bc-steps${resolving ? " is-resolving" : ""}`} aria-label="ターン解決">
       {RESOLUTION_STEPS.map((step, i) => {
-        const n = messages.filter((m) => m.step === step).length;
+        const n = resolving ? messages.filter((m) => m.step === step).length : 0;
         return (
           <li key={step} className={`bc-steps__item${i === activeIndex ? " is-active" : ""}${i < activeIndex ? " is-done" : ""}`}>
             <span className="bc-steps__no">{i + 1}</span>
@@ -616,11 +649,19 @@ function StepBar({ fx, messages }: { fx: ResolutionFx | null; messages: SampleMe
 
 const PLAYER: CompanyId = "A";
 
-export function BoardCanvas() {
-  const [state, setState] = useState<GameState>(() => createInitialSampleBoardState());
+function createStateFor(mode: BoardMode): GameState {
+  return mode === "coop" ? createCoopSampleState() : createInitialSampleBoardState();
+}
+
+function initialPhaseFor(mode: BoardMode): ScreenPhase {
+  return mode === "coop" ? "ready" : "operation";
+}
+
+export function BoardCanvas({ mode = "solo", onExit }: { mode?: BoardMode; onExit?: () => void }) {
+  const [state, setState] = useState<GameState>(() => createStateFor(mode));
   /** 解決演出中に盤面へ表示する途中経過（なければ state を表示）。 */
   const [displayOverride, setDisplayOverride] = useState<GameState | null>(null);
-  const [phase, setPhase] = useState<ScreenPhase>("operation");
+  const [phase, setPhase] = useState<ScreenPhase>(() => initialPhaseFor(mode));
   const [fx, setFx] = useState<ResolutionFx | null>(null);
   const [pendingMessages, setPendingMessages] = useState<SampleMessage[]>([]);
   const [log, setLog] = useState<{ turn: number; messages: SampleMessage[] } | null>(null);
@@ -721,22 +762,31 @@ export function BoardCanvas() {
       setFx({ ...base, step: "spawn" });
     });
     at(CLOSING_MS + STEP_MS * 4 + 300, () => {
-      setState(result.state);
+      const finished = result.state.turnState.timer.phase === "finished";
+      // 協力プレイは次ターンの Ready 待ちへ（相手は準備済みとして扱う）。ソロプレイは従来どおり続けて操作できる
+      setState(mode === "coop" && !finished ? markOpponentReady(result.state) : result.state);
       setDisplayOverride(null);
       setFx({ ...base, step: "done" });
       setLog({ turn: state.turnState.turn, messages: result.messages });
-      setPhase(result.state.turnState.timer.phase === "finished" ? "finished" : "operation");
+      setPhase(finished ? "finished" : mode === "coop" ? "ready" : "operation");
     });
+  };
+
+  const handleReady = () => {
+    if (phase !== "ready") return;
+    const next = pressReady(state, PLAYER);
+    setState(next);
+    if (next.turnState.timer.phase === "operation") setPhase("operation");
   };
 
   const handleReset = () => {
     clearTimers();
-    setState(createInitialSampleBoardState());
+    setState(createStateFor(mode));
     setDisplayOverride(null);
     setFx(null);
     setLog(null);
     setPendingMessages([]);
-    setPhase("operation");
+    setPhase(initialPhaseFor(mode));
   };
 
   const team = display.score;
@@ -746,7 +796,7 @@ export function BoardCanvas() {
 
   return (
     <div className="bc-app">
-      <TopBar state={display} company={PLAYER} phase={phase} />
+      <TopBar state={display} company={PLAYER} phase={phase} modeLabel={mode === "coop" ? "協力プレイ" : "ソロプレイ"} />
       <StepBar fx={fx} messages={pendingMessages} />
 
       <div className="bc-body">
@@ -785,7 +835,7 @@ export function BoardCanvas() {
                       />
                     );
                   }
-                  return <BlockShape key={node.id} block={node} node={nl} />;
+                  return <BlockShape key={node.id} block={node} node={nl} occupied={!!getTrainOnBlock(display, node.id)} />;
                 })}
               </g>
               {!busy && <RouteArrows state={display} layout={layout} warnEdges={warnEdges} ghostEdges={ghostEdges} />}
@@ -816,6 +866,29 @@ export function BoardCanvas() {
                 <span>操作終了</span>
               </div>
             )}
+
+            {phase === "ready" && (
+              <div className="bc-ready" role="dialog" aria-label="Ready待ち">
+                <div className="bc-ready__card">
+                  <span className="bc-caption">第{state.turnState.turn}ターン</span>
+                  <strong className="bc-ready__title">Ready 待ち</strong>
+                  <ul className="bc-ready__list">
+                    {(["A", "B"] as const).map((c) => (
+                      <li key={c} className={state.turnState.readyByCompany[c] ? "is-ready" : ""}>
+                        <span>
+                          {c}社（{state.participants[c].displayName ?? c}）
+                        </span>
+                        <b>{state.turnState.readyByCompany[c] ? "準備完了 ✓" : "未完了"}</b>
+                      </li>
+                    ))}
+                  </ul>
+                  <button type="button" className="bc-next bc-ready__btn" onClick={handleReady}>
+                    準備完了（Ready）
+                  </button>
+                  <p className="bc-muted">全員が準備完了になると操作フェーズが始まります。</p>
+                </div>
+              </div>
+            )}
           </div>
 
           <div className="bc-legend">
@@ -843,12 +916,23 @@ export function BoardCanvas() {
             </div>
           </section>
 
-          <button type="button" className="bc-next" onClick={handleNext} disabled={busy}>
-            {phase === "finished" ? "ゲーム終了" : busy ? "解決中…" : "次のターンへ進む ▶"}
-          </button>
+          {phase === "ready" ? (
+            <button type="button" className="bc-next" onClick={handleReady}>
+              準備完了（Ready）
+            </button>
+          ) : (
+            <button type="button" className="bc-next" onClick={handleNext} disabled={busy}>
+              {phase === "finished" ? "ゲーム終了" : busy ? "解決中…" : "次のターンへ進む ▶"}
+            </button>
+          )}
           <button type="button" className="bc-sub" onClick={handleReset}>
             ⟲ 最初からやり直す
           </button>
+          {onExit && (
+            <button type="button" className="bc-sub" onClick={onExit}>
+              ⌂ タイトルへ戻る
+            </button>
+          )}
 
           <section className="bc-card">
             <span className="bc-caption">受け取った要請</span>

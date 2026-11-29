@@ -195,7 +195,9 @@ body {
   transform: scale(1.06);
   box-shadow: 0 3px 10px rgba(210, 105, 47, 0.35);
 }
-.bc-steps__item.is-active .bc-steps__no { color: var(--bc-accent); }
+.bc-steps__item.is-active .bc-steps__no { color: var(--bc-accent); font-weight: 800; }
+/* 解決中以外は控えめに表示（盤面の位置を固定するため帯自体は常に置く） */
+.bc-steps:not(.is-resolving) .bc-steps__item { opacity: 0.55; }
 
 /* ---------- 本体レイアウト ---------- */
 .bc-body {
@@ -444,6 +446,49 @@ body {
   box-shadow: 0 8px 20px rgba(0, 0, 0, 0.25);
   animation: bc-pop 0.35s ease-out;
 }
+
+/* ---------- Ready 待ち（協力プレイ） ---------- */
+.bc-phase--ready { background: #6b5a44; }
+.bc-ready {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: rgba(247, 241, 227, 0.55);
+  border-radius: 11px;
+  backdrop-filter: blur(1px);
+}
+.bc-ready__card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  min-width: 300px;
+  padding: 18px 24px;
+  border-radius: 14px;
+  background: var(--bc-panel);
+  border: 2px solid #6b5a44;
+  box-shadow: 0 6px 0 #cdbf9f, 0 14px 26px rgba(60, 45, 25, 0.2);
+  text-align: center;
+}
+.bc-ready__title { font-size: 24px; font-weight: 900; letter-spacing: 0.08em; }
+.bc-ready__list {
+  list-style: none;
+  margin: 4px 0;
+  padding: 0;
+  width: 100%;
+  font-size: 13px;
+}
+.bc-ready__list li {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 6px 2px;
+  border-bottom: 1px dashed var(--bc-board-edge);
+  color: var(--bc-muted);
+}
+.bc-ready__list li.is-ready b { color: var(--bc-go); }
+.bc-ready__btn { width: 100%; }
 
 /* ---------- 凡例 ---------- */
 .bc-legend {
