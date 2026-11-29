@@ -6,7 +6,6 @@
  * 未確定事項は以下の仮の挙動とする（確定したら差し替える）。
  * - 「進行」で移動先未選択の場合：advance エッジのうち本線を優先し、なければ引き返し → 入庫
  * - 複数列車の同一移動先・循環依存（TBD-07）：処理順で先に空いた側が進み、残りは閉塞扱い
- * - 回収する色（TBD-09）：停止した駅の待機乗客を全色まとめて回収する
  * - 玉突きで止まった列車（TBD-13）：「停止」を選んでいた列車のみ回収し、移動に失敗した列車は回収しない
  * - 出庫予約は1回の出庫で解除する（成功しても失敗しても、次ターンは予約なし）
  * - 積み込み基地からの自動出庫・貨物列車の発生（TBD-02）：未実装
@@ -25,7 +24,6 @@ import type {
   ExitEdge,
   FacilityNode,
   NodeId,
-  StationId,
   TrainId,
 } from "../types/board";
 import {
@@ -57,7 +55,6 @@ import {
 import type {
   DrawRequest,
   PassengerCollection,
-  PassengerCounts,
   PassengerSpawnResult,
   YellowHandover,
 } from "../types/passenger";
@@ -66,6 +63,7 @@ import {
   createCollectionDrawRequests,
   createEmptyPassengerCounts,
   createHandoverDrawRequest,
+  getCollectableColors,
   getTotalPassengers,
 } from "../types/passenger";
 import type { Train } from "../types/train";
@@ -376,20 +374,22 @@ export function resolveSampleTurn(
   // ---- ② 乗車（回収） ----
   const collections: PassengerCollection[] = [];
   const drawRequests: DrawRequest[] = [];
-  const collectedStations = new Set<StationId>();
   for (const train of trains) {
     if (train.kind !== "local" || moved.has(train.id) || !chosenStop.has(train.id)) continue;
     if (train.placement.where !== "block") continue;
     const block = board.nodes[train.placement.blockId];
     if (!block || !isBlock(block) || block.location !== "station") continue;
-    if (collectedStations.has(block.stationId)) continue;
     const station = board.stations[block.stationId];
-    if (!station || getTotalPassengers(station.waiting) === 0) continue;
+    if (!station) continue;
 
-    const collected: PassengerCounts = { ...station.waiting };
-    station.waiting = createEmptyPassengerCounts();
+    // 停車したホームの路線の色（相手会社へ向かう線なら黄色も）だけを回収する（07 4章、TBD-09）
+    const collected = createEmptyPassengerCounts();
+    for (const color of getCollectableColors(station.company, block.line)) {
+      collected[color] = station.waiting[color];
+      station.waiting[color] = 0;
+    }
+    if (getTotalPassengers(collected) === 0) continue;
     train.yellowPassengers += collected.yellow;
-    collectedStations.add(station.id);
     collections.push({ turn, trainId: train.id, stationId: station.id, collected });
     drawRequests.push(...createCollectionDrawRequests(station.company, collected));
     say("collect", `${train.id}：${station.name}で回収（緑${collected.green}・青${collected.blue}・黄${collected.yellow}）`);
