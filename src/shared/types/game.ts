@@ -91,12 +91,14 @@ export type DifficultyPresetId = "easy" | "normal" | "hard";
  * - blockedAhead:      進行先に別の列車が停止（占有）していた（1件ごと）
  * - royalTrainStopped: 自動進行中の王宮列車が停止した（1回ごと）
  * - freightNotArrived: ゲーム終了時に貨物列車が目的地に未到着（1編成ごと）
+ * - yellowNotDelivered: 黄色の乗客を相手会社エリアへ運べなかった（FR-34。判定タイミング・単位は TBD-11）
  */
 export type PenaltyKind =
   | "overCapacity"
   | "blockedAhead"
   | "royalTrainStopped"
-  | "freightNotArrived";
+  | "freightNotArrived"
+  | "yellowNotDelivered";
 
 /** すべての減点要因（ループ・初期化用）。 */
 export const PENALTY_KINDS: readonly PenaltyKind[] = [
@@ -104,6 +106,7 @@ export const PENALTY_KINDS: readonly PenaltyKind[] = [
   "blockedAhead",
   "royalTrainStopped",
   "freightNotArrived",
+  "yellowNotDelivered",
 ] as const;
 
 /** 減点要因ごとの発生回数（判定単位での件数）。 */
@@ -141,6 +144,7 @@ export function createEmptyPenaltyCounts(): PenaltyCounts {
     blockedAhead: 0,
     royalTrainStopped: 0,
     freightNotArrived: 0,
+    yellowNotDelivered: 0,
   };
 }
 

@@ -21,6 +21,8 @@
  */
 
 import type { CompanyId } from "./game";
+import type { PassengerCounts } from "./passenger";
+import { getTotalPassengers } from "./passenger";
 
 // ---------------------------------------------------------------------------
 // 基本の識別型
@@ -115,8 +117,11 @@ export interface Station {
   structure: StationStructure;
   /** 最大旅客待機数（2 または 4 等）。ブロック数とは別の属性（1.4章）。超過分は減点対象（FR-30）。 */
   capacity: number;
-  /** 現在の待機乗客数（0〜capacity）。 */
-  waitingPassengers: number;
+  /**
+   * 現在の待機乗客数（色ごと）。色に関係なく合計で capacity まで待機できる
+   * （色ごとの上限はない。07_passenger_and_deck_rules.md 3章）。
+   */
+  waiting: PassengerCounts;
   /** この駅の構内ブロック（StationBlock の id）。 */
   blockIds: NodeId[];
   /**
@@ -364,9 +369,9 @@ export function getBlocksOperatedBy(board: Board, company: CompanyId): BlockNode
   );
 }
 
-/** 駅の空き待機数（最大旅客待機数 − 現在待機乗客数。0 未満にはならない）。 */
+/** 駅の空き待機数（最大旅客待機数 − 色を問わない現在待機乗客数の合計。0 未満にはならない）。 */
 export function getStationVacancy(station: Station): number {
-  return Math.max(0, station.capacity - station.waitingPassengers);
+  return Math.max(0, station.capacity - getTotalPassengers(station.waiting));
 }
 
 /** 貨物専用の拠点か（積み込み基地は通常列車が進入できない、05_turn_rules.md 2.3章）。 */

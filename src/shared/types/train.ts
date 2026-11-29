@@ -29,6 +29,7 @@ import type {
 } from "./board";
 import { LINE_DIRECTIONS, isBlock, isFacility } from "./board";
 import type { TurnNumber } from "./game";
+import type { PassengerCounts } from "./passenger";
 
 // ---------------------------------------------------------------------------
 // 種別・所有区分
@@ -116,14 +117,15 @@ export interface TrainBase {
   control: TrainControl;
 }
 
-/** 普通列車。 */
+/**
+ * 普通列車。乗客を回収できる唯一の種別。
+ * 乗車定員はなく、降車もない（乗車した乗客は列車に保持される。07 1.2章）。
+ */
 export interface LocalTrain extends TrainBase {
   kind: "local";
   owner: CompanyId;
-  /** 乗車定員。 */
-  passengerCapacity: number;
-  /** 乗車中の乗客数（0〜passengerCapacity）。 */
-  passengers: number;
+  /** 乗車中の乗客数（色ごと）。黄色の乗客は相手会社エリアへ直通で運ぶ対象として区別する。 */
+  passengers: PassengerCounts;
 }
 
 /**
@@ -215,11 +217,6 @@ export function getTrainDirection(board: Board, train: Train): TravelDirection |
 export function getOperatingCompany(board: Board, train: Train): CompanyId | null {
   if (!isPlayerControllable(train)) return null;
   return (getTrainBlock(board, train) ?? getTrainFacility(board, train))?.company ?? null;
-}
-
-/** 普通列車の空き座席数（0 未満にはならない）。 */
-export function getTrainVacancy(train: LocalTrain): number {
-  return Math.max(0, train.passengerCapacity - train.passengers);
 }
 
 /** 初期状態の操作状態（停止・移動先未選択）を生成する。 */

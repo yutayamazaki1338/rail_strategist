@@ -49,7 +49,8 @@ A社・B社の盤面と会社間の直通境界ブロックは1つのグラフ�
 | 概念 | 型（ファイル） | 備考 |
 | --- | --- | --- |
 | 盤面全体 | `Board`（board.ts） | `nodes` / `edges` / `stations` |
-| 駅 | `Station`（board.ts） | 移動ノードではない。構内ブロックの id を持つ |
+| 駅 | `Station`（board.ts） | 移動ノードではない。構内ブロックの id と色別の待機乗客数（`waiting`）を持つ |
+| 乗客の色・人数 | `PassengerColor` / `PassengerCounts`（passenger.ts） | 緑・青・黄色。乗客は個別データを持たず色別の人数で管理する |
 | 駅構内ブロック | `StationBlock`（board.ts） | 本線 / 待避線 |
 | 駅間ブロック | `SectionBlock`（board.ts） | 両端駅と西からの位置順（1 / 2） |
 | 直通境界ブロック | `BorderBlock`（board.ts） | `company` は受け取る側の会社（操作権） |
@@ -59,7 +60,7 @@ A社・B社の盤面と会社間の直通境界ブロックは1つのグラフ�
 | 隣接ブロックへの移動 | `AdvanceEdge`（board.ts） | 本線・待避線・駅間・境界 |
 | 引き返し線 | `ReversalEdge`（board.ts） | 接続元路線 → 接続先路線 |
 | 入庫 / 出庫 | `EntryEdge` / `ExitEdge`（board.ts） | ブロック ⇄ 特殊拠点 |
-| 列車 | `Train`（train.ts） | `TrainBase` を継承した普通 / 貨物 / 王宮 |
+| 列車 | `Train`（train.ts） | `TrainBase` を継承した普通 / 貨物 / 王宮。普通列車は色別の乗車乗客数（`passengers`）を持つ |
 | 列車の位置 | `TrainPlacement`（train.ts） | ブロック / 拠点内 / 盤面外 |
 | 列車の操作状態 | `TrainControl`（train.ts） | 進行・停止と選択エッジ。前ターンを引き継ぐ |
 
