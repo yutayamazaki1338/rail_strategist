@@ -61,7 +61,7 @@ A社・B社の盤面と会社間の直通境界ブロックは1つのグラフ�
 | 積み込み基地 | `CargoBaseNode`（board.ts） | 出庫待ちの貨物列車プール |
 | 終点車庫 | `TerminalGarageNode`（board.ts） | 最大3編成 |
 | 隣接ブロックへの移動 | `AdvanceEdge`（board.ts） | 本線・待避線・駅間・境界 |
-| 引き返し線 | `ReversalEdge`（board.ts） | 接続元路線 → 接続先路線 |
+| 引き返し線 | `ReversalEdge`（board.ts） | 接続元路線の待避線 → 接続先路線の待避線（本線からは接続しない） |
 | 入庫 / 出庫 | `EntryEdge` / `ExitEdge`（board.ts） | ブロック ⇄ 特殊拠点 |
 | 列車 | `Train`（train.ts） | `TrainBase` を継承した普通 / 貨物 / 王宮。普通列車は保持する黄色の乗客数（`yellowPassengers`）のみを持つ |
 | 列車の位置 | `TrainPlacement`（train.ts） | ブロック / 拠点内 / 盤面外 |

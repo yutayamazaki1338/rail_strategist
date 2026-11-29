@@ -9,12 +9,13 @@
  * - 引き返し線 2本（フェントンブリッジ 緑→青 / ベクスリーフォード 青→緑）で循環できる
  * - A社車両基地（フェントンブリッジ〜ウィスターブルヒース間のウィスターブルヒース側）
  * - 主要駅の待避線
- * 区間外（フリントン・ベイ側・B社側・直通境界）は含めないため、
- * フェントンブリッジの緑線・ベクスリーフォードの青線は引き返し線のみが出口となる。
+ * 区間外（フリントン・ベイ側・B社側・直通境界）は含めないため、区間の両端は次のようになる。
+ * - フェントンブリッジ緑線：待避線は引き返し線（→青線待避線）が出口、本線は行き止まり
+ * - ベクスリーフォード青線：待避線は引き返し線（→緑線待避線）が出口、本線は行き止まり
+ * - フェントンブリッジ青線本線・ベクスリーフォード緑線本線へは入ってくる経路がない（初期配置専用）
  *
  * 座標（position）は描画確認用の仮の論理座標であり、ロジックでは参照しない。
- * 引き返し線が接続する番線の組み合わせは未確定（TBD-05）のため、
- * 接続元の本線・待避線から接続先の本線・待避線へのすべての組み合わせを仮に接続する。
+ * 引き返し線は接続元路線の待避線から接続先路線の待避線へのみ接続する（本線からは引き返せない）。
  */
 
 import type {
@@ -306,15 +307,10 @@ export function createSampleBoard(): Board {
     advance(N.fwGreen2, N.fwGreen1, "green"),
     advance(N.fwGreen1, N.fentonGreenMain, "green"),
     advance(N.fwGreen1, N.fentonGreenSiding, "green"),
-    // 引き返し線：フェントンブリッジ 緑→青（番線の組み合わせは TBD-05 のため全組み合わせ）
-    reversal(N.fentonGreenMain, N.fentonBlueMain, S.fentonbridge, "green", "blue"),
-    reversal(N.fentonGreenMain, N.fentonBlueSiding, S.fentonbridge, "green", "blue"),
-    reversal(N.fentonGreenSiding, N.fentonBlueMain, S.fentonbridge, "green", "blue"),
+    // 引き返し線は待避線どうしのみ接続する（本線からは反対路線へ移れない。04 1.7章）
+    // フェントンブリッジ 緑線待避線 → 青線待避線
     reversal(N.fentonGreenSiding, N.fentonBlueSiding, S.fentonbridge, "green", "blue"),
-    // 引き返し線：ベクスリーフォード 青→緑
-    reversal(N.bexleyBlueMain, N.bexleyGreenMain, S.bexleyford, "blue", "green"),
-    reversal(N.bexleyBlueMain, N.bexleyGreenSiding, S.bexleyford, "blue", "green"),
-    reversal(N.bexleyBlueSiding, N.bexleyGreenMain, S.bexleyford, "blue", "green"),
+    // ベクスリーフォード 青線待避線 → 緑線待避線
     reversal(N.bexleyBlueSiding, N.bexleyGreenSiding, S.bexleyford, "blue", "green"),
     // A社車両基地（04 3.5章：入庫元 緑=ウィスターブルヒース / 青=駅間B2、出庫先 緑=駅間G2 / 青=ウィスターブルヒース）
     entry(N.wisterGreen, N.depot, "green"),
