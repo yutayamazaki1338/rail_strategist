@@ -17,7 +17,9 @@ rail_strategist/
 │   │   │   └── sampleBoardState.ts# 固定の検証用盤面（サーバーのソロ入室とクライアントのモックで共有）
 │   │   └── engine/
 │   │       ├── resolveSampleTurn.ts# 簡易版のターン解決と移動候補の取得（サーバーとクライアントで共有）
-│   │       └── turnActions.ts     # 画面の下書きから、送信する自社の操作（TurnActions）を取り出す
+│   │       ├── turnActions.ts     # 画面の下書きから、送信する自社の操作（TurnActions）を取り出す
+│   │       ├── random.ts          # 種を固定できる乱数とシャッフル（乱数の状態は GameState.rngState）
+│   │       └── startGame.ts       # ゲーム開始時に山札をシャッフルする
 │   │
 │   ├── client/                    # フロントエンド（2D路線図・操作UI）
 │   │   ├── mocks/                 # サーバ不要でUIを動かすためのモック（模擬マッチング）

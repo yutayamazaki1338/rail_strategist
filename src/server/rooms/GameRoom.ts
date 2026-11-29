@@ -3,6 +3,7 @@
  *
  * 現段階はソロだけを扱う。
  * - ルーム作成時に固定の初期盤面（検証用データ）を1つ作り、確定状態としてルームが持つ。
+ *   山札はルームごとにランダムな種でシャッフルする（07 2.1章）。
  * - `initialState` リクエストに、確定状態を応答として返す。
  * - `commitTurn` リクエストで操作を受け取り、検証・反映してから1ターン解決し、結果を返す。
  *   不正な操作は `ctx.reject` で拒否し、確定状態は変えない。
@@ -12,6 +13,7 @@
 
 import { type Client, type MessageContext, Room } from "@colyseus/core";
 import { resolveSampleTurn } from "../../shared/engine/resolveSampleTurn";
+import { shuffleInitialDecks } from "../../shared/engine/startGame";
 import { getSoloPlayerCompany } from "../../shared/engine/turnActions";
 import { createInitialSampleBoardState } from "../../shared/fixtures/sampleBoardState";
 import type {
@@ -27,7 +29,11 @@ export class GameRoom extends Room {
   /** ソロ専用。 */
   maxClients = 1;
 
-  private game = createInitialSampleBoardState(Date.now());
+  /** 確定状態。 */
+  private game = shuffleInitialDecks(
+    createInitialSampleBoardState(Date.now()),
+    crypto.getRandomValues(new Uint32Array(1))[0]!,
+  );
 
   messages = {
     // ハンドラの戻り値が request への応答になる

@@ -14,6 +14,8 @@ import type {
   TurnResolvedMessage,
 } from "../../shared/messages/protocol";
 import { GAME_ROOM, MESSAGE } from "../../shared/messages/protocol";
+import type { GameState } from "../../shared/types/game";
+import { DECK_KINDS } from "../../shared/types/passenger";
 import { applyTurnActions } from "../engine/applyTurnActions";
 import { createGameServer } from "../gameServer";
 
@@ -34,8 +36,14 @@ describe("GameRoom（ソロ入室）", () => {
   it("入室すると固定の初期盤面を受け取り、退出するとルームが破棄される", async () => {
     const session = await joinSoloRoom(url);
 
-    // ルーム作成時刻で作った検証用盤面と一致する
-    expect(session.initialState).toEqual(createInitialSampleBoardState(session.initialState.startedAt));
+    // 山札の並びと乱数の状態を除けば、ルーム作成時刻で作った検証用盤面と一致する
+    const fixture = createInitialSampleBoardState(session.initialState.startedAt);
+    expect({ ...session.initialState, decks: fixture.decks, rngState: 0 }).toEqual(fixture);
+    // 山札はシャッフルされているが、カードの内訳は検証用の山札と同じ
+    const ids = (cards: { id: string }[]) => cards.map((c) => c.id).sort();
+    for (const kind of DECK_KINDS) {
+      expect(ids(session.initialState.decks.A[kind].drawPile)).toEqual(ids(fixture.decks.A[kind].drawPile));
+    }
 
     expect(await matchMaker.query({ name: GAME_ROOM })).toHaveLength(1);
     await session.leave();
@@ -56,6 +64,16 @@ describe("GameRoom（ソロ入室）", () => {
     await expect(session.commitTurn(draft)).rejects.toThrow("操作が受け付けられませんでした");
 
     await session.leave();
+  });
+
+  it("ルームごとに山札の並びが変わる", async () => {
+    const first = await joinSoloRoom(url);
+    const second = await joinSoloRoom(url);
+    const order = (s: GameState) => s.decks.A.normal.drawPile.map((c) => c.id);
+    // 通常の山札は10枚あり、2つのルームで偶然同じ並びになる確率は無視できる
+    expect(order(second.initialState)).not.toEqual(order(first.initialState));
+    await first.leave();
+    await second.leave();
   });
 
   it("再入室すると別のルームになる", async () => {

@@ -24,6 +24,35 @@ describe("sampleBoardState", () => {
   });
 });
 
+describe("山札の作り直し（07 2.1章）", () => {
+  it("山札が空になったら、捨て札をシャッフルして作り直し、乱数の状態を進める", () => {
+    const s = createInitialSampleBoardState(NOW);
+    s.rngState = 99;
+    const normal = s.decks.A.normal;
+    normal.discardPile = normal.drawPile;
+    normal.drawPile = [];
+    const before = normal.discardPile.map((c) => c.id);
+
+    const { state } = resolveSampleTurn(s, undefined, NOW);
+    const after = state.decks.A.normal;
+    // 2枚引いたあとの残り＋捨て札で、全カードがそろっている
+    const all = [...after.drawPile, ...after.discardPile].map((c) => c.id).sort();
+    expect(all).toEqual([...before].sort());
+    expect(after.discardPile).toHaveLength(2);
+    // 捨て札の並びのまま戻すのではなく、混ぜ直している
+    expect([...after.discardPile, ...after.drawPile].map((c) => c.id)).not.toEqual(before);
+    expect(state.rngState).not.toBe(99);
+  });
+
+  it("同じ状態からは同じ結果になる（サーバーの解決結果をテストで再現できる）", () => {
+    const s = createInitialSampleBoardState(NOW);
+    s.rngState = 5;
+    s.decks.A.normal.discardPile = s.decks.A.normal.drawPile;
+    s.decks.A.normal.drawPile = [];
+    expect(resolveSampleTurn(s, undefined, NOW)).toEqual(resolveSampleTurn(s, undefined, NOW));
+  });
+});
+
 describe("resolveSampleTurn", () => {
   it("入力の状態を変更しない", () => {
     const before = createInitialSampleBoardState();

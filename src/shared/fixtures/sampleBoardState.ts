@@ -46,6 +46,7 @@ import {
 } from "../types/game";
 import type { DeckCardSpec, DeckComposition, DeckSet, PassengerCounts } from "../types/passenger";
 import {
+  DECK_KINDS,
   createCardsFromSpecs,
   createEmptyCompanyDecks,
   createEmptyPassengerCounts,
@@ -394,13 +395,13 @@ export const tutorialDeckComposition: DeckComposition = [
 ];
 
 /**
- * 山札を生成する。A社はカード表から作り（シャッフル前の並び）、B社は空とする。
- * シャッフルは乱数を使うため、必要に応じて呼び出し側で行う。
+ * 山札を生成する。A社はカード表から作り（カード表の並びのまま）、B社は空とする。
+ * ゲーム開始時のシャッフルは shared/engine/startGame.ts の shuffleInitialDecks で行う。
  */
 export function createSampleDecks(board: Board): DeckSet {
   const decks: DeckSet = { A: createEmptyCompanyDecks(), B: createEmptyCompanyDecks() };
   const cards = createCardsFromSpecs(filterSpecsByCompany(board, "A", tutorialDeckComposition), "A-CARD");
-  for (const kind of ["normal", "green", "blue", "yellow"] as const) {
+  for (const kind of DECK_KINDS) {
     decks.A[kind].drawPile = cards[kind];
   }
   return decks;
@@ -413,6 +414,7 @@ export function createSampleDecks(board: Board): DeckSet {
 /**
  * サンプルの初期ゲーム状態を生成する（呼び出しごとに新しいオブジェクト）。
  * 1ターン目・Ready待ち・減点0・要請未使用。ソロプレイ（B社は簡易Bot）とする。
+ * 山札はカード表の並びのままで、乱数の状態は 0 とする（シャッフルは shuffleInitialDecks）。
  */
 export function createInitialSampleBoardState(now: UnixTimeMs = SAMPLE_STARTED_AT): GameState {
   const board = createSampleBoard();
@@ -436,6 +438,7 @@ export function createInitialSampleBoardState(now: UnixTimeMs = SAMPLE_STARTED_A
     board,
     trains: Object.fromEntries(trains.map((t) => [t.id, t])),
     decks: createSampleDecks(board),
+    rngState: 0,
     requests: { A: createEmptyRequestState(), B: createEmptyRequestState() },
     score: createEmptyScoreState(),
     countdowns: [
