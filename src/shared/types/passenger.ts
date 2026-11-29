@@ -1,15 +1,18 @@
 /**
- * 乗客に関する共通型定義。
+ * 乗客・山札に関する共通型定義。
  *
  * - 乗客は個別のデータを持たず、色（属性）ごとの人数で管理する。
  *   駅の待機乗客（board.ts の Station.waiting）と列車の乗車乗客（train.ts の LocalTrain.passengers）は
  *   どちらも PassengerCounts を使い、データの基準を人数に統一する。
- * - 山札・乗客発生イベントの型は、未確定事項（01_requirements..md 5章）の確定後に追加する。
+ * - 山札は会社ごとに持つ。各社の山札は全体デッキをカードの発生駅の所属会社で分けたもので、
+ *   自社の山札には自社の駅のカードのみが含まれる。ドロー・乗客発生・定員オーバー判定も会社ごとに行う。
+ * - ドロー枚数などの未確定事項（TBD-08, TBD-10）は型に固定せず、プリセットや定数で与える。
  *
- * 参照: docs/07_passenger_and_deck_rules.md, docs/01_requirements..md（FR-30, FR-34）
+ * 参照: docs/07_passenger_and_deck_rules.md, docs/01_requirements..md（FR-25, FR-30, FR-34）
  */
 
-import type { LineColor } from "./board";
+import type { Board, LineColor, StationId, TrainId } from "./board";
+import type { CompanyId, PerCompany, TurnNumber } from "./game";
 
 // ---------------------------------------------------------------------------
 // 乗客の色（属性）
@@ -32,6 +35,129 @@ export const PASSENGER_COLORS: readonly PassengerColor[] = ["green", "blue", "ye
 export type PassengerCounts = Record<PassengerColor, number>;
 
 // ---------------------------------------------------------------------------
+// 山札（07 2章）
+// ---------------------------------------------------------------------------
+
+/**
+ * 山札の種別（カードの枠色）。
+ * - normal: 通常の山札（白枠）。毎ターン定数枚を引く
+ * - green:  緑の山札（緑枠）。緑の乗客を回収した人数分だけ引く
+ * - blue:   青の山札（青枠）。青の乗客を回収した人数分だけ引く
+ * - yellow: 黄色の山札（黄枠）。黄色の乗客を乗せた列車を直通で受け取った際に引く
+ */
+export type DeckKind = "normal" | "green" | "blue" | "yellow";
+
+/** すべての山札種別（ループ・初期化用）。 */
+export const DECK_KINDS: readonly DeckKind[] = ["normal", "green", "blue", "yellow"] as const;
+
+/** 山札種別ごとに、カードに記載される乗客の色（07 2.1章）。 */
+export const DECK_CARD_COLORS: Readonly<Record<DeckKind, readonly PassengerColor[]>> = {
+  normal: ["green", "blue"],
+  green: ["blue"],
+  blue: ["green"],
+  yellow: ["yellow"],
+};
+
+/** 回収した乗客の色ごとに、引く山札（黄色は回収ではなく直通受け取りで引くため対象外）。 */
+export const COLLECTION_DRAW_DECK: Readonly<Partial<Record<PassengerColor, DeckKind>>> = {
+  green: "green",
+  blue: "blue",
+};
+
+/** 通常の山札を各社が毎ターン引く枚数の既定値（TBD-08。プリセットで上書きできる）。 */
+export const DEFAULT_NORMAL_DRAWS_PER_TURN = 2;
+
+/** カードID（会社内で一意）。 */
+export type CardId = string;
+
+/** 山札のカード1枚。 */
+export interface PassengerCard {
+  id: CardId;
+  /** 所属する山札の種別（枠色）。 */
+  deck: DeckKind;
+  /** 発生駅（カードを持つ会社の駅）。 */
+  stationId: StationId;
+  /** 発生する乗客の色（向き）。 */
+  color: PassengerColor;
+  /** 発生人数（現行のカードはすべて 1）。 */
+  count: number;
+}
+
+/**
+ * 1つの山札（山と捨て札）。
+ * 山が空になったら捨て札をシャッフルして山に戻す。
+ */
+export interface Deck {
+  kind: DeckKind;
+  /** 山（先頭が次に引くカード）。 */
+  drawPile: PassengerCard[];
+  /** 捨て札（引いたカード）。 */
+  discardPile: PassengerCard[];
+}
+
+/** 1社が持つ山札一式（4種類）。 */
+export type CompanyDecks = Record<DeckKind, Deck>;
+
+/** 全社の山札（会社ごと）。 */
+export type DeckSet = PerCompany<CompanyDecks>;
+
+/**
+ * 山札の構成の定義（プリセットのカード表の1行分）。
+ * 同じ内容のカードを copies 枚作る。
+ */
+export interface DeckCardSpec {
+  deck: DeckKind;
+  stationId: StationId;
+  color: PassengerColor;
+  /** 枚数。 */
+  copies: number;
+  /** 1枚あたりの発生人数（省略時は 1）。 */
+  count?: number;
+}
+
+// ---------------------------------------------------------------------------
+// ドロー・乗客発生・回収の記録（ターン解決・ログ用）
+// ---------------------------------------------------------------------------
+
+/**
+ * ドローの契機。
+ * - turn:      毎ターンの定数枚ドロー（通常の山札）
+ * - collected: 緑・青の乗客の回収に伴うドロー
+ * - received:  黄色の乗客を乗せた列車の直通受け取りに伴うドロー
+ */
+export type DrawReason = "turn" | "collected" | "received";
+
+/** 引くべき枚数の要求（乗客発生ステップでまとめて処理する）。 */
+export interface DrawRequest {
+  company: CompanyId;
+  deck: DeckKind;
+  /** 引く枚数。 */
+  cards: number;
+  reason: DrawReason;
+}
+
+/** カード1枚による乗客発生の結果（FR-30 の減点判定・NFR-05 のログ用）。 */
+export interface PassengerSpawnResult {
+  turn: TurnNumber;
+  company: CompanyId;
+  card: PassengerCard;
+  reason: DrawReason;
+  /** 駅に追加できた人数。 */
+  added: number;
+  /** 最大旅客待機数に達していて追加できず、溢れて消滅した人数（減点対象）。 */
+  overflowed: number;
+}
+
+/** 普通列車による乗客の回収（1回の停止分）。 */
+export interface PassengerCollection {
+  turn: TurnNumber;
+  trainId: TrainId;
+  stationId: StationId;
+  /** 回収した人数（色ごと）。 */
+  collected: PassengerCounts;
+}
+
+// ---------------------------------------------------------------------------
 // ヘルパー
 // ---------------------------------------------------------------------------
 
@@ -43,4 +169,50 @@ export function createEmptyPassengerCounts(): PassengerCounts {
 /** 色に関係なく合計した乗客数。 */
 export function getTotalPassengers(counts: PassengerCounts): number {
   return counts.green + counts.blue + counts.yellow;
+}
+
+/** 空の山札を生成する。 */
+export function createEmptyDeck(kind: DeckKind): Deck {
+  return { kind, drawPile: [], discardPile: [] };
+}
+
+/** 4種類すべてが空の山札一式を生成する。 */
+export function createEmptyCompanyDecks(): CompanyDecks {
+  return {
+    normal: createEmptyDeck("normal"),
+    green: createEmptyDeck("green"),
+    blue: createEmptyDeck("blue"),
+    yellow: createEmptyDeck("yellow"),
+  };
+}
+
+/**
+ * 全体デッキのカード表から、指定会社の駅のカードだけを取り出す。
+ * 各社の山札は全体デッキを発生駅の所属会社で分けたものになる（07 2章）。
+ */
+export function filterSpecsByCompany(
+  board: Board,
+  company: CompanyId,
+  specs: readonly DeckCardSpec[],
+): DeckCardSpec[] {
+  return specs.filter((s) => board.stations[s.stationId]?.company === company);
+}
+
+/**
+ * 回収した乗客数から、引くべき枚数の要求を作る（回収した緑・青の人数分）。
+ * 黄色は直通受け取りで引くため、ここでは要求を作らない。
+ */
+export function createCollectionDrawRequests(
+  company: CompanyId,
+  collected: PassengerCounts,
+): DrawRequest[] {
+  const requests: DrawRequest[] = [];
+  for (const color of PASSENGER_COLORS) {
+    const deck = COLLECTION_DRAW_DECK[color];
+    const cards = collected[color];
+    if (deck && cards > 0) {
+      requests.push({ company, deck, cards, reason: "collected" });
+    }
+  }
+  return requests;
 }

@@ -51,6 +51,9 @@ A社・B社の盤面と会社間の直通境界ブロックは1つのグラフ�
 | 盤面全体 | `Board`（board.ts） | `nodes` / `edges` / `stations` |
 | 駅 | `Station`（board.ts） | 移動ノードではない。構内ブロックの id と色別の待機乗客数（`waiting`）を持つ |
 | 乗客の色・人数 | `PassengerColor` / `PassengerCounts`（passenger.ts） | 緑・青・黄色。乗客は個別データを持たず色別の人数で管理する |
+| 山札 | `Deck` / `CompanyDecks` / `DeckSet`（passenger.ts） | 会社ごとに通常・緑・青・黄色の4種類。山と捨て札を持つ |
+| 山札のカード | `PassengerCard` / `DeckCardSpec`（passenger.ts） | 発生駅・色・人数。カード表は `DeckCardSpec` で定義する |
+| 乗客発生・回収の記録 | `PassengerSpawnResult` / `PassengerCollection`（passenger.ts） | 追加人数・溢れた人数（減点）、回収人数（ログ） |
 | 駅構内ブロック | `StationBlock`（board.ts） | 本線 / 待避線 |
 | 駅間ブロック | `SectionBlock`（board.ts） | 両端駅と西からの位置順（1 / 2） |
 | 直通境界ブロック | `BorderBlock`（board.ts） | `company` は受け取る側の会社（操作権） |
