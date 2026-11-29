@@ -11,12 +11,13 @@ rail_strategist/
 │   │   │   ├── train.ts           # 列車種別・現在位置（ブロック）・路線・運行状態の型
 │   │   │   ├── passenger.ts       # 乗客・山札の型
 │   │   │   └── game.ts            # ターン・フェーズ・要請・減点の型
-│   │   └── messages/
-│   │       └── protocol.ts        # クライアント〜サーバ間の送受信メッセージ型
+│   │   ├── messages/
+│   │   │   └── protocol.ts        # クライアント〜サーバ間のルーム名・メッセージ名・payload の型
+│   │   └── fixtures/
+│   │       └── sampleBoardState.ts# 固定の検証用盤面（サーバーのソロ入室とクライアントのモックで共有）
 │   │
 │   ├── client/                    # フロントエンド（2D路線図・操作UI）
-│   │   ├── mocks/
-│   │   │   └── sampleBoardState.ts# AWS/サーバ不要でUIを動かすためのモックデータ
+│   │   ├── mocks/                 # サーバ不要でUIを動かすためのモック（簡易ターン解決・模擬マッチング）
 │   │   ├── state/
 │   │   │   ├── localActions.ts    # 未確定の列車操作（移動先選択）/要請の状態管理
 │   │   │   └── timerView.ts       # 残り時間カウントダウン表示用ロジック
@@ -36,7 +37,8 @@ rail_strategist/
 │       │   └── botPolicy.ts       # 簡易Botの行動決定
 │       ├── rooms/
 │       │   └── GameRoom.ts        # ステートマシン・タイマー・秘匿フィルタリング
-│       └── index.ts               # サーバ起動エントリポイント
+│       ├── gameServer.ts          # Colyseus を http サーバーに載せ、ルームを登録する
+│       └── index.ts               # サーバ起動エントリポイント（静的配信 + Colyseus）
 │
 ├── package.json
 └── tsconfig.json
