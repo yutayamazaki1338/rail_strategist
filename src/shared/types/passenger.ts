@@ -115,6 +115,12 @@ export interface DeckCardSpec {
   count?: number;
 }
 
+/**
+ * 全体デッキの構成（全10駅分のカード表。07 2.2章）。
+ * 各社の山札は filterSpecsByCompany で自社の駅の行だけを取り出して作る。
+ */
+export type DeckComposition = readonly DeckCardSpec[];
+
 // ---------------------------------------------------------------------------
 // ドロー・乗客発生・回収の記録（ターン解決・ログ用）
 // ---------------------------------------------------------------------------
@@ -193,9 +199,38 @@ export function createEmptyCompanyDecks(): CompanyDecks {
 export function filterSpecsByCompany(
   board: Board,
   company: CompanyId,
-  specs: readonly DeckCardSpec[],
+  specs: DeckComposition,
 ): DeckCardSpec[] {
   return specs.filter((s) => board.stations[s.stationId]?.company === company);
+}
+
+/** カード表の行の色が、山札種別に記載される色と一致しているか（07 2.1章）。 */
+export function isValidCardSpec(spec: DeckCardSpec): boolean {
+  return DECK_CARD_COLORS[spec.deck].includes(spec.color) && spec.copies >= 0;
+}
+
+/**
+ * カード表から、山札種別ごとのカード（シャッフル前）を生成する。
+ * シャッフル（乱数）はサーバ側のロジックで行う。カードIDは `${idPrefix}-${連番}`。
+ */
+export function createCardsFromSpecs(
+  specs: DeckComposition,
+  idPrefix: string,
+): Record<DeckKind, PassengerCard[]> {
+  const cards: Record<DeckKind, PassengerCard[]> = { normal: [], green: [], blue: [], yellow: [] };
+  let seq = 0;
+  for (const spec of specs) {
+    for (let i = 0; i < spec.copies; i++) {
+      cards[spec.deck].push({
+        id: `${idPrefix}-${++seq}`,
+        deck: spec.deck,
+        stationId: spec.stationId,
+        color: spec.color,
+        count: spec.count ?? 1,
+      });
+    }
+  }
+  return cards;
 }
 
 /**
