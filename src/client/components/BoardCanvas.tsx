@@ -14,7 +14,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Board, BlockNode, EdgeId, FacilityNode, NodeId, StationId, TrainId } from "../../shared/types/board";
-import { getFacilityTrainCount, getNextExitTrainId, isBlock, isExitReservable, isFacility } from "../../shared/types/board";
+import { getFacilityTrainCount, getNextExitTrainId, isExitReservable, isFacility } from "../../shared/types/board";
 import type { CompanyId, GameState, PenaltyKind } from "../../shared/types/game";
 import { PENALTY_KINDS, REQUEST_KINDS } from "../../shared/types/game";
 import type { DeckKind, PassengerColor, PassengerCounts } from "../../shared/types/passenger";
@@ -26,8 +26,6 @@ import { createCoopSampleState, markOpponentReady, pressReady } from "../mocks/m
 import type { ResolutionStep, SampleMessage } from "../mocks/resolveSampleTurn";
 import {
   RESOLUTION_STEPS,
-  getDefaultEdge,
-  getExitOptions,
   getIntendedEdge,
   getMoveOptions,
   getNodeDisplayName,
@@ -35,6 +33,7 @@ import {
   getTrainOnBlock,
   resolveSampleTurn,
 } from "../mocks/resolveSampleTurn";
+import { computeWarnings, describeOrder, getExitCycle, getTrainCycle, getTrainOrder } from "./boardOrders";
 import type { BoardLayout, NodeLayout } from "./boardLayout";
 import { LAYOUT, computeBoardLayout, edgePath } from "./boardLayout";
 import "./BoardCanvas.css";
@@ -57,7 +56,6 @@ const STEP_LABEL: Record<ResolutionStep, string> = {
   spawn: "乗客・特殊列車の発生",
 };
 const DECK_LABEL: Record<DeckKind, string> = { normal: "通常", green: "緑", blue: "青", yellow: "黄" };
-const EDGE_VERB = { advance: "進む", reversal: "引き返す", entry: "入庫", exit: "出庫" } as const;
 
 /** 「操作終了」の暗転時間と、解決演出の1ステップの時間（ms）。 */
 const CLOSING_MS = 800;
@@ -85,77 +83,6 @@ interface ResolutionFx {
 
 const AFTER_PENALTY: ReadonlySet<ResolutionFx["step"]> = new Set(["penalty", "spawn", "done"]);
 const AFTER_SPAWN: ReadonlySet<ResolutionFx["step"]> = new Set(["spawn", "done"]);
-
-// ---------------------------------------------------------------------------
-// 指示の切り替え（08 2章・3章）
-// ---------------------------------------------------------------------------
-
-type TrainOrder = EdgeId | "stop";
-
-/** 列車クリックで巡回する指示の並び：進行先1 → 停止 → 進行先2 → …（進行先1は既定の移動先）。 */
-function getTrainCycle(board: Board, train: Train): TrainOrder[] {
-  const options = getMoveOptions(board, train);
-  const def = getDefaultEdge(board, train);
-  const ordered = def ? [def, ...options.filter((e) => e.id !== def.id)] : options;
-  const [first, ...rest] = ordered;
-  if (!first) return ["stop"];
-  return [first.id, "stop", ...rest.map((e) => e.id)];
-}
-
-function getTrainOrder(board: Board, train: Train): TrainOrder {
-  if (train.control.motion === "stop") return "stop";
-  return getIntendedEdge(board, train)?.id ?? "stop";
-}
-
-function describeOrder(board: Board, order: TrainOrder): string {
-  if (order === "stop") return "停止";
-  const edge = board.edges[order];
-  return edge ? `${EDGE_VERB[edge.kind]}（${getNodeDisplayName(board, edge.to)}）` : "—";
-}
-
-/** 出庫ボタンで巡回する予約の並び：予約なし → 出庫先1 → 出庫先2 → 予約なし。 */
-function getExitCycle(board: Board, facility: FacilityNode): (EdgeId | null)[] {
-  return [null, ...getExitOptions(board, facility).map((e) => e.id)];
-}
-
-// ---------------------------------------------------------------------------
-// 警告：停止中の列車が進路をふさいでいる（08 2章）
-// ---------------------------------------------------------------------------
-
-interface RouteWarning {
-  edgeId: EdgeId;
-  text: string;
-}
-
-function willStay(board: Board, train: Train): boolean {
-  if (train.placement.where !== "block") return false;
-  return getIntendedEdge(board, train) === null;
-}
-
-function computeWarnings(state: GameState): RouteWarning[] {
-  const { board } = state;
-  const warnings: RouteWarning[] = [];
-  const blocker = (to: NodeId, self: TrainId | null): Train | null => {
-    const target = board.nodes[to];
-    if (!target || !isBlock(target)) return null;
-    const other = getTrainOnBlock(state, target.id);
-    return other && other.id !== self && willStay(board, other) ? other : null;
-  };
-  for (const train of Object.values(state.trains)) {
-    const edge = getIntendedEdge(board, train);
-    if (!edge) continue;
-    const other = blocker(edge.to, train.id);
-    if (other) warnings.push({ edgeId: edge.id, text: `${train.id} の進路を、停止中の ${other.id} がふさいでいます。` });
-  }
-  for (const node of Object.values(board.nodes)) {
-    if (!isFacility(node) || !isExitReservable(node)) continue;
-    const edge = getReservedExitEdge(board, node);
-    if (!edge || !getNextExitTrainId(node)) continue;
-    const other = blocker(edge.to, null);
-    if (other) warnings.push({ edgeId: edge.id, text: `${node.name}の出庫先を、停止中の ${other.id} がふさいでいます。` });
-  }
-  return warnings;
-}
 
 // ---------------------------------------------------------------------------
 // Layer 1：駅（ホーム・駅名看板・待機スロット）
