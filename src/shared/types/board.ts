@@ -1,7 +1,7 @@
 /**
  * 路線図（盤面）に関する共通型定義。
  *
- * docs/04_board_layout.md（8章）に準拠し、盤面をノード（nodes）と有向エッジ（edges）のグラフで表現する。
+ * docs/06_board_data_model.md に準拠し、盤面をノード（nodes）と有向エッジ（edges）のグラフで表現する。
  * - ノードは「ブロック」（列車が停止・占有できる最小単位。最大1編成）と
  *   「特殊拠点」（車両基地 / 積み込み基地 / 終点車庫。複数編成を扱う）の2系統。
  * - 駅は旅客管理の単位であり、移動ノードにはしない（stations に別管理し、駅構内ブロックと対応づける）。
@@ -15,7 +15,9 @@
  * フロントエンドの描画とサーバ側の盤面ロジックの双方から使えるよう、
  * JSON シリアライズ可能なプレーンなデータ構造のみで構成する。
  *
- * 参照: docs/04_board_layout.md, docs/00_gamedesign_abstract.md, docs/01_requirements..md
+ * 参照: docs/04_board_layout.md（マップ）, docs/05_turn_rules.md（ルール）, docs/06_board_data_model.md（データ構造）,
+ *       docs/00_gamedesign_abstract.md, docs/01_requirements..md
+ * 章番号のみの参照は docs/04_board_layout.md の章を指す。
  */
 
 import type { CompanyId } from "./game";
@@ -71,19 +73,19 @@ export interface Point {
 }
 
 // ---------------------------------------------------------------------------
-// ゲームルール上の固定値（04_board_layout.md 2章・7.3章）
+// ゲームルール上の固定値（05_turn_rules.md 2章）
 // ---------------------------------------------------------------------------
 
 /** 1ブロックを占有できる最大編成数（1.3章）。 */
 export const BLOCK_CAPACITY = 1;
 
-/** 各特殊拠点の1ターンあたり入庫上限（拠点単位。2.2章）。 */
+/** 各特殊拠点の1ターンあたり入庫上限（拠点単位。05_turn_rules.md 2.1章）。 */
 export const FACILITY_ENTRY_LIMIT_PER_TURN = 1;
 
-/** 各特殊拠点の1ターンあたり出庫上限（拠点単位。2.2章）。 */
+/** 各特殊拠点の1ターンあたり出庫上限（拠点単位。05_turn_rules.md 2.1章）。 */
 export const FACILITY_EXIT_LIMIT_PER_TURN = 1;
 
-/** 終点車庫の最大格納編成数（2.5章）。 */
+/** 終点車庫の最大格納編成数（05_turn_rules.md 2.4章）。 */
 export const TERMINAL_GARAGE_CAPACITY = 3;
 
 // ---------------------------------------------------------------------------
@@ -148,7 +150,7 @@ interface BlockNodeBase {
   location: BlockLocation;
   /**
    * このブロック上の列車を操作する会社。
-   * 通常は管轄会社、直通境界ブロックでは列車を受け取る側の会社（6.3章）。
+   * 通常は管轄会社、直通境界ブロックでは列車を受け取る側の会社（05_turn_rules.md 1.3章）。
    */
   company: CompanyId;
   /** 所属する路線。 */
@@ -201,13 +203,13 @@ export type FacilityKind = "depot" | "cargoBase" | "terminalGarage";
 
 /**
  * 積み込み基地の種類。
- * どちらも貨物列車の発生元・目的地になり得る（シナリオで指定、2.4章）。
+ * どちらも貨物列車の発生元・目的地になり得る（シナリオで指定、05_turn_rules.md 2.3章）。
  * - port:     港湾詰め込み基地（A社）
  * - mountain: 山岳物資基地（B社）
  */
 export type CargoBaseVariant = "port" | "mountain";
 
-/** 全特殊拠点共通の項目（8.4章）。 */
+/** 全特殊拠点共通の項目（06_board_data_model.md 3章）。 */
 interface FacilityNodeBase {
   id: NodeId;
   kind: "facility";
@@ -224,7 +226,7 @@ interface FacilityNodeBase {
   position?: Point;
 }
 
-/** 車両基地。保有編成の在庫を管理し、収容上限は設けない（2.3章）。 */
+/** 車両基地。保有編成の在庫を管理し、収容上限は設けない（05_turn_rules.md 2.2章）。 */
 export interface DepotNode extends FacilityNodeBase {
   facilityKind: "depot";
   /** 在庫として格納中の編成。 */
@@ -232,7 +234,7 @@ export interface DepotNode extends FacilityNodeBase {
 }
 
 /**
- * 積み込み基地。貨物列車のプールとして扱い、編成在庫・収容数は管理しない（2.4章）。
+ * 積み込み基地。貨物列車のプールとして扱い、編成在庫・収容数は管理しない（05_turn_rules.md 2.3章）。
  * 貨物専用車両のみ利用でき、通常列車は進入できない。
  */
 export interface CargoBaseNode extends FacilityNodeBase {
@@ -242,7 +244,7 @@ export interface CargoBaseNode extends FacilityNodeBase {
   pendingFreightIds: TrainId[];
 }
 
-/** 終点車庫。最大3編成まで格納できる（2.5章）。 */
+/** 終点車庫。最大3編成まで格納できる（05_turn_rules.md 2.4章）。 */
 export interface TerminalGarageNode extends FacilityNodeBase {
   facilityKind: "terminalGarage";
   /** 最大格納編成数（通常は TERMINAL_GARAGE_CAPACITY）。 */
@@ -290,7 +292,7 @@ export interface AdvanceEdge extends BoardEdgeBase {
 
 /**
  * 引き返し線。接続元路線のブロック → 接続先路線のブロック。
- * 独立したブロックや逆方向のエッジは作らない（8.5章）。
+ * 独立したブロックや逆方向のエッジは作らない（06_board_data_model.md 4章）。
  */
 export interface ReversalEdge extends BoardEdgeBase {
   kind: "reversal";
@@ -367,7 +369,7 @@ export function getStationVacancy(station: Station): number {
   return Math.max(0, station.capacity - station.waitingPassengers);
 }
 
-/** 貨物専用の拠点か（積み込み基地は通常列車が進入できない、2.4章）。 */
+/** 貨物専用の拠点か（積み込み基地は通常列車が進入できない、05_turn_rules.md 2.3章）。 */
 export function isFreightOnlyFacility(facility: FacilityNode): boolean {
   return facility.facilityKind === "cargoBase";
 }
