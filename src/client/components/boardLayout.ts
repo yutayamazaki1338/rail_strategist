@@ -3,9 +3,10 @@
  *
  * ゲームロジックとは独立した描画専用の情報。移動の可否は有向エッジで判定し、ここでは参照しない。
  * ノードの position（仮の論理座標）を拡大して配置し、駅エリアは構内ブロックの範囲から求める。
+ * 駅名看板と待機スロットは、読みやすさのため盤面上部の帯にそろえて置く（08_operation_screen.md 1章）。
  */
 
-import type { Board, NodeId, StationId } from "../../shared/types/board";
+import type { Board, BoardEdge, NodeId, StationId } from "../../shared/types/board";
 import { isBlock } from "../../shared/types/board";
 
 /** レイアウトの基本寸法（px）。 */
@@ -13,8 +14,14 @@ export const LAYOUT = {
   colW: 150,
   rowH: 66,
   padX: 96,
-  padTop: 108,
-  padBottom: 36,
+  /** 1行目のブロックの中心 y。上部は駅名看板・待機スロットの帯。 */
+  padTop: 168,
+  padBottom: 40,
+  /** 駅名看板の上端 y。 */
+  signTop: 14,
+  signH: 34,
+  /** 待機スロット列の中心 y。 */
+  slotsY: 72,
 } as const;
 
 /**
@@ -36,15 +43,15 @@ export interface NodeLayout {
   h: number;
 }
 
-/** 駅エリア（背景の角丸枠）の描画情報。 */
+/** 駅エリア（ホームの背景）の描画情報。 */
 export interface StationLayout {
   id: StationId;
+  /** 駅の中心 x（看板・スロットもこの x にそろえる）。 */
+  cx: number;
   x: number;
   y: number;
   w: number;
   h: number;
-  /** 駅名・定員ドットを描く見出しの基準 y。 */
-  headerY: number;
 }
 
 export interface BoardLayout {
@@ -54,11 +61,16 @@ export interface BoardLayout {
   stations: Record<StationId, StationLayout>;
 }
 
+export interface Pt {
+  x: number;
+  y: number;
+}
+
 const SIZE: Record<NodeShape, { w: number; h: number }> = {
-  platform: { w: 100, h: 30 },
+  platform: { w: 104, h: 30 },
   section: { w: 86, h: 26 },
   border: { w: 86, h: 26 },
-  facility: { w: 190, h: 58 },
+  facility: { w: 236, h: 76 },
 };
 
 function toPx(x: number, y: number): { cx: number; cy: number } {
@@ -92,9 +104,9 @@ export function computeBoardLayout(board: Board): BoardLayout {
     const cx = blocks[0]!.cx;
     const minY = Math.min(...blocks.map((b) => b.cy));
     const maxYb = Math.max(...blocks.map((b) => b.cy));
-    const w = SIZE.platform.w + 28;
-    const y = minY - 26;
-    stations[station.id] = { id: station.id, x: cx - w / 2, y, w, h: maxYb - minY + 52, headerY: y - 8 };
+    const w = SIZE.platform.w + 24;
+    const y = minY - 30;
+    stations[station.id] = { id: station.id, cx, x: cx - w / 2, y, w, h: maxYb - minY + 60 };
   }
 
   return {
@@ -105,19 +117,111 @@ export function computeBoardLayout(board: Board): BoardLayout {
   };
 }
 
+// ---------------------------------------------------------------------------
+// 線路の経路
+// ---------------------------------------------------------------------------
+
 /**
- * 2点を結ぶ線路のパス。配線図のように 45 度で折れる。
+ * 2点を結ぶ線路の折れ線。配線図のように 45 度で折れる。
  * - 横に長い場合：水平 → 45 度 → 水平
- * - 縦に長い場合（車両基地への分岐など）：45 度 → 垂直
+ * - 縦に長い場合：45 度 → 垂直
  */
-export function railPath(a: { x: number; y: number }, b: { x: number; y: number }): string {
+export function railPoints(a: Pt, b: Pt): Pt[] {
   const dx = b.x - a.x;
   const dy = b.y - a.y;
-  if (Math.abs(dy) < 1 || Math.abs(dx) < 1) return `M ${a.x} ${a.y} L ${b.x} ${b.y}`;
+  if (Math.abs(dy) < 1 || Math.abs(dx) < 1) return [a, b];
   if (Math.abs(dx) > Math.abs(dy)) {
     const s = Math.sign(dx);
     const flat = (Math.abs(dx) - Math.abs(dy)) / 2;
-    return `M ${a.x} ${a.y} L ${a.x + s * flat} ${a.y} L ${b.x - s * flat} ${b.y} L ${b.x} ${b.y}`;
+    return [a, { x: a.x + s * flat, y: a.y }, { x: b.x - s * flat, y: b.y }, b];
   }
-  return `M ${a.x} ${a.y} L ${b.x} ${a.y + Math.sign(dy) * Math.abs(dx)} L ${b.x} ${b.y}`;
+  return [a, { x: b.x, y: a.y + Math.sign(dy) * Math.abs(dx) }, b];
+}
+
+/**
+ * ブロックと特殊拠点を結ぶ折れ線（ブロック → 拠点の向き）。
+ * 拠点から遠い行のブロックは、間の行のブロックを横切らないよう 45 度で拠点の内側へずらしてから垂直に下ろす（仮の配置規則）。
+ */
+function facilityLinkPoints(block: NodeLayout, facility: NodeLayout): Pt[] {
+  const dy = facility.cy - block.cy;
+  const s = Math.sign(facility.cx - block.cx);
+  const minX = facility.cx - facility.w / 2 + 18;
+  const maxX = facility.cx + facility.w / 2 - 18;
+  const far = Math.abs(dy) > LAYOUT.rowH * 2 + 1;
+  const off = far && s !== 0 ? 64 * s : 0;
+  const x = Math.min(Math.max(block.cx + off, minX), maxX);
+  if (x === block.cx) return [{ x: block.cx, y: block.cy }, { x, y: facility.cy }];
+  const run = Math.abs(x - block.cx);
+  return [
+    { x: block.cx, y: block.cy },
+    { x, y: block.cy + Math.sign(dy) * run },
+    { x, y: facility.cy },
+  ];
+}
+
+/** 引き返し線（待避線の外側から反対路線の待避線へ回り込む U ターン）の端点と制御点。 */
+function reversalCurve(a: NodeLayout, b: NodeLayout, boardWidth: number): { d: string; labelX: number; labelY: number } {
+  const side = a.cx <= boardWidth / 2 ? -1 : 1;
+  const sx = a.cx + (side * a.w) / 2;
+  const ex = b.cx + (side * b.w) / 2;
+  const bulge = 58;
+  return {
+    d: `M ${sx} ${a.cy} C ${sx + side * bulge} ${a.cy}, ${ex + side * bulge} ${b.cy}, ${ex} ${b.cy}`,
+    labelX: (side > 0 ? Math.max(sx, ex) : Math.min(sx, ex)) + side * 50,
+    labelY: (a.cy + b.cy) / 2,
+  };
+}
+
+function toD(points: Pt[]): string {
+  return points.map((p, i) => `${i === 0 ? "M" : "L"} ${p.x} ${p.y}`).join(" ");
+}
+
+/** 長方形の中心から方向 (ux, uy) に進んで枠を出るまでの距離。 */
+function exitDistance(node: NodeLayout, ux: number, uy: number): number {
+  const hx = Math.abs(ux) < 1e-6 ? Infinity : node.w / 2 / Math.abs(ux);
+  const hy = Math.abs(uy) < 1e-6 ? Infinity : node.h / 2 / Math.abs(uy);
+  return Math.min(hx, hy);
+}
+
+/** 折れ線の両端をノードの枠の外側まで縮める（矢印がブロックや列車に重ならないようにする）。 */
+function trimPoints(points: Pt[], from: NodeLayout, to: NodeLayout, gap: number): Pt[] {
+  const out = points.map((p) => ({ ...p }));
+  const n = out.length;
+  if (n < 2) return out;
+  const trim = (i: number, j: number, node: NodeLayout) => {
+    const p = out[i]!;
+    const q = out[j]!;
+    const len = Math.hypot(q.x - p.x, q.y - p.y);
+    if (len < 1e-6) return;
+    const ux = (q.x - p.x) / len;
+    const uy = (q.y - p.y) / len;
+    const t = Math.min(exitDistance(node, ux, uy) + gap, len * 0.9);
+    out[i] = { x: p.x + ux * t, y: p.y + uy * t };
+  };
+  trim(0, 1, from);
+  trim(n - 1, n - 2, to);
+  return out;
+}
+
+/** エッジの描画パス。trim を指定すると両端をノードの枠の外まで縮める（進行先の矢印用）。 */
+export function edgePath(
+  edge: BoardEdge,
+  layout: BoardLayout,
+  trim?: number,
+): { d: string; label?: { x: number; y: number } } | null {
+  const a = layout.nodes[edge.from];
+  const b = layout.nodes[edge.to];
+  if (!a || !b) return null;
+
+  if (edge.kind === "reversal") {
+    const c = reversalCurve(a, b, layout.width);
+    return { d: c.d, label: { x: c.labelX, y: c.labelY } };
+  }
+
+  let points: Pt[];
+  if (edge.kind === "entry") points = facilityLinkPoints(a, b);
+  else if (edge.kind === "exit") points = facilityLinkPoints(b, a).reverse();
+  else points = railPoints({ x: a.cx, y: a.cy }, { x: b.cx, y: b.cy });
+
+  return { d: toD(trim === undefined ? points : trimPoints(points, a, b, trim)) };
 }

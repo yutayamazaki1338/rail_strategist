@@ -23,6 +23,7 @@
 import type { CompanyId } from "./game";
 import type { PassengerCounts } from "./passenger";
 import { getTotalPassengers } from "./passenger";
+import type { TrainKind } from "./train";
 
 // ---------------------------------------------------------------------------
 // 基本の識別型
@@ -231,16 +232,28 @@ interface FacilityNodeBase {
   position?: Point;
 }
 
-/** 車両基地。保有編成の在庫を管理し、収容上限は設けない（05_turn_rules.md 2.2章）。 */
-export interface DepotNode extends FacilityNodeBase {
-  facilityKind: "depot";
-  /** 在庫として格納中の編成。 */
+/**
+ * 出庫予約（車両基地・終点車庫）。プレイヤーが拠点ごとに出庫先を予約する（05_turn_rules.md 2.1章）。
+ * - 予約先は、この拠点から出ていく exit エッジ。指示時に占有されているブロックも予約できる。
+ * - 出庫する編成は格納順（storedTrainIds の先頭＝先に入庫した編成）。
+ * - 出庫先が空かず出庫できなければ、閉塞の減点を加えて予約を解除する（05 3.4章）。
+ */
+interface ExitReservable {
+  /** 格納中の編成（先頭が先に入庫した編成で、次に出庫する）。 */
   storedTrainIds: TrainId[];
+  /** 予約中の出庫エッジ。予約なしなら null。 */
+  exitReservation: EdgeId | null;
+}
+
+/** 車両基地。保有編成の在庫を管理し、収容上限は設けない（05_turn_rules.md 2.2章）。貨物列車は入庫できない。 */
+export interface DepotNode extends FacilityNodeBase, ExitReservable {
+  facilityKind: "depot";
 }
 
 /**
  * 積み込み基地。貨物列車のプールとして扱い、編成在庫・収容数は管理しない（05_turn_rules.md 2.3章）。
- * 貨物専用車両のみ利用でき、通常列車は進入できない。
+ * 貨物列車のみ利用でき、普通列車・王宮列車は入庫も出庫もできない。
+ * 発生元からの出庫はシステムが自動で行う（出庫予約なし。出庫先は TBD-02）。
  */
 export interface CargoBaseNode extends FacilityNodeBase {
   facilityKind: "cargoBase";
@@ -249,17 +262,18 @@ export interface CargoBaseNode extends FacilityNodeBase {
   pendingFreightIds: TrainId[];
 }
 
-/** 終点車庫。最大3編成まで格納できる（05_turn_rules.md 2.4章）。 */
-export interface TerminalGarageNode extends FacilityNodeBase {
+/** 終点車庫。最大3編成まで格納できる（05_turn_rules.md 2.4章）。貨物列車は入庫できない。 */
+export interface TerminalGarageNode extends FacilityNodeBase, ExitReservable {
   facilityKind: "terminalGarage";
   /** 最大格納編成数（通常は TERMINAL_GARAGE_CAPACITY）。 */
   capacity: number;
-  /** 格納中の編成。 */
-  storedTrainIds: TrainId[];
 }
 
 /** 特殊拠点（facilityKind で判別できる判別共用体）。 */
 export type FacilityNode = DepotNode | CargoBaseNode | TerminalGarageNode;
+
+/** プレイヤーが出庫先を予約する拠点（車両基地・終点車庫）。 */
+export type ExitReservableFacility = DepotNode | TerminalGarageNode;
 
 /** 盤面上のノード（kind で判別：ブロック / 特殊拠点）。 */
 export type BoardNode = BlockNode | FacilityNode;
@@ -377,6 +391,27 @@ export function getStationVacancy(station: Station): number {
 /** 貨物専用の拠点か（積み込み基地は通常列車が進入できない、05_turn_rules.md 2.3章）。 */
 export function isFreightOnlyFacility(facility: FacilityNode): boolean {
   return facility.facilityKind === "cargoBase";
+}
+
+/**
+ * 車両種別として拠点へ入庫できるか（05_turn_rules.md 2.2〜2.4章）。
+ * - 積み込み基地：貨物列車のみ
+ * - 車両基地・終点車庫：貨物列車は不可
+ * 入出庫上限・収容上限は canEnterFacility で別に判定する。
+ */
+export function canTrainKindEnterFacility(facility: FacilityNode, kind: TrainKind): boolean {
+  return isFreightOnlyFacility(facility) ? kind === "freight" : kind !== "freight";
+}
+
+/** プレイヤーが出庫先を予約する拠点か（車両基地・終点車庫。積み込み基地は自動出庫）。 */
+export function isExitReservable(facility: FacilityNode): facility is ExitReservableFacility {
+  return facility.facilityKind !== "cargoBase";
+}
+
+/** 次に出庫する編成（格納順の先頭）。格納中の編成がなければ null。 */
+export function getNextExitTrainId(facility: FacilityNode): TrainId | null {
+  const ids = facility.facilityKind === "cargoBase" ? facility.pendingFreightIds : facility.storedTrainIds;
+  return ids[0] ?? null;
 }
 
 /**

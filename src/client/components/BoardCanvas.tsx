@@ -1,120 +1,208 @@
 /**
- * 盤面の確認画面（SVG の盤面 ＋ HTML の吹き出し・サイドバー）。
+ * 運行画面のモック（docs/08_operation_screen.md）。
  *
- * sampleBoardState.ts の A社チュートリアル盤面を描画し、列車ごとの吹き出しで進行/停止・移動先を設定、
- * 「次のターンへ／前のターンへ／リセット」で状態の変化を確認する。
- * 画面遷移・サーバ通信・秘匿フィルタリングは扱わない。
+ * sampleBoardState.ts の A社チュートリアル盤面を描画し、次を確認する。
+ * - 列車本体のクリックで「進行先1 → 停止 → 進行先2 → 進行先1」と指示を切り替える（08 2章）
+ * - 車両基地の「出庫」ボタンで「予約なし → 出庫先1 → 出庫先2 → 予約なし」と予約を切り替える（08 3章）
+ * - 「次のターンへ進む」で操作を終え、4ステップの解決演出を見て次ターンへ進む（08 4章）
+ * 時間制限・ターン巻き戻し・要請の送信・サーバ通信・秘匿フィルタリングは扱わない（08 5章）。
  *
- * 描画の重ね順（下から）：
- *   1. 駅エリア（角丸枠・駅名・定員ドット）
- *   2. 線路（本線・待避線・駅間の閉塞区間・車両基地への分岐・引き返しの U ターン）
- *   3. 列車コマ
+ * 描画の重ね順（下から）：駅（ホーム・看板・待機スロット）→ 線路 → ブロック・拠点 → 進行先の矢印 → 列車
  * 移動の可否・候補は有向エッジのみで判定し、座標は描画にだけ使う。
  * 1ターンの解決は resolveSampleTurn.ts（画面確認用の簡易版）で行う。
  */
 
-import { useMemo, useState } from "react";
-import type { Board, BoardEdge, BlockNode, FacilityNode, NodeId } from "../../shared/types/board";
-import { isBlock, isFacility } from "../../shared/types/board";
-import type { GameState, PenaltyKind } from "../../shared/types/game";
-import { PENALTY_KINDS } from "../../shared/types/game";
-import type { PassengerColor, PassengerCounts } from "../../shared/types/passenger";
-import { getTotalPassengers } from "../../shared/types/passenger";
-import type { Train, TrainMotion } from "../../shared/types/train";
-import { getTrainDirection } from "../../shared/types/train";
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { Board, BlockNode, EdgeId, FacilityNode, NodeId, StationId, TrainId } from "../../shared/types/board";
+import { getFacilityTrainCount, getNextExitTrainId, isBlock, isExitReservable, isFacility } from "../../shared/types/board";
+import type { CompanyId, GameState, PenaltyKind } from "../../shared/types/game";
+import { PENALTY_KINDS, REQUEST_KINDS } from "../../shared/types/game";
+import type { DeckKind, PassengerColor, PassengerCounts } from "../../shared/types/passenger";
+import { DECK_KINDS, PASSENGER_COLORS, getTotalPassengers } from "../../shared/types/passenger";
+import type { Train } from "../../shared/types/train";
+import { getTrainDirection, isPlayerControllable } from "../../shared/types/train";
 import { createInitialSampleBoardState } from "../mocks/sampleBoardState";
+import type { ResolutionStep, SampleMessage } from "../mocks/resolveSampleTurn";
 import {
+  RESOLUTION_STEPS,
   getDefaultEdge,
+  getExitOptions,
   getIntendedEdge,
   getMoveOptions,
   getNodeDisplayName,
-  getTrainNodeId,
+  getReservedExitEdge,
   getTrainOnBlock,
-  getTrainsInFacility,
   resolveSampleTurn,
 } from "../mocks/resolveSampleTurn";
 import type { BoardLayout, NodeLayout } from "./boardLayout";
-import { computeBoardLayout, railPath } from "./boardLayout";
+import { LAYOUT, computeBoardLayout, edgePath } from "./boardLayout";
 import "./BoardCanvas.css";
 
 // ---------------------------------------------------------------------------
-// 表示用ラベル
+// 表示用ラベル・演出時間
 // ---------------------------------------------------------------------------
 
 const PENALTY_LABEL: Record<PenaltyKind, string> = {
-  overCapacity: "定員オーバー",
+  overCapacity: "定員超過",
   blockedAhead: "閉塞",
-  royalTrainStopped: "王宮停止",
-  freightNotArrived: "貨物未着",
+  royalTrainStopped: "王宮列車停止",
+  freightNotArrived: "貨物未到着",
   yellowNotDelivered: "黄色未輸送",
 };
-const PHASE_LABEL: Record<GameState["turnState"]["timer"]["phase"], string> = {
-  ready: "READY",
-  operation: "操作中",
-  resolving: "解決中",
-  finished: "FINISH",
+const STEP_LABEL: Record<ResolutionStep, string> = {
+  move: "列車移動",
+  collect: "乗客回収",
+  penalty: "運行の減点",
+  spawn: "乗客・特殊列車の発生",
 };
-const TRAIN_KIND_LABEL: Record<Train["kind"], string> = { local: "普通", freight: "貨物", royal: "王宮" };
-const EDGE_ICON: Record<BoardEdge["kind"], string> = { advance: "➜", reversal: "↺", entry: "⤓", exit: "⤒" };
-const EDGE_VERB: Record<BoardEdge["kind"], string> = { advance: "進む", reversal: "引き返す", entry: "入庫", exit: "出庫" };
+const DECK_LABEL: Record<DeckKind, string> = { normal: "通常", green: "緑", blue: "青", yellow: "黄" };
+const EDGE_VERB = { advance: "進む", reversal: "引き返す", entry: "入庫", exit: "出庫" } as const;
 
-/** 列車コマのテキスト幅に合わせた大きさ。 */
-const TOKEN_W = 74;
-const TOKEN_H = 22;
+/** 「操作終了」の暗転時間と、解決演出の1ステップの時間（ms）。 */
+const CLOSING_MS = 800;
+const STEP_MS = 1000;
 
-function placementLabel(board: Board, train: Train): string {
-  const nodeId = getTrainNodeId(train);
-  return nodeId ? getNodeDisplayName(board, nodeId) : "盤面外";
+/** 画面の操作フェーズ（モック内の表示用）。 */
+type ScreenPhase = "operation" | "closing" | "resolving" | "finished";
+
+/** 解決演出で強調する対象。 */
+interface ResolutionFx {
+  step: ResolutionStep | "done";
+  collected: Set<StationId>;
+  blockedTrains: Set<TrainId>;
+  blockedFacilities: Set<NodeId>;
+  overflow: Set<StationId>;
+  /** 発生ステップ前（回収後）の待機乗客。新しく入った客を見分けるために使う。 */
+  beforeSpawn: Record<StationId, PassengerCounts>;
 }
 
-function motionOf(train: Train): TrainMotion {
-  return train.kind === "royal" ? "go" : train.control.motion;
+const AFTER_PENALTY: ReadonlySet<ResolutionFx["step"]> = new Set(["penalty", "spawn", "done"]);
+const AFTER_SPAWN: ReadonlySet<ResolutionFx["step"]> = new Set(["spawn", "done"]);
+
+// ---------------------------------------------------------------------------
+// 指示の切り替え（08 2章・3章）
+// ---------------------------------------------------------------------------
+
+type TrainOrder = EdgeId | "stop";
+
+/** 列車クリックで巡回する指示の並び：進行先1 → 停止 → 進行先2 → …（進行先1は既定の移動先）。 */
+function getTrainCycle(board: Board, train: Train): TrainOrder[] {
+  const options = getMoveOptions(board, train);
+  const def = getDefaultEdge(board, train);
+  const ordered = def ? [def, ...options.filter((e) => e.id !== def.id)] : options;
+  const [first, ...rest] = ordered;
+  if (!first) return ["stop"];
+  return [first.id, "stop", ...rest.map((e) => e.id)];
 }
 
-/** 拠点内の列車コマの位置。 */
-function facilitySlot(layout: NodeLayout, index: number): { x: number; y: number } {
-  const perRow = 2;
-  const col = index % perRow;
-  const row = Math.floor(index / perRow);
-  return {
-    x: layout.cx - layout.w / 2 + 52 + col * (TOKEN_W + 10),
-    y: layout.cy + 6 + row * (TOKEN_H + 6),
+function getTrainOrder(board: Board, train: Train): TrainOrder {
+  if (train.control.motion === "stop") return "stop";
+  return getIntendedEdge(board, train)?.id ?? "stop";
+}
+
+function describeOrder(board: Board, order: TrainOrder): string {
+  if (order === "stop") return "停止";
+  const edge = board.edges[order];
+  return edge ? `${EDGE_VERB[edge.kind]}（${getNodeDisplayName(board, edge.to)}）` : "—";
+}
+
+/** 出庫ボタンで巡回する予約の並び：予約なし → 出庫先1 → 出庫先2 → 予約なし。 */
+function getExitCycle(board: Board, facility: FacilityNode): (EdgeId | null)[] {
+  return [null, ...getExitOptions(board, facility).map((e) => e.id)];
+}
+
+// ---------------------------------------------------------------------------
+// 警告：停止中の列車が進路をふさいでいる（08 2章）
+// ---------------------------------------------------------------------------
+
+interface RouteWarning {
+  edgeId: EdgeId;
+  text: string;
+}
+
+function willStay(board: Board, train: Train): boolean {
+  if (train.placement.where !== "block") return false;
+  return getIntendedEdge(board, train) === null;
+}
+
+function computeWarnings(state: GameState): RouteWarning[] {
+  const { board } = state;
+  const warnings: RouteWarning[] = [];
+  const blocker = (to: NodeId, self: TrainId | null): Train | null => {
+    const target = board.nodes[to];
+    if (!target || !isBlock(target)) return null;
+    const other = getTrainOnBlock(state, target.id);
+    return other && other.id !== self && willStay(board, other) ? other : null;
   };
-}
-
-/** 列車コマの中心座標。 */
-function trainAnchor(state: GameState, layout: BoardLayout, train: Train): { x: number; y: number } | null {
-  const nodeId = getTrainNodeId(train);
-  const node = nodeId ? layout.nodes[nodeId] : undefined;
-  if (!node) return null;
-  if (train.placement.where === "facility") {
-    const index = getTrainsInFacility(state, node.id).findIndex((t) => t.id === train.id);
-    return facilitySlot(node, Math.max(0, index));
+  for (const train of Object.values(state.trains)) {
+    const edge = getIntendedEdge(board, train);
+    if (!edge) continue;
+    const other = blocker(edge.to, train.id);
+    if (other) warnings.push({ edgeId: edge.id, text: `${train.id} の進路を、停止中の ${other.id} がふさいでいます。` });
   }
-  return { x: node.cx, y: node.cy };
+  for (const node of Object.values(board.nodes)) {
+    if (!isFacility(node) || !isExitReservable(node)) continue;
+    const edge = getReservedExitEdge(board, node);
+    if (!edge || !getNextExitTrainId(node)) continue;
+    const other = blocker(edge.to, null);
+    if (other) warnings.push({ edgeId: edge.id, text: `${node.name}の出庫先を、停止中の ${other.id} がふさいでいます。` });
+  }
+  return warnings;
 }
 
 // ---------------------------------------------------------------------------
-// Layer 1：駅エリア
+// Layer 1：駅（ホーム・駅名看板・待機スロット）
 // ---------------------------------------------------------------------------
 
-function CapacityDots({ x, y, counts, capacity }: { x: number; y: number; counts: PassengerCounts; capacity: number }) {
-  const colors: PassengerColor[] = [
-    ...Array<PassengerColor>(counts.green).fill("green"),
-    ...Array<PassengerColor>(counts.blue).fill("blue"),
-    ...Array<PassengerColor>(counts.yellow).fill("yellow"),
-  ];
+const SLOT_W = 20;
+const SLOT_GAP = 5;
+
+function Passenger({ x, y, color, isNew }: { x: number; y: number; color: PassengerColor | null; isNew: boolean }) {
+  if (!color) {
+    return <rect x={x - SLOT_W / 2} y={y - 13} width={SLOT_W} height={26} rx={5} className="bc-slot bc-slot--empty" />;
+  }
+  return (
+    <g transform={`translate(${x}, ${y})`}>
+      {/* 位置は外側の g、出現アニメーション（scale）は内側の g に分ける */}
+      <g className={`bc-slot bc-slot--${color}${isNew ? " is-new" : ""}`}>
+        <rect x={-SLOT_W / 2} y={-13} width={SLOT_W} height={26} rx={5} className="bc-slot__bg" />
+        <circle cy={-5} r={4} className="bc-slot__person" />
+        <path d="M -6.5 10 C -6.5 2, 6.5 2, 6.5 10 Z" className="bc-slot__person" />
+      </g>
+    </g>
+  );
+}
+
+function WaitingSlots({
+  cx,
+  y,
+  waiting,
+  before,
+  capacity,
+}: {
+  cx: number;
+  y: number;
+  waiting: PassengerCounts;
+  before: PassengerCounts | null;
+  capacity: number;
+}) {
+  const slots: { color: PassengerColor; isNew: boolean }[] = [];
+  for (const color of PASSENGER_COLORS) {
+    for (let i = 0; i < waiting[color]; i++) slots.push({ color, isNew: !!before && i >= before[color] });
+  }
+  const total = capacity * SLOT_W + (capacity - 1) * SLOT_GAP;
+  const left = cx - total / 2 + SLOT_W / 2;
   return (
     <g>
       {Array.from({ length: capacity }, (_, i) => {
-        const color = colors[i];
+        const slot = slots[i];
         return (
-          <circle
+          <Passenger
             key={i}
-            cx={x + i * 15}
-            cy={y}
-            r={5.5}
-            className={color ? `bc-dot bc-dot--${color}` : "bc-dot bc-dot--empty"}
+            x={left + i * (SLOT_W + SLOT_GAP)}
+            y={y}
+            color={slot?.color ?? null}
+            isNew={slot?.isNew ?? false}
           />
         );
       })}
@@ -122,23 +210,40 @@ function CapacityDots({ x, y, counts, capacity }: { x: number; y: number; counts
   );
 }
 
-function StationAreas({ board, layout }: { board: Board; layout: BoardLayout }) {
+function Stations({ state, layout, fx }: { state: GameState; layout: BoardLayout; fx: ResolutionFx | null }) {
+  const { board } = state;
   return (
     <g className="bc-layer-stations">
       {Object.values(board.stations).map((station) => {
         const s = layout.stations[station.id];
         if (!s) return null;
         const total = getTotalPassengers(station.waiting);
-        const full = total >= station.capacity;
-        const dotsW = (station.capacity - 1) * 15;
+        const overflow = !!fx && AFTER_SPAWN.has(fx.step) && fx.overflow.has(station.id);
+        const collected = !!fx && fx.step === "collect" && fx.collected.has(station.id);
+        const before = fx && AFTER_SPAWN.has(fx.step) ? fx.beforeSpawn[station.id] ?? null : null;
+        const signW = Math.max(118, station.name.length * 14 + 28);
+        const cls = `${overflow ? " is-overflow" : ""}${collected ? " is-collected" : ""}`;
         return (
-          <g key={station.id}>
-            <rect x={s.x} y={s.y} width={s.w} height={s.h} rx={12} className={`bc-station-area${full ? " is-full" : ""}`} />
-            <text x={s.x + s.w / 2} y={s.headerY - 26} className="bc-station-name" textAnchor="middle">
-              {station.name}
-            </text>
-            <CapacityDots x={s.x + s.w / 2 - dotsW / 2 - 14} y={s.headerY - 9} counts={station.waiting} capacity={station.capacity} />
-            <text x={s.x + s.w / 2 + dotsW / 2 + 2} y={s.headerY - 5} className={`bc-station-count${full ? " is-full" : ""}`}>
+          <g key={station.id} className={`bc-station bc-station--${station.company}${cls}`}>
+            {/* 看板からホームへの支柱 */}
+            <line x1={s.cx} y1={LAYOUT.slotsY + 16} x2={s.cx} y2={s.y} className="bc-station__post" />
+            {/* ホーム */}
+            <rect x={s.x} y={s.y} width={s.w} height={s.h} rx={10} className="bc-station__platform" />
+            {/* 駅名看板 */}
+            <g className="bc-sign">
+              <rect x={s.cx - signW / 2} y={LAYOUT.signTop} width={signW} height={LAYOUT.signH} rx={6} className="bc-sign__board" />
+              <rect x={s.cx - signW / 2} y={LAYOUT.signTop + LAYOUT.signH - 6} width={signW} height={6} className="bc-sign__band" />
+              <text x={s.cx} y={LAYOUT.signTop + 20} textAnchor="middle" className="bc-sign__name">
+                {station.name}
+              </text>
+            </g>
+            {/* 待機スロット（定員分） */}
+            <WaitingSlots cx={s.cx} y={LAYOUT.slotsY} waiting={station.waiting} before={before} capacity={station.capacity} />
+            <text
+              x={s.cx + (station.capacity * (SLOT_W + SLOT_GAP)) / 2 + 6}
+              y={LAYOUT.slotsY + 4}
+              className={`bc-station__count${total >= station.capacity ? " is-full" : ""}`}
+            >
               {total}/{station.capacity}
             </text>
           </g>
@@ -149,325 +254,359 @@ function StationAreas({ board, layout }: { board: Board; layout: BoardLayout }) 
 }
 
 // ---------------------------------------------------------------------------
-// Layer 2：線路・ブロック
+// Layer 2：線路
 // ---------------------------------------------------------------------------
 
-function Rails({
-  board,
-  layout,
-  candidateEdgeIds,
-  intendedEdgeId,
-}: {
-  board: Board;
-  layout: BoardLayout;
-  candidateEdgeIds: Set<string>;
-  intendedEdgeId: string | null;
-}) {
+function Rails({ board, layout }: { board: Board; layout: BoardLayout }) {
   return (
     <g className="bc-layer-rails">
       {Object.values(board.edges).map((edge) => {
-        const a = layout.nodes[edge.from];
-        const b = layout.nodes[edge.to];
-        if (!a || !b) return null;
-        const state = edge.id === intendedEdgeId ? " is-intended" : candidateEdgeIds.has(edge.id) ? " is-candidate" : "";
-
-        if (edge.kind === "reversal") {
-          // 待避線（外側）から反対路線の待避線へ回り込む U ターン
-          const side = a.cx <= layout.width / 2 ? -1 : 1;
-          const sx = a.cx + (side * a.w) / 2;
-          const ex = b.cx + (side * b.w) / 2;
-          const bulge = 58;
-          const d = `M ${sx} ${a.cy} C ${sx + side * bulge} ${a.cy}, ${ex + side * bulge} ${b.cy}, ${ex} ${b.cy}`;
-          return (
-            <g key={edge.id}>
-              <path d={d} className={`bc-rail bc-rail--reversal bc-rail--${edge.toLine}${state}`} markerEnd="url(#bc-arrow)" />
-              <text
-                x={Math.max(sx, ex) * (side > 0 ? 1 : 0) + Math.min(sx, ex) * (side < 0 ? 1 : 0) + side * 50}
-                y={(a.cy + b.cy) / 2}
-                className="bc-rail-label"
-                textAnchor="middle"
-              >
+        const p = edgePath(edge, layout);
+        if (!p) return null;
+        const kind =
+          edge.kind === "advance"
+            ? `bc-rail--${edge.line}`
+            : edge.kind === "reversal"
+              ? `bc-rail--reversal bc-rail--${edge.toLine}`
+              : "bc-rail--depot";
+        return (
+          <g key={edge.id} className={`bc-rail ${kind}`}>
+            <path d={p.d} className="bc-rail__bed" />
+            <path d={p.d} className="bc-rail__line" />
+            {p.label && (
+              <text x={p.label.x} y={p.label.y + 4} textAnchor="middle" className="bc-rail__label">
                 ↺
               </text>
-            </g>
-          );
-        }
-
-        const d = railPath({ x: a.cx, y: a.cy }, { x: b.cx, y: b.cy });
-        const cls = edge.kind === "advance" ? `bc-rail bc-rail--${edge.line}` : "bc-rail bc-rail--depot";
-        return <path key={edge.id} d={d} className={`${cls}${state}`} />;
+            )}
+          </g>
+        );
       })}
     </g>
   );
 }
 
-function BlockShape({
-  block,
-  node,
-  candidate,
-  onPick,
-}: {
-  block: BlockNode;
-  node: NodeLayout;
-  candidate: boolean;
-  onPick: () => void;
-}) {
+// ---------------------------------------------------------------------------
+// Layer 3：ブロック・拠点
+// ---------------------------------------------------------------------------
+
+function BlockShape({ block, node }: { block: BlockNode; node: NodeLayout }) {
   const x = node.cx - node.w / 2;
   const y = node.cy - node.h / 2;
-  const isPlatform = block.location === "station";
-  const arrow = block.line === "green" ? "◀" : "▶";
-  const label = isPlatform
-    ? block.track === "main"
-      ? "本線"
-      : "待避線"
-    : block.location === "section"
-      ? `${block.line === "green" ? "G" : "B"}${block.index}`
-      : "境界";
+  if (block.location === "station") {
+    return (
+      <g className={`bc-block bc-block--station bc-block--${block.line}`}>
+        <rect x={x} y={y} width={node.w} height={node.h} rx={5} className="bc-block__body" />
+        <text x={x + 3} y={y - 4} className="bc-block__label">
+          {block.line === "green" ? "緑" : "青"}・{block.track === "main" ? "本線" : "待避線"}
+        </text>
+      </g>
+    );
+  }
+  const label = block.location === "section" ? `${block.line === "green" ? "G" : "B"}${block.index}` : "境界";
   return (
-    <g
-      className={`bc-block bc-block--${block.line} bc-block--${block.location}${candidate ? " is-candidate" : ""}`}
-      onClick={(e) => {
-        if (!candidate) return;
-        e.stopPropagation();
-        onPick();
-      }}
-    >
-      <rect x={x} y={y} width={node.w} height={node.h} rx={isPlatform ? 6 : node.h / 2} className="bc-block__body" />
-      {isPlatform ? (
-        <text x={x + 4} y={y - 4} className="bc-block__label">
-          {label}
-        </text>
-      ) : (
-        <text x={node.cx} y={node.cy + 4} className="bc-block__label bc-block__label--inside" textAnchor="middle">
-          {label} {arrow}
-        </text>
-      )}
+    <g className={`bc-block bc-block--${block.location} bc-block--${block.line}`}>
+      <rect x={x} y={y} width={node.w} height={node.h} rx={node.h / 2} className="bc-block__body" />
+      <text x={x + 10} y={node.cy + 4} className="bc-block__label bc-block__label--inside">
+        {label}
+      </text>
     </g>
   );
 }
 
 function FacilityShape({
+  state,
   facility,
   node,
-  count,
-  candidate,
-  onPick,
+  blocked,
+  disabled,
+  onCycleExit,
 }: {
+  state: GameState;
   facility: FacilityNode;
   node: NodeLayout;
-  count: number;
-  candidate: boolean;
-  onPick: () => void;
+  blocked: boolean;
+  disabled: boolean;
+  onCycleExit: () => void;
 }) {
+  const { board } = state;
   const x = node.cx - node.w / 2;
   const y = node.cy - node.h / 2;
-  const capacity = facility.facilityKind === "terminalGarage" ? `/${facility.capacity}` : "";
+  const count = getFacilityTrainCount(facility);
+  const countLabel =
+    facility.facilityKind === "terminalGarage"
+      ? `${count} / ${facility.capacity} 編成`
+      : facility.facilityKind === "cargoBase"
+        ? `貨物待機 ${count}`
+        : `格納 ${count} 編成`;
+  const nextId = getNextExitTrainId(facility);
+  const reservable = isExitReservable(facility);
+  const reserved = getReservedExitEdge(board, facility);
+  const canPress = reservable && !disabled && (count > 0 || reserved !== null);
+  const btnY = y + node.h - 30;
+
   return (
-    <g
-      className={`bc-facility${candidate ? " is-candidate" : ""}`}
-      onClick={(e) => {
-        if (!candidate) return;
-        e.stopPropagation();
-        onPick();
-      }}
-    >
-      <rect x={x} y={y} width={node.w} height={node.h} rx={8} className="bc-facility__body" />
-      <text x={x + 10} y={y + 16} className="bc-facility__name">
+    <g className={`bc-facility bc-facility--${facility.facilityKind}${blocked ? " is-blocked" : ""}`}>
+      <rect x={x} y={y} width={node.w} height={node.h} rx={10} className="bc-facility__body" />
+      <path d={`M ${x + 12} ${y + 20} l 8 -8 l 8 8 v 8 h -16 z`} className="bc-facility__icon" />
+      <text x={x + 34} y={y + 23} className="bc-facility__name">
         {facility.name}
       </text>
-      <text x={x + node.w - 10} y={y + 16} className="bc-facility__count" textAnchor="end">
-        {count}編成{capacity}
+      <text x={x + node.w - 12} y={y + 23} textAnchor="end" className="bc-facility__count">
+        {countLabel}
       </text>
+      {reservable ? (
+        <g
+          className={`bc-exit-btn${reserved ? " is-reserved" : ""}${canPress ? "" : " is-disabled"}`}
+          onClick={(e) => {
+            e.stopPropagation();
+            if (canPress) onCycleExit();
+          }}
+          role="button"
+          aria-label={`${facility.name}の出庫予約を切り替える`}
+        >
+          <title>クリックで切り替え：予約なし → 出庫先1 → 出庫先2 → 予約なし（先に入庫した編成から出庫）</title>
+          <rect x={x + 10} y={btnY} width={node.w - 20} height={22} rx={11} className="bc-exit-btn__body" />
+          <text x={node.cx} y={btnY + 15} textAnchor="middle" className="bc-exit-btn__text">
+            {reserved
+              ? `出庫 ▸ ${getNodeDisplayName(board, reserved.to)}${nextId ? `（${nextId}）` : ""}`
+              : count > 0
+                ? `出庫：予約なし（次は ${nextId}）`
+                : "出庫：格納編成なし"}
+          </text>
+        </g>
+      ) : (
+        <text x={node.cx} y={btnY + 15} textAnchor="middle" className="bc-facility__note">
+          出庫はシステムが自動で行います
+        </text>
+      )}
     </g>
   );
 }
 
 // ---------------------------------------------------------------------------
-// Layer 3：列車コマ
+// Layer 4：進行先の矢印
 // ---------------------------------------------------------------------------
 
+function RouteArrows({
+  state,
+  layout,
+  warnEdges,
+  ghostEdges,
+}: {
+  state: GameState;
+  layout: BoardLayout;
+  warnEdges: Set<EdgeId>;
+  ghostEdges: EdgeId[];
+}) {
+  const { board } = state;
+  const arrows: { id: EdgeId; cls: string; marker: string }[] = [];
+  for (const train of Object.values(state.trains)) {
+    const edge = getIntendedEdge(board, train);
+    if (!edge) continue;
+    const warn = warnEdges.has(edge.id);
+    const royal = train.kind === "royal";
+    arrows.push({
+      id: edge.id,
+      cls: warn ? "is-warn" : royal ? "is-royal" : "",
+      marker: warn ? "bc-head-warn" : royal ? "bc-head-royal" : "bc-head",
+    });
+  }
+  for (const node of Object.values(board.nodes)) {
+    if (!isFacility(node)) continue;
+    const edge = getReservedExitEdge(board, node);
+    if (!edge) continue;
+    const warn = warnEdges.has(edge.id);
+    arrows.push({ id: edge.id, cls: `is-exit${warn ? " is-warn" : ""}`, marker: warn ? "bc-head-warn" : "bc-head" });
+  }
+  return (
+    <g className="bc-layer-arrows">
+      {ghostEdges.map((id) => {
+        const edge = board.edges[id];
+        const p = edge ? edgePath(edge, layout, 5) : null;
+        return p ? <path key={`ghost-${id}`} d={p.d} className="bc-arrow is-ghost" markerEnd="url(#bc-head-ghost)" /> : null;
+      })}
+      {arrows.map((a) => {
+        const edge = board.edges[a.id];
+        const p = edge ? edgePath(edge, layout, 5) : null;
+        return p ? <path key={a.id} d={p.d} className={`bc-arrow ${a.cls}`} markerEnd={`url(#${a.marker})`} /> : null;
+      })}
+    </g>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Layer 5：列車（機関車＋客車のシルエット）
+// ---------------------------------------------------------------------------
+
+function TrainSilhouette({ kind }: { kind: Train["kind"] }) {
+  return (
+    <g className="bc-train__art">
+      {/* 後ろの車両 */}
+      {kind === "freight" ? (
+        <>
+          <rect x={-44} y={-3} width={40} height={11} rx={2} className="bc-train__car" />
+          <rect x={-41} y={-9} width={15} height={7} rx={1} className="bc-train__cargo" />
+          <rect x={-23} y={-9} width={15} height={7} rx={1} className="bc-train__cargo" />
+        </>
+      ) : (
+        <>
+          <rect x={-44} y={-9} width={40} height={17} rx={4} className="bc-train__car" />
+          <rect x={-40} y={-5} width={8} height={5} rx={1} className="bc-train__window" />
+          <rect x={-28} y={-5} width={8} height={5} rx={1} className="bc-train__window" />
+          <rect x={-16} y={-5} width={8} height={5} rx={1} className="bc-train__window" />
+          <rect x={-44} y={3} width={40} height={2.5} className="bc-train__stripe" />
+        </>
+      )}
+      <rect x={-5} y={1} width={6} height={2.5} className="bc-train__coupler" />
+      {/* 機関車（進行方向が右） */}
+      <path d="M 0 -9 H 28 Q 32 -9 34 -6 L 43 3 Q 45 8 40 8 H 0 Z" className="bc-train__loco" />
+      <rect x={4} y={-5} width={13} height={5} rx={1} className="bc-train__window" />
+      <path d="M 27 -6 H 31 L 36 -1 H 27 Z" className="bc-train__window" />
+      <rect x={0} y={3} width={42} height={2.5} className="bc-train__stripe" />
+      {[-36, -12, 8, 32].map((wx) => (
+        <circle key={wx} cx={wx} cy={9.5} r={3} className="bc-train__wheel" />
+      ))}
+    </g>
+  );
+}
+
 function TrainToken({
-  board,
+  state,
   train,
   x,
   y,
-  selected,
-  onSelect,
+  blocked,
+  disabled,
+  onCycle,
+  onHover,
 }: {
-  board: Board;
+  state: GameState;
   train: Train;
   x: number;
   y: number;
-  selected: boolean;
-  onSelect: () => void;
+  blocked: boolean;
+  disabled: boolean;
+  onCycle: () => void;
+  onHover: (hovered: boolean) => void;
 }) {
+  const { board } = state;
   const dir = getTrainDirection(board, train);
-  const w = TOKEN_W / 2;
-  const h = TOKEN_H / 2;
-  const tip = 8;
-  const points =
-    dir === "east"
-      ? `${-w},${-h} ${w - tip},${-h} ${w},0 ${w - tip},${h} ${-w},${h}`
-      : dir === "west"
-        ? `${-w + tip},${-h} ${w},${-h} ${w},${h} ${-w + tip},${h} ${-w},0`
-        : null;
-  const motion = motionOf(train);
+  const controllable = isPlayerControllable(train);
+  const order = getTrainOrder(board, train);
+  const going = train.kind === "royal" || order !== "stop";
   const yellow = train.kind === "local" ? train.yellowPassengers : 0;
+  const owner = train.owner === "special" ? "special" : train.owner;
+  const cycle = controllable ? getTrainCycle(board, train) : [];
+  const title = controllable
+    ? `${train.id}：${describeOrder(board, order)}\nクリックで切り替え：${cycle.map((o) => describeOrder(board, o)).join(" → ")}`
+    : `${train.id}：王宮列車（システムが自動で運行）`;
 
   return (
     <g
-      className={`bc-train bc-train--${train.kind} bc-train--${motion}${selected ? " is-selected" : ""}`}
-      transform={`translate(${x}, ${y})`}
+      className={`bc-train bc-train--${train.kind} bc-train--owner-${owner}${controllable && !disabled ? " is-clickable" : ""}${blocked ? " is-blocked" : ""}`}
+      style={{ transform: `translate(${x}px, ${y}px)` }}
       onClick={(e) => {
         e.stopPropagation();
-        onSelect();
+        if (controllable && !disabled) onCycle();
       }}
+      onMouseEnter={() => onHover(true)}
+      onMouseLeave={() => onHover(false)}
     >
-      {points ? (
-        <polygon points={points} className="bc-train__body" />
-      ) : (
-        <rect x={-w} y={-h} width={TOKEN_W} height={TOKEN_H} rx={5} className="bc-train__body" />
-      )}
-      <text x={dir === "west" ? 3 : -3} y={4} className="bc-train__id" textAnchor="middle">
-        {train.id}
-      </text>
-      <g transform={`translate(${-w + 2}, ${-h - 2})`}>
-        <circle r={7} className={`bc-train__motion bc-train__motion--${motion}`} />
-        <text y={3.5} textAnchor="middle" className="bc-train__motion-icon">
-          {motion === "go" ? "▶" : "■"}
-        </text>
+      <title>{title}</title>
+      <rect x={-48} y={-34} width={96} height={58} className="bc-train__hit" />
+      <g transform={dir === "west" ? "scale(-1, 1)" : undefined}>
+        <TrainSilhouette kind={train.kind} />
+      </g>
+      {/* 進行・停止アイコン（常時表示） */}
+      <g transform="translate(0, -24)" className={`bc-order ${going ? "bc-order--go" : "bc-order--stop"}`}>
+        {going ? (
+          <>
+            <circle r={9} className="bc-order__bg" />
+            <path d={dir === "west" ? "M 3.5 -5 L -4.5 0 L 3.5 5 Z" : "M -3.5 -5 L 4.5 0 L -3.5 5 Z"} className="bc-order__icon" />
+          </>
+        ) : (
+          <>
+            <path d="M -3.7 -9 H 3.7 L 9 -3.7 V 3.7 L 3.7 9 H -3.7 L -9 3.7 V -3.7 Z" className="bc-order__bg" />
+            <rect x={-4.5} y={-1.6} width={9} height={3.2} className="bc-order__icon" />
+          </>
+        )}
       </g>
       {yellow > 0 && (
-        <g transform={`translate(${w - 2}, ${-h - 2})`}>
-          <circle r={8} className="bc-train__yellow" />
-          <text y={3.5} textAnchor="middle" className="bc-train__yellow-text">
+        <g transform={`translate(${dir === "west" ? 24 : -24}, -16)`} className="bc-train__yellow">
+          <circle r={8} />
+          <text y={3.5} textAnchor="middle">
             {yellow}
           </text>
         </g>
       )}
+      <text y={23} textAnchor="middle" className="bc-train__id">
+        {train.kind === "royal" ? "♛ " : ""}
+        {train.id}
+      </text>
     </g>
   );
 }
 
 // ---------------------------------------------------------------------------
-// 吹き出し（列車の操作）
+// 上部バー（山札・ターン・特殊列車の残りターン）と解決ステップ
 // ---------------------------------------------------------------------------
 
-const POPOVER_W = 288;
-
-function TrainPopover({
-  state,
-  train,
-  anchor,
-  boardWidth,
-  boardHeight,
-  onClose,
-  onMotion,
-  onEdge,
-}: {
-  state: GameState;
-  train: Train;
-  anchor: { x: number; y: number };
-  boardWidth: number;
-  boardHeight: number;
-  onClose: () => void;
-  onMotion: (motion: TrainMotion) => void;
-  onEdge: (edgeId: string | null) => void;
-}) {
-  const { board } = state;
-  const options = getMoveOptions(board, train);
-  const defaultEdge = getDefaultEdge(board, train);
-  const motion = motionOf(train);
-  const controllable = train.kind !== "royal";
-  const inFacility = train.placement.where === "facility";
-
-  const above = anchor.y > boardHeight * 0.55;
-  const left = Math.min(Math.max(anchor.x, POPOVER_W / 2 + 8), boardWidth - POPOVER_W / 2 - 8);
-  const tailX = anchor.x - left + POPOVER_W / 2;
-
+function TopBar({ state, company, phase }: { state: GameState; company: CompanyId; phase: ScreenPhase }) {
+  const decks = state.decks[company];
+  const turn = state.turnState.turn;
+  const countdown = (kind: "royal" | "freight") => {
+    const next = state.countdowns.find((c) => c.kind === kind)?.nextTurn ?? null;
+    return next === null ? "予定なし" : next <= turn ? "発車" : `あと ${next - turn} ターン`;
+  };
   return (
-    <div
-      className={`bc-popover ${above ? "is-above" : "is-below"}`}
-      style={{
-        left,
-        top: above ? anchor.y - 20 : anchor.y + 20,
-        width: POPOVER_W,
-        ["--tail-x" as string]: `${tailX}px`,
-      }}
-      onClick={(e) => e.stopPropagation()}
-      role="dialog"
-      aria-label={`${train.id} の操作`}
-    >
-      <header className="bc-popover__header">
-        <span className={`bc-kind bc-kind--${train.kind}`}>{TRAIN_KIND_LABEL[train.kind]}</span>
-        <strong>{train.id}</strong>
-        <button type="button" className="bc-popover__close" onClick={onClose} aria-label="閉じる">
-          ×
-        </button>
-      </header>
-      <div className="bc-popover__meta">
-        📍 {placementLabel(board, train)}
-        {train.kind === "local" && train.yellowPassengers > 0 && (
-          <span className="bc-popover__yellow">黄色の乗客 {train.yellowPassengers}名</span>
-        )}
+    <header className="bc-top">
+      <div className="bc-top__title">
+        <span className="bc-top__logo">RAIL STRATEGIST</span>
+        <span className="bc-top__sub">{company}社 運行指令</span>
       </div>
-
-      {!controllable ? (
-        <p className="bc-popover__note">王宮列車はシステムが自動で走らせます。</p>
-      ) : (
-        <>
-          <div className="bc-switch" role="group" aria-label="進行・停止">
-            <button type="button" className={`bc-switch__go${motion === "go" ? " is-active" : ""}`} onClick={() => onMotion("go")}>
-              ▶ 進行
-            </button>
-            <button type="button" className={`bc-switch__stop${motion === "stop" ? " is-active" : ""}`} onClick={() => onMotion("stop")}>
-              ■ 停止
-            </button>
+      <div className="bc-decks" aria-label="山札">
+        {DECK_KINDS.map((kind) => (
+          <div key={kind} className={`bc-deck bc-deck--${kind}`} title={`${DECK_LABEL[kind]}の山札（捨て札 ${decks[kind].discardPile.length}枚）`}>
+            <span className="bc-deck__card" />
+            <span className="bc-deck__label">{DECK_LABEL[kind]}</span>
+            <span className="bc-deck__count">{decks[kind].drawPile.length}</span>
           </div>
+        ))}
+      </div>
+      <div className="bc-top__status">
+        <div className="bc-top__turn">
+          <span className="bc-caption">TURN</span>
+          <strong>{turn}</strong>
+          <small>/ {state.turnState.totalTurns}</small>
+        </div>
+        <div className="bc-top__countdowns">
+          <span>♛ 王宮列車：{countdown("royal")}</span>
+          <span>▤ 貨物列車：{countdown("freight")}</span>
+        </div>
+        <span className={`bc-phase bc-phase--${phase}`}>
+          {phase === "operation" ? "操作中" : phase === "finished" ? "終了" : "解決中"}
+        </span>
+      </div>
+    </header>
+  );
+}
 
-          <div className={`bc-routes${motion !== "go" ? " is-disabled" : ""}`}>
-            <div className="bc-routes__title">{motion === "go" ? "どこへ進む？" : "停止中（進行にすると移動先を選べます）"}</div>
-            {!inFacility && (
-              <button
-                type="button"
-                className={`bc-route${train.control.selectedEdgeId === null ? " is-active" : ""}`}
-                disabled={motion !== "go"}
-                onClick={() => onEdge(null)}
-              >
-                <span className="bc-route__icon">★</span>
-                <span>おまかせ{defaultEdge ? `（${getNodeDisplayName(board, defaultEdge.to)}）` : "（進める先なし）"}</span>
-              </button>
-            )}
-            {options.map((edge) => {
-              const target = board.nodes[edge.to];
-              const occupied = target && isBlock(target) ? getTrainOnBlock(state, target.id) : null;
-              return (
-                <button
-                  type="button"
-                  key={edge.id}
-                  className={`bc-route bc-route--${edge.kind}${train.control.selectedEdgeId === edge.id ? " is-active" : ""}`}
-                  disabled={motion !== "go"}
-                  onClick={() => onEdge(edge.id)}
-                >
-                  <span className="bc-route__icon">{EDGE_ICON[edge.kind]}</span>
-                  <span>
-                    {EDGE_VERB[edge.kind]}：{getNodeDisplayName(board, edge.to)}
-                    {occupied && <em className="bc-route__warn">（{occupied.id} がいます）</em>}
-                  </span>
-                </button>
-              );
-            })}
-            {options.length === 0 && <p className="bc-popover__note">この位置から進める線路はありません。</p>}
-            {inFacility && motion === "go" && train.control.selectedEdgeId === null && (
-              <p className="bc-popover__note">出庫先を選んでください。</p>
-            )}
-          </div>
-          {motion === "go" && options.length > 0 && (
-            <p className="bc-popover__hint">盤面で光っているマスをクリックしても選べます。</p>
-          )}
-        </>
-      )}
-    </div>
+function StepBar({ fx, messages }: { fx: ResolutionFx | null; messages: SampleMessage[] }) {
+  if (!fx || fx.step === "done") return null;
+  const activeIndex = RESOLUTION_STEPS.indexOf(fx.step);
+  return (
+    <ol className="bc-steps" aria-label="ターン解決">
+      {RESOLUTION_STEPS.map((step, i) => {
+        const n = messages.filter((m) => m.step === step).length;
+        return (
+          <li key={step} className={`bc-steps__item${i === activeIndex ? " is-active" : ""}${i < activeIndex ? " is-done" : ""}`}>
+            <span className="bc-steps__no">{i + 1}</span>
+            {STEP_LABEL[step]}
+            {n > 0 && <span className="bc-steps__n">{n}</span>}
+          </li>
+        );
+      })}
+    </ol>
   );
 }
 
@@ -475,245 +614,299 @@ function TrainPopover({
 // 本体
 // ---------------------------------------------------------------------------
 
+const PLAYER: CompanyId = "A";
+
 export function BoardCanvas() {
   const [state, setState] = useState<GameState>(() => createInitialSampleBoardState());
-  const [history, setHistory] = useState<GameState[]>([]);
-  const [selectedTrainId, setSelectedTrainId] = useState<string | null>(null);
-  const [messages, setMessages] = useState<string[]>([]);
+  /** 解決演出中に盤面へ表示する途中経過（なければ state を表示）。 */
+  const [displayOverride, setDisplayOverride] = useState<GameState | null>(null);
+  const [phase, setPhase] = useState<ScreenPhase>("operation");
+  const [fx, setFx] = useState<ResolutionFx | null>(null);
+  const [pendingMessages, setPendingMessages] = useState<SampleMessage[]>([]);
+  const [log, setLog] = useState<{ turn: number; messages: SampleMessage[] } | null>(null);
+  const [hoveredTrainId, setHoveredTrainId] = useState<TrainId | null>(null);
 
-  const { board } = state;
+  const timers = useRef<number[]>([]);
+  const clearTimers = () => {
+    for (const t of timers.current) window.clearTimeout(t);
+    timers.current = [];
+  };
+  useEffect(() => clearTimers, []);
+
+  const display = displayOverride ?? state;
+  const { board } = display;
   const layout = useMemo(() => computeBoardLayout(board), [board]);
-  const selectedTrain = selectedTrainId ? state.trains[selectedTrainId] ?? null : null;
-  const finished = state.turnState.timer.phase === "finished";
+  const busy = phase !== "operation";
 
-  // 選択中の列車の移動候補（ノード → エッジ）と、次のターンに通る予定のエッジ
-  const { candidateByNode, candidateEdgeIds, intendedEdgeId } = useMemo(() => {
-    const byNode = new Map<NodeId, string>();
-    const edges = new Set<string>();
-    let intended: string | null = null;
-    if (selectedTrain && selectedTrain.kind !== "royal") {
-      for (const e of getMoveOptions(board, selectedTrain)) {
-        if (!byNode.has(e.to)) byNode.set(e.to, e.id);
-        edges.add(e.id);
-      }
-      intended = getIntendedEdge(board, selectedTrain)?.id ?? null;
-    }
-    return { candidateByNode: byNode, candidateEdgeIds: edges, intendedEdgeId: intended };
-  }, [board, selectedTrain]);
+  const warnings = useMemo(() => (busy ? [] : computeWarnings(state)), [state, busy]);
+  const warnEdges = useMemo(() => new Set(warnings.map((w) => w.edgeId)), [warnings]);
 
-  const updateTrain = (trainId: string, update: (train: Train) => void) => {
+  // マウスを乗せた列車の、選んでいない進行先（切り替え候補）を薄く表示する
+  const ghostEdges = useMemo(() => {
+    if (busy || !hoveredTrainId) return [];
+    const train = state.trains[hoveredTrainId];
+    if (!train || !isPlayerControllable(train)) return [];
+    const current = getIntendedEdge(state.board, train)?.id;
+    return getMoveOptions(state.board, train)
+      .map((e) => e.id)
+      .filter((id) => id !== current);
+  }, [busy, hoveredTrainId, state]);
+
+  const update = (mutate: (next: GameState) => void) => {
     setState((prev) => {
       const next = structuredClone(prev);
-      const train = next.trains[trainId];
-      if (train) update(train);
+      mutate(next);
       return next;
     });
   };
 
-  const pickEdge = (edgeId: string | null) => {
-    if (!selectedTrain) return;
-    updateTrain(selectedTrain.id, (t) => {
-      if (edgeId !== null) t.control.motion = "go";
-      t.control.selectedEdgeId = edgeId;
+  const cycleTrain = (trainId: TrainId) =>
+    update((next) => {
+      const train = next.trains[trainId];
+      if (!train) return;
+      const cycle = getTrainCycle(next.board, train);
+      const index = cycle.indexOf(getTrainOrder(next.board, train));
+      const order = cycle[(index + 1) % cycle.length] ?? "stop";
+      train.control = order === "stop" ? { motion: "stop", selectedEdgeId: null } : { motion: "go", selectedEdgeId: order };
+    });
+
+  const cycleExit = (facilityId: NodeId) =>
+    update((next) => {
+      const facility = next.board.nodes[facilityId];
+      if (!facility || !isFacility(facility) || !isExitReservable(facility)) return;
+      const cycle = getExitCycle(next.board, facility);
+      const index = cycle.indexOf(facility.exitReservation);
+      facility.exitReservation = cycle[(index + 1) % cycle.length] ?? null;
+    });
+
+  const handleNext = () => {
+    if (busy) return;
+    const result = resolveSampleTurn(state);
+    const blockedTrains = new Set<TrainId>();
+    const blockedFacilities = new Set<NodeId>();
+    for (const e of result.log.penaltyEvents) {
+      if (e.kind !== "blockedAhead" && e.kind !== "royalTrainStopped") continue;
+      const node = e.nodeId ? state.board.nodes[e.nodeId] : undefined;
+      if (node && isFacility(node)) blockedFacilities.add(node.id);
+      else if (e.trainId) blockedTrains.add(e.trainId);
+    }
+    const base: Omit<ResolutionFx, "step"> = {
+      collected: new Set(result.log.collections.map((c) => c.stationId)),
+      blockedTrains,
+      blockedFacilities,
+      overflow: new Set(result.log.spawns.filter((s) => s.overflowed > 0).map((s) => s.card.stationId)),
+      beforeSpawn: Object.fromEntries(
+        Object.values(result.stages.afterCollect.board.stations).map((s) => [s.id, { ...s.waiting }]),
+      ),
+    };
+
+    clearTimers();
+    setHoveredTrainId(null);
+    setFx(null);
+    setPendingMessages(result.messages);
+    setPhase("closing");
+    const at = (ms: number, fn: () => void) => timers.current.push(window.setTimeout(fn, ms));
+    at(CLOSING_MS, () => {
+      setPhase("resolving");
+      setDisplayOverride(result.stages.afterMove);
+      setFx({ ...base, step: "move" });
+    });
+    at(CLOSING_MS + STEP_MS, () => {
+      setDisplayOverride(result.stages.afterCollect);
+      setFx({ ...base, step: "collect" });
+    });
+    at(CLOSING_MS + STEP_MS * 2, () => setFx({ ...base, step: "penalty" }));
+    at(CLOSING_MS + STEP_MS * 3, () => {
+      setDisplayOverride(result.state);
+      setFx({ ...base, step: "spawn" });
+    });
+    at(CLOSING_MS + STEP_MS * 4 + 300, () => {
+      setState(result.state);
+      setDisplayOverride(null);
+      setFx({ ...base, step: "done" });
+      setLog({ turn: state.turnState.turn, messages: result.messages });
+      setPhase(result.state.turnState.timer.phase === "finished" ? "finished" : "operation");
     });
   };
 
-  const handleNext = () => {
-    if (finished) return;
-    const result = resolveSampleTurn(state);
-    setHistory((h) => [...h, state]);
-    setState(result.state);
-    setMessages(result.messages.length > 0 ? result.messages : ["変化はありませんでした。"]);
-  };
-
-  const handlePrev = () => {
-    const prev = history[history.length - 1];
-    if (!prev) return;
-    setHistory((h) => h.slice(0, -1));
-    setState(prev);
-    setMessages([`ターン${prev.turnState.turn}の開始時点に戻しました。`]);
-  };
-
   const handleReset = () => {
+    clearTimers();
     setState(createInitialSampleBoardState());
-    setHistory([]);
-    setSelectedTrainId(null);
-    setMessages(["初期状態に戻しました。"]);
+    setDisplayOverride(null);
+    setFx(null);
+    setLog(null);
+    setPendingMessages([]);
+    setPhase("operation");
   };
 
-  const trains = Object.values(state.trains);
-  const anchor = selectedTrain ? trainAnchor(state, layout, selectedTrain) : null;
-  const score = state.score.byCompany.A;
+  const team = display.score;
+  const received = REQUEST_KINDS.map((kind) => state.requests[PLAYER].received[kind]).filter(
+    (r): r is NonNullable<typeof r> => !!r && r.sentTurn === state.turnState.turn,
+  );
 
   return (
-    <div className="bc-root">
-      <main className="bc-stage">
-        <div className="bc-board" style={{ width: layout.width, height: layout.height }}>
-          <svg
-            className="bc-svg"
-            width={layout.width}
-            height={layout.height}
-            onClick={() => setSelectedTrainId(null)}
-            role="img"
-            aria-label="A社チュートリアル盤面"
-          >
-            <defs>
-              <marker id="bc-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
-                <path d="M0,0 L10,5 L0,10 z" className="bc-arrowhead" />
-              </marker>
-              <filter id="bc-glow" x="-50%" y="-50%" width="200%" height="200%">
-                <feGaussianBlur stdDeviation="3" result="blur" />
-                <feMerge>
-                  <feMergeNode in="blur" />
-                  <feMergeNode in="SourceGraphic" />
-                </feMerge>
-              </filter>
-            </defs>
+    <div className="bc-app">
+      <TopBar state={display} company={PLAYER} phase={phase} />
+      <StepBar fx={fx} messages={pendingMessages} />
 
-            {/* Layer 1：駅エリア */}
-            <StationAreas board={board} layout={layout} />
+      <div className="bc-body">
+        <main className="bc-stage">
+          <div className="bc-board" style={{ width: layout.width, height: layout.height }}>
+            <svg className="bc-svg" width={layout.width} height={layout.height} role="img" aria-label={`${PLAYER}社の路線図`}>
+              <defs>
+                {[
+                  ["bc-head", "bc-head__fill"],
+                  ["bc-head-warn", "bc-head__fill is-warn"],
+                  ["bc-head-royal", "bc-head__fill is-royal"],
+                  ["bc-head-ghost", "bc-head__fill is-ghost"],
+                ].map(([id, cls]) => (
+                  <marker key={id} id={id} viewBox="0 0 10 10" refX="6" refY="5" markerWidth="5" markerHeight="5" orient="auto">
+                    <path d="M0,0 L10,5 L0,10 z" className={cls} />
+                  </marker>
+                ))}
+              </defs>
 
-            {/* Layer 2：線路とブロック */}
-            <Rails board={board} layout={layout} candidateEdgeIds={candidateEdgeIds} intendedEdgeId={intendedEdgeId} />
-            <g className="bc-layer-blocks">
-              {Object.values(board.nodes).map((node) => {
-                const nl = layout.nodes[node.id];
-                if (!nl) return null;
-                const candidateEdge = candidateByNode.get(node.id);
-                if (isFacility(node)) {
+              <Stations state={display} layout={layout} fx={fx} />
+              <Rails board={board} layout={layout} />
+              <g className="bc-layer-blocks">
+                {Object.values(board.nodes).map((node) => {
+                  const nl = layout.nodes[node.id];
+                  if (!nl) return null;
+                  if (isFacility(node)) {
+                    return (
+                      <FacilityShape
+                        key={node.id}
+                        state={display}
+                        facility={node}
+                        node={nl}
+                        blocked={!!fx && AFTER_PENALTY.has(fx.step) && fx.blockedFacilities.has(node.id)}
+                        disabled={busy}
+                        onCycleExit={() => cycleExit(node.id)}
+                      />
+                    );
+                  }
+                  return <BlockShape key={node.id} block={node} node={nl} />;
+                })}
+              </g>
+              {!busy && <RouteArrows state={display} layout={layout} warnEdges={warnEdges} ghostEdges={ghostEdges} />}
+              <g className="bc-layer-trains">
+                {Object.values(display.trains).map((train) => {
+                  if (train.placement.where !== "block") return null;
+                  const nl = layout.nodes[train.placement.blockId];
+                  if (!nl) return null;
                   return (
-                    <FacilityShape
-                      key={node.id}
-                      facility={node}
-                      node={nl}
-                      count={getTrainsInFacility(state, node.id).length}
-                      candidate={!!candidateEdge}
-                      onPick={() => candidateEdge && pickEdge(candidateEdge)}
+                    <TrainToken
+                      key={train.id}
+                      state={display}
+                      train={train}
+                      x={nl.cx}
+                      y={nl.cy}
+                      blocked={!!fx && AFTER_PENALTY.has(fx.step) && fx.blockedTrains.has(train.id)}
+                      disabled={busy}
+                      onCycle={() => cycleTrain(train.id)}
+                      onHover={(h) => setHoveredTrainId(h ? train.id : null)}
                     />
                   );
-                }
-                return (
-                  <BlockShape
-                    key={node.id}
-                    block={node}
-                    node={nl}
-                    candidate={!!candidateEdge}
-                    onPick={() => candidateEdge && pickEdge(candidateEdge)}
-                  />
-                );
-              })}
-            </g>
+                })}
+              </g>
+            </svg>
 
-            {/* Layer 3：列車コマ */}
-            <g className="bc-layer-trains">
-              {trains.map((train) => {
-                const p = trainAnchor(state, layout, train);
-                if (!p) return null;
-                return (
-                  <TrainToken
-                    key={train.id}
-                    board={board}
-                    train={train}
-                    x={p.x}
-                    y={p.y}
-                    selected={train.id === selectedTrainId}
-                    onSelect={() => setSelectedTrainId(train.id)}
-                  />
-                );
-              })}
-            </g>
-          </svg>
-
-          {selectedTrain && anchor && (
-            <TrainPopover
-              state={state}
-              train={selectedTrain}
-              anchor={anchor}
-              boardWidth={layout.width}
-              boardHeight={layout.height}
-              onClose={() => setSelectedTrainId(null)}
-              onMotion={(motion) =>
-                updateTrain(selectedTrain.id, (t) => {
-                  t.control.motion = motion;
-                })
-              }
-              onEdge={pickEdge}
-            />
-          )}
-        </div>
-
-        <div className="bc-legend">
-          <span className="bc-legend__item bc-legend__item--green">緑線 ◀</span>
-          <span className="bc-legend__item bc-legend__item--blue">青線 ▶</span>
-          <span className="bc-legend__item">↺ 引き返し（待避線から）</span>
-          <span className="bc-legend__item bc-legend__item--depot">┄ 車両基地への線</span>
-          <span className="bc-legend__item">● 待機乗客</span>
-        </div>
-      </main>
-
-      <aside className="bc-hud">
-        <div className="bc-hud__turn">
-          <span className="bc-hud__caption">TURN</span>
-          <span className="bc-hud__turn-value">
-            {state.turnState.turn}
-            <small> / {state.turnState.totalTurns}</small>
-          </span>
-          <span className="bc-hud__phase">{PHASE_LABEL[state.turnState.timer.phase]}</span>
-        </div>
-
-        <div className="bc-hud__score">
-          <span className="bc-hud__caption">TEAM 減点</span>
-          <span className="bc-hud__score-value">{state.score.teamTotal}</span>
-          <div className="bc-hud__penalties">
-            {PENALTY_KINDS.map((kind) => (
-              <span key={kind} className={`bc-chip${score.counts[kind] > 0 ? " is-hot" : ""}`}>
-                {PENALTY_LABEL[kind]} {score.counts[kind]}
-              </span>
-            ))}
+            {phase === "closing" && (
+              <div className="bc-curtain">
+                <span>操作終了</span>
+              </div>
+            )}
           </div>
-        </div>
 
-        <button type="button" className="bc-next" onClick={handleNext} disabled={finished}>
-          次のターンへ ▶
-        </button>
-        <div className="bc-hud__row">
-          <button type="button" className="bc-sub" onClick={handlePrev} disabled={history.length === 0}>
-            ◀ 戻る
+          <div className="bc-legend">
+            <span className="bc-legend__item bc-legend__item--green">緑線 ◀ 西行き</span>
+            <span className="bc-legend__item bc-legend__item--blue">青線 ▶ 東行き</span>
+            <span className="bc-legend__item">↺ 引き返し線（待避線どうし）</span>
+            <span className="bc-legend__item bc-legend__item--depot">┄ 車両基地への線</span>
+            <span className="bc-legend__item bc-legend__item--arrow">➜ 次のターンの進行先</span>
+          </div>
+        </main>
+
+        <aside className="bc-side">
+          <section className="bc-card bc-score">
+            <span className="bc-caption">チーム減点</span>
+            <strong className="bc-score__value">{team.teamTotal}</strong>
+            <div className="bc-score__chips">
+              {PENALTY_KINDS.map((kind) => {
+                const n = team.byCompany.A.counts[kind] + team.byCompany.B.counts[kind];
+                return (
+                  <span key={kind} className={`bc-chip${n > 0 ? " is-hot" : ""}`}>
+                    {PENALTY_LABEL[kind]} {n}
+                  </span>
+                );
+              })}
+            </div>
+          </section>
+
+          <button type="button" className="bc-next" onClick={handleNext} disabled={busy}>
+            {phase === "finished" ? "ゲーム終了" : busy ? "解決中…" : "次のターンへ進む ▶"}
           </button>
           <button type="button" className="bc-sub" onClick={handleReset}>
-            ⟲ リセット
+            ⟲ 最初からやり直す
           </button>
-        </div>
 
-        <div className="bc-hud__trains">
-          <span className="bc-hud__caption">列車</span>
-          {trains.map((t) => (
-            <button
-              key={t.id}
-              type="button"
-              className={`bc-train-row${t.id === selectedTrainId ? " is-selected" : ""}`}
-              onClick={() => setSelectedTrainId(t.id)}
-            >
-              <span className={`bc-train-row__motion bc-train-row__motion--${motionOf(t)}`}>
-                {motionOf(t) === "go" ? "▶" : "■"}
-              </span>
-              <span className="bc-train-row__id">{t.id}</span>
-              <span className="bc-train-row__where">{placementLabel(board, t)}</span>
-            </button>
-          ))}
-        </div>
+          <section className="bc-card">
+            <span className="bc-caption">受け取った要請</span>
+            {received.length === 0 ? (
+              <p className="bc-muted">このターンに受け取った要請はありません。</p>
+            ) : (
+              received.map((r) => (
+                <div key={r.kind} className={`bc-request bc-request--${r.kind}`}>
+                  <strong>{r.kind === "go" ? "GO" : "STOP"}</strong>
+                  <span>{r.comment ?? "（コメントなし）"}</span>
+                </div>
+              ))
+            )}
+          </section>
 
-        <details className="bc-log">
-          <summary>
-            ログ<span className="bc-log__latest">{messages[0] ?? "まだターンを進めていません"}</span>
-          </summary>
-          <ul>
-            {messages.map((m, i) => (
-              <li key={i}>{m}</li>
-            ))}
-          </ul>
-        </details>
-      </aside>
+          {warnings.length > 0 && (
+            <section className="bc-card bc-warnings">
+              <span className="bc-caption">注意</span>
+              {warnings.map((w) => (
+                <p key={w.edgeId}>⚠ {w.text}</p>
+              ))}
+            </section>
+          )}
+
+          <section className="bc-card bc-help">
+            <span className="bc-caption">操作</span>
+            <p>
+              <b>列車をクリック</b>：進行先1 → 停止 → 進行先2 と切り替え
+            </p>
+            <p>
+              <b>出庫ボタン</b>：予約なし → 出庫先1 → 出庫先2
+            </p>
+            <p className="bc-muted">列車にマウスを乗せると、ほかの進行先が薄く表示されます。</p>
+          </section>
+
+          <details className="bc-card bc-log">
+            <summary>
+              <span className="bc-caption">ログ</span>
+              <span className="bc-log__latest">{log ? `ターン${log.turn}の結果（${log.messages.length}件）` : "まだターンを進めていません"}</span>
+            </summary>
+            {log &&
+              RESOLUTION_STEPS.map((step) => {
+                const items = log.messages.filter((m) => m.step === step);
+                if (items.length === 0) return null;
+                return (
+                  <div key={step} className="bc-log__group">
+                    <h4>{STEP_LABEL[step]}</h4>
+                    <ul>
+                      {items.map((m, i) => (
+                        <li key={i}>{m.text}</li>
+                      ))}
+                    </ul>
+                  </div>
+                );
+              })}
+          </details>
+        </aside>
+      </div>
     </div>
   );
 }

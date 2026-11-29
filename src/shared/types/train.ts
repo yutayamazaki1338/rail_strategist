@@ -73,7 +73,7 @@ export interface TrainInFacility {
   facilityId: NodeId;
 }
 
-/** 盤面から外れた（輸送完了した貨物列車など）。 */
+/** 盤面から外れた（輸送完了した貨物列車、車両基地へ入庫して消えた王宮列車など）。 */
 export interface TrainOffBoard {
   where: "offBoard";
 }
@@ -89,13 +89,16 @@ export type TrainPlacement = TrainOnBlock | TrainInFacility | TrainOffBoard;
 export type TrainMotion = "go" | "stop";
 
 /**
- * 列車の操作状態。プレイヤーが切り替えない限り前ターンの値を引き継ぐ。
+ * 盤面（ブロック）上の列車の操作状態。プレイヤーが切り替えない限り前ターンの値を引き継ぐ。
  *
- * - motion が "stop" ならその場にとどまる（拠点内なら出庫しない）。
+ * - motion が "stop" ならその場にとどまる。
  * - motion が "go" なら、現在位置から出ていくエッジのうち selectedEdgeId のエッジで移動する。
- *   selectedEdgeId が null の場合は既定の移動先（同じ路線の次のブロック等）を使う。
- *   既定の移動先の決め方はターン処理仕様で定義する。
+ *   selectedEdgeId が null の場合は既定の移動先を使う（通常の分岐では本線、05_turn_rules.md 1.2章）。
  * - selectedEdgeId は現在位置に対するエッジなので、移動して位置が変わったら null に戻す。
+ * - 盤面に出た時点（ゲーム開始・出庫・発生）で進行に初期化する（createDefaultControl）。
+ * - 閉塞で移動できなかったら停止に切り替える（05 3.4章）。
+ * - 拠点内の編成はこの値を使わない。出庫は拠点側の出庫予約（DepotNode / TerminalGarageNode の
+ *   exitReservation）で行い、格納中は createStoredControl（停止）にしておく。
  */
 export interface TrainControl {
   motion: TrainMotion;
@@ -224,7 +227,12 @@ export function getOperatingCompany(board: Board, train: Train): CompanyId | nul
   return (getTrainBlock(board, train) ?? getTrainFacility(board, train))?.company ?? null;
 }
 
-/** 初期状態の操作状態（停止・移動先未選択）を生成する。 */
+/** 盤面に出た時点の操作状態（進行・既定の移動先）を生成する（05_turn_rules.md 1.2章）。 */
 export function createDefaultControl(): TrainControl {
+  return { motion: "go", selectedEdgeId: null };
+}
+
+/** 拠点内に格納中の編成の操作状態（停止。出庫は拠点側の予約で行う）を生成する。 */
+export function createStoredControl(): TrainControl {
   return { motion: "stop", selectedEdgeId: null };
 }

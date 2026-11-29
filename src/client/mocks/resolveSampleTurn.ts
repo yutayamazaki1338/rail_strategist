@@ -4,10 +4,14 @@
  * 本番のターン処理（サーバ側 src/server/engine）ができるまでの仮実装であり、
  * docs/05_turn_rules.md・07_passenger_and_deck_rules.md の確定ルールに沿いつつ、
  * 未確定事項は以下の仮の挙動とする（確定したら差し替える）。
- * - 「進行」で移動先未選択の場合：同じ路線の advance エッジのうち本線（駅構内なら本線ブロック）を優先する
+ * - 「進行」で移動先未選択の場合：advance エッジのうち本線を優先し、なければ引き返し → 入庫
  * - 複数列車の同一移動先・循環依存（TBD-07）：処理順で先に空いた側が進み、残りは閉塞扱い
  * - 回収する色（TBD-09）：停止した駅の待機乗客を全色まとめて回収する
  * - 玉突きで止まった列車（TBD-13）：「停止」を選んでいた列車のみ回収し、移動に失敗した列車は回収しない
+ * - 出庫予約は1回の出庫で解除する（成功しても失敗しても、次ターンは予約なし）
+ * - 積み込み基地からの自動出庫・貨物列車の発生（TBD-02）：未実装
+ * - 目的地へ到着した貨物列車（TBD-02）：盤面から外す
+ * - 王宮列車の経路（TBD-14）：既定の移動先を使う。車両基地へ入庫したら盤面から外す
  * - 山札が空のとき：捨て札をそのまま（シャッフルせず）山に戻す
  * - 減点値（TBD-03）：プリセットがないため SAMPLE_PENALTY_VALUES（すべて1点）を使う
  *
@@ -18,6 +22,7 @@ import type {
   Board,
   BoardEdge,
   BlockNode,
+  ExitEdge,
   FacilityNode,
   NodeId,
   StationId,
@@ -26,10 +31,12 @@ import type {
 import {
   canEnterFacility,
   canExitFacility,
-  isBlock,
-  isFacility,
-  isFreightOnlyFacility,
+  canTrainKindEnterFacility,
+  getNextExitTrainId,
   getOutgoingEdges,
+  isBlock,
+  isExitReservable,
+  isFacility,
 } from "../../shared/types/board";
 import type {
   CompanyId,
@@ -62,6 +69,7 @@ import {
   getTotalPassengers,
 } from "../../shared/types/passenger";
 import type { Train } from "../../shared/types/train";
+import { createDefaultControl, createStoredControl } from "../../shared/types/train";
 
 /** 画面確認用の仮の減点値（すべて1点。本来は難易度プリセットから読み込む）。 */
 export const SAMPLE_PENALTY_VALUES: PenaltyValues = {
@@ -72,12 +80,31 @@ export const SAMPLE_PENALTY_VALUES: PenaltyValues = {
   yellowNotDelivered: 1,
 };
 
+/**
+ * 解決演出のステップ（08_operation_screen.md 4章）。
+ * - move:    列車移動（移動・入出庫・直通）
+ * - collect: 乗客回収
+ * - penalty: 運行の減点（閉塞・王宮列車停止）
+ * - spawn:   乗客・特殊列車の発生（定員超過の減点を含む）
+ */
+export type ResolutionStep = "move" | "collect" | "penalty" | "spawn";
+
+export const RESOLUTION_STEPS: readonly ResolutionStep[] = ["move", "collect", "penalty", "spawn"] as const;
+
+/** 画面に表示する出来事。 */
+export interface SampleMessage {
+  step: ResolutionStep;
+  text: string;
+}
+
 /** 1ターン分の解決結果。 */
 export interface SampleTurnResolution {
+  /** 解決後の状態（次ターン）。 */
   state: GameState;
   log: TurnLogRecord;
-  /** 画面に表示する出来事のメモ。 */
-  messages: string[];
+  messages: SampleMessage[];
+  /** 演出用の途中経過（移動後・回収後の状態）。 */
+  stages: { afterMove: GameState; afterCollect: GameState };
 }
 
 // ---------------------------------------------------------------------------
@@ -91,44 +118,61 @@ export function getTrainNodeId(train: Train): NodeId | null {
   return null;
 }
 
-/** 列車が現在位置から選べる移動先エッジ（有向エッジのみで判定）。 */
+/**
+ * ブロック上の列車が現在位置から選べる移動先エッジ（有向エッジのみで判定）。
+ * 拠点内の編成は列車ごとに指示しないため空（出庫は getExitOptions と拠点の出庫予約で扱う）。
+ */
 export function getMoveOptions(board: Board, train: Train): BoardEdge[] {
-  const nodeId = getTrainNodeId(train);
-  if (!nodeId) return [];
-  return getOutgoingEdges(board, nodeId).filter((edge) => {
+  if (train.placement.where !== "block") return [];
+  return getOutgoingEdges(board, train.placement.blockId).filter((edge) => {
     const target = board.nodes[edge.to];
     if (!target) return false;
-    // 積み込み基地は貨物列車のみ進入できる
-    if (isFacility(target) && isFreightOnlyFacility(target) && train.kind !== "freight") return false;
+    if (isFacility(target)) {
+      if (!canTrainKindEnterFacility(target, train.kind)) return false;
+      // 積み込み基地へは目的地の貨物列車のみ入庫できる
+      if (target.facilityKind === "cargoBase") return train.kind === "freight" && train.destinationId === target.id;
+    }
     return true;
   });
 }
 
+/** 拠点の出庫先エッジ（出庫予約の候補）。 */
+export function getExitOptions(board: Board, facility: FacilityNode): ExitEdge[] {
+  return getOutgoingEdges(board, facility.id).filter((e): e is ExitEdge => e.kind === "exit");
+}
+
 /**
  * 「進行」で移動先未選択のときの既定の移動先（仮）。
- * ブロック上の列車のみ。同じ路線の advance エッジのうち、駅構内の本線ブロック → 駅間ブロック → その他の順で選ぶ。
+ * advance エッジを優先し、駅構内の本線ブロック → 駅間ブロック → 待避線の順で選ぶ（通常の分岐では本線、05 1.2章）。
+ * advance がない位置（行き止まりの待避線など）では、引き返し → 入庫の順で唯一の進行先を使う。
  */
 export function getDefaultEdge(board: Board, train: Train): BoardEdge | null {
-  if (train.placement.where !== "block") return null;
-  const advances = getMoveOptions(board, train).filter((e) => e.kind === "advance");
   const score = (edge: BoardEdge): number => {
+    if (edge.kind === "reversal") return 10;
+    if (edge.kind === "entry") return 11;
     const target = board.nodes[edge.to];
     if (!target || !isBlock(target)) return 9;
     if (target.location === "station") return target.track === "main" ? 0 : 2;
     return 1;
   };
-  return [...advances].sort((a, b) => score(a) - score(b))[0] ?? null;
+  return [...getMoveOptions(board, train)].sort((a, b) => score(a) - score(b))[0] ?? null;
 }
 
-/** 列車が次のターンに通る予定のエッジ（停止・候補なしなら null）。 */
+/** ブロック上の列車が次のターンに通る予定のエッジ（停止・候補なし・拠点内なら null）。 */
 export function getIntendedEdge(board: Board, train: Train): BoardEdge | null {
-  if (train.placement.where === "offBoard") return null;
+  if (train.placement.where !== "block") return null;
   const motion = train.kind === "royal" ? "go" : train.control.motion;
   if (motion !== "go") return null;
-  const nodeId = getTrainNodeId(train);
   const selected = train.control.selectedEdgeId ? board.edges[train.control.selectedEdgeId] : undefined;
-  if (selected && selected.from === nodeId) return selected;
+  if (selected && getMoveOptions(board, train).some((e) => e.id === selected.id)) return selected;
   return getDefaultEdge(board, train);
+}
+
+/** 拠点の出庫予約のエッジ（予約なし・無効なら null）。 */
+export function getReservedExitEdge(board: Board, facility: FacilityNode): ExitEdge | null {
+  if (!isExitReservable(facility) || facility.exitReservation === null) return null;
+  const edge = board.edges[facility.exitReservation];
+  return edge && edge.kind === "exit" && edge.from === facility.id ? edge : null;
 }
 
 // ---------------------------------------------------------------------------
@@ -174,7 +218,10 @@ export function resolveSampleTurn(
   const state = structuredClone(prev);
   const { board } = state;
   const turn = state.turnState.turn;
-  const messages: string[] = [];
+  const messages: SampleMessage[] = [];
+  const say = (step: ResolutionStep, text: string): void => {
+    messages.push({ step, text });
+  };
   const penaltyEvents: PenaltyEvent[] = [];
   const penaltyCounts: PerCompany<PenaltyCounts> = {
     A: createEmptyPenaltyCounts(),
@@ -206,13 +253,24 @@ export function resolveSampleTurn(
   const occupancy = new Map<NodeId, TrainId>();
   for (const t of trains) if (t.placement.where === "block") occupancy.set(t.placement.blockId, t.id);
 
+  // 回収判定はターン開始時に停止を選んでいた列車のみ（閉塞で停止に切り替わった列車は TBD-13 のため回収しない）
+  const chosenStop = new Set<TrainId>(
+    trains.filter((t) => t.kind !== "royal" && t.control.motion === "stop").map((t) => t.id),
+  );
+
   const pending = new Map<TrainId, BoardEdge>();
+  // 盤面上の列車
   for (const t of trains) {
     const edge = getIntendedEdge(board, t);
     if (edge) pending.set(t.id, edge);
-    else if (t.kind !== "royal" && t.control.motion === "go" && t.placement.where === "facility") {
-      messages.push(`${t.id}：出庫先が選ばれていないため、${nodeName(board, t.placement.facilityId)}にとどまりました。`);
-    }
+  }
+  // 拠点の出庫予約（格納順の先頭の編成が出庫する）
+  for (const node of Object.values(board.nodes)) {
+    if (!isFacility(node) || !isExitReservable(node)) continue;
+    const edge = getReservedExitEdge(board, node);
+    const trainId = getNextExitTrainId(node);
+    if (edge && trainId) pending.set(trainId, edge);
+    else node.exitReservation = null;
   }
 
   const moved = new Set<TrainId>();
@@ -222,12 +280,10 @@ export function resolveSampleTurn(
     if (!origin || !target) return false;
 
     if (isFacility(origin) && !canExitFacility(origin)) return false;
-
     if (isBlock(target)) {
       if (occupancy.has(target.id)) return false;
-    } else {
-      if (!canEnterFacility(target)) return false;
-      if (isFreightOnlyFacility(target) && train.kind !== "freight") return false;
+    } else if (!canEnterFacility(target) || !canTrainKindEnterFacility(target, train.kind)) {
+      return false;
     }
 
     // 移動元から外す
@@ -235,19 +291,40 @@ export function resolveSampleTurn(
     else {
       removeFromFacility(origin, train.id);
       origin.exitsThisTurn += 1;
+      if (isExitReservable(origin)) origin.exitReservation = null;
     }
+
+    const verb = edge.kind === "reversal" ? "引き返し" : edge.kind === "entry" ? "入庫" : edge.kind === "exit" ? "出庫" : "移動";
+    say("move", `${train.id}：${nodeName(board, origin.id)} → ${nodeName(board, target.id)}（${verb}）`);
+
     // 移動先へ置く
     if (isBlock(target)) {
       occupancy.set(target.id, train.id);
       train.placement = { where: "block", blockId: target.id };
-    } else {
-      addToFacility(target, train.id);
-      target.entriesThisTurn += 1;
-      train.placement = { where: "facility", facilityId: target.id };
+      // 出庫して盤面に出た列車は進行で初期化（05 1.2章）。盤面上の移動では進行を引き継ぎ、移動先は既定に戻す
+      if (isFacility(origin)) train.control = createDefaultControl();
+      else train.control.selectedEdgeId = null;
+      return true;
     }
-    train.control.selectedEdgeId = null;
-    const verb = edge.kind === "reversal" ? "引き返し" : edge.kind === "entry" ? "入庫" : edge.kind === "exit" ? "出庫" : "移動";
-    messages.push(`${train.id}：${nodeName(board, origin.id)} → ${nodeName(board, target.id)}（${verb}）`);
+
+    target.entriesThisTurn += 1;
+    if (train.kind === "royal" && target.facilityKind === "depot") {
+      // 王宮列車は車両基地へ入庫すると盤面から消える（05 2.2章）
+      train.placement = { where: "offBoard" };
+      say("move", `${train.id}：王宮列車が${target.name}に到着し、運行を終えました。`);
+      return true;
+    }
+    if (train.kind === "freight" && target.id === train.destinationId) {
+      // 目的地の積み込み基地へ入庫した時点で到着（05 2.3章）。到着後の扱いは TBD-02（仮に盤面から外す）
+      train.deliveredTurn = turn;
+      train.placement = { where: "offBoard" };
+      say("move", `${train.id}：貨物列車が${target.name}に到着しました。`);
+      return true;
+    }
+    addToFacility(target, train.id);
+    train.placement = { where: "facility", facilityId: target.id };
+    // 入庫した編成は出庫予約なしで格納する（出庫は拠点ごとの予約で行う、05 2.1章）
+    train.control = createStoredControl();
     return true;
   };
 
@@ -270,22 +347,38 @@ export function resolveSampleTurn(
     const train = state.trains[trainId];
     if (!train) continue;
     const target = board.nodes[edge.to];
+    const origin = board.nodes[edge.from];
     const company = locationCompany(board, train);
     if (target && isBlock(target) && occupancy.has(target.id) && company) {
       const kind: PenaltyKind = train.kind === "royal" ? "royalTrainStopped" : "blockedAhead";
       addPenalty(company, kind, 1, { trainId, nodeId: getTrainNodeId(train) ?? undefined });
-      messages.push(`${trainId}：移動先（${nodeName(board, target.id)}）がふさがっていて進めませんでした（減点）。`);
+      if (origin && isFacility(origin)) {
+        // 出庫できなかった：編成は格納したまま、出庫予約を解除する（05 3.4章）
+        if (isExitReservable(origin)) origin.exitReservation = null;
+        say("penalty", `${origin.name}：出庫先（${nodeName(board, target.id)}）が空かず、${trainId}を出庫できませんでした（閉塞・予約解除）。`);
+      } else {
+        say(
+          "penalty",
+          train.kind === "royal"
+            ? `${trainId}：王宮列車が${nodeName(board, target.id)}の手前で停止しました（減点）。`
+            : `${trainId}：移動先（${nodeName(board, target.id)}）がふさがっていて進めませんでした（閉塞）。`,
+        );
+        // 閉塞した操作対象の列車はその場に留まり、次ターンの指示を停止に切り替える（05 3.4章）
+        if (train.kind !== "royal") train.control.motion = "stop";
+      }
     } else {
-      messages.push(`${trainId}：入出庫の上限などにより進めませんでした。`);
+      say("move", `${trainId}：入出庫の上限などにより進めませんでした。`);
     }
   }
+
+  const afterMove = structuredClone(state);
 
   // ---- ② 乗車（回収） ----
   const collections: PassengerCollection[] = [];
   const drawRequests: DrawRequest[] = [];
   const collectedStations = new Set<StationId>();
   for (const train of trains) {
-    if (train.kind !== "local" || moved.has(train.id) || train.control.motion !== "stop") continue;
+    if (train.kind !== "local" || moved.has(train.id) || !chosenStop.has(train.id)) continue;
     if (train.placement.where !== "block") continue;
     const block = board.nodes[train.placement.blockId];
     if (!block || !isBlock(block) || block.location !== "station") continue;
@@ -299,10 +392,10 @@ export function resolveSampleTurn(
     collectedStations.add(station.id);
     collections.push({ turn, trainId: train.id, stationId: station.id, collected });
     drawRequests.push(...createCollectionDrawRequests(station.company, collected));
-    messages.push(
-      `${train.id}：${station.name}で回収（緑${collected.green}・青${collected.blue}・黄${collected.yellow}）`,
-    );
+    say("collect", `${train.id}：${station.name}で回収（緑${collected.green}・青${collected.blue}・黄${collected.yellow}）`);
   }
+
+  const afterCollect = structuredClone(state);
 
   // ---- 黄色の乗客の受け渡し（直通境界ブロック） ----
   const handovers: YellowHandover[] = [];
@@ -315,7 +408,7 @@ export function resolveSampleTurn(
     const request = createHandoverDrawRequest(handover);
     if (request) drawRequests.push(request);
     train.yellowPassengers = 0;
-    messages.push(`${train.id}：黄色の乗客${handover.passengers}名を${handover.receiver}社へ受け渡し`);
+    say("spawn", `${train.id}：黄色の乗客${handover.passengers}名を${handover.receiver}社へ受け渡し`);
   }
 
   // ---- ④ 乗客発生（山札） ----
@@ -344,7 +437,7 @@ export function resolveSampleTurn(
       station.waiting[card.color] += added;
       spawns.push({ turn, company: request.company, card, reason: request.reason, added, overflowed });
       const colorName = card.color === "green" ? "緑" : card.color === "blue" ? "青" : "黄";
-      messages.push(`${station.name}に${colorName}の乗客が${added}名発生${overflowed > 0 ? `（${overflowed}名あふれ・減点）` : ""}`);
+      say("spawn", `${station.name}に${colorName}の乗客が${added}名発生${overflowed > 0 ? `（${overflowed}名あふれ・定員超過）` : ""}`);
       if (overflowed > 0) addPenalty(station.company, "overCapacity", overflowed, { stationId: station.id });
     }
   }
@@ -365,7 +458,7 @@ export function resolveSampleTurn(
     state.turnState.timer = { phase: "finished", startedAt: now, endsAt: null, durationSec: null };
     state.status = "finished";
     state.endedAt = now;
-    messages.push("25ターンが終了しました。");
+    say("spawn", "25ターンが終了しました。");
   } else {
     state.turnState.turn = turn + 1;
     state.turnState.timer = { phase: "ready", startedAt: now, endsAt: null, durationSec: null };
@@ -387,7 +480,7 @@ export function resolveSampleTurn(
   };
   state.turnLogs.push(log);
 
-  return { state, log, messages };
+  return { state, log, messages, stages: { afterMove, afterCollect } };
 }
 
 /** ブロック上の列車（いなければ null）。 */

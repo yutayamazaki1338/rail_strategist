@@ -52,7 +52,7 @@ import {
   filterSpecsByCompany,
 } from "../../shared/types/passenger";
 import type { LocalTrain, Train } from "../../shared/types/train";
-import { createDefaultControl } from "../../shared/types/train";
+import { createDefaultControl, createStoredControl } from "../../shared/types/train";
 
 // ---------------------------------------------------------------------------
 // ID
@@ -98,9 +98,9 @@ export const NODE_IDS = {
 export const TRAIN_IDS = {
   /** 駅間ブロックで進行中の普通列車。 */
   running: "A-T1",
-  /** ウィスターブルヒースで停止中（乗客回収テスト用）の普通列車。 */
-  stoppedAtStation: "A-T2",
-  /** ベクスリーフォードの待避線で黄色の乗客を保持して停止中の普通列車。 */
+  /** ウィスターブルヒース（緑線）の普通列車。停止に切り替えると乗客を回収する（回収テスト用）。 */
+  atStation: "A-T2",
+  /** ベクスリーフォードの待避線で黄色の乗客を保持している普通列車。 */
   holdingYellow: "A-T3",
   /** 車両基地の在庫編成。 */
   inDepot: "A-T4",
@@ -257,6 +257,7 @@ export function createSampleBoard(): Board {
     entriesThisTurn: 0,
     exitsThisTurn: 0,
     storedTrainIds: [TRAIN_IDS.inDepot],
+    exitReservation: null,
     position: pos(COL.fw2 + 0.5, ROW.facility),
   };
 
@@ -330,13 +331,18 @@ export function createSampleBoard(): Board {
 // 列車
 // ---------------------------------------------------------------------------
 
+/**
+ * 普通列車を生成する。
+ * 盤面上の列車は進行状態で始める（05 1.2章：ゲーム開始時の操作対象列車は進行、進行先は既定の移動先）。
+ * 拠点内の在庫編成は出庫予約なし（停止）とする。
+ */
 function localTrain(id: TrainId, placement: LocalTrain["placement"], overrides: Partial<LocalTrain> = {}): LocalTrain {
   return {
     id,
     kind: "local",
     owner: "A",
     placement,
-    control: createDefaultControl(),
+    control: placement.where === "block" ? createDefaultControl() : createStoredControl(),
     yellowPassengers: 0,
     ...overrides,
   };
@@ -346,17 +352,15 @@ function localTrain(id: TrainId, placement: LocalTrain["placement"], overrides: 
 export function createSampleTrains(): Train[] {
   const N = NODE_IDS;
   return [
-    // 駅間ブロック（青線 B1）で進行中。次の解決で駅間B2へ進む。
-    localTrain(TRAIN_IDS.running, { where: "block", blockId: N.fwBlue1 }, {
-      control: { motion: "go", selectedEdgeId: null },
-    }),
-    // ウィスターブルヒース（緑線）で停止中。停止を続けると緑の乗客1名を回収できる。
-    localTrain(TRAIN_IDS.stoppedAtStation, { where: "block", blockId: N.wisterGreen }),
-    // ベクスリーフォード青線の待避線で停止中。黄色の乗客を2名保持している。
+    // 駅間ブロック（青線 B1）で進行。次の解決で駅間B2へ進む。
+    localTrain(TRAIN_IDS.running, { where: "block", blockId: N.fwBlue1 }),
+    // ウィスターブルヒース（緑線）で進行。停止に切り替えると緑の乗客1名を回収できる。
+    localTrain(TRAIN_IDS.atStation, { where: "block", blockId: N.wisterGreen }),
+    // ベクスリーフォード青線の待避線で進行（進行先は引き返し線のみ）。黄色の乗客を2名保持している。
     localTrain(TRAIN_IDS.holdingYellow, { where: "block", blockId: N.bexleyBlueSiding }, {
       yellowPassengers: 2,
     }),
-    // 車両基地の在庫編成（DepotNode.storedTrainIds と一致）。
+    // 車両基地の在庫編成（DepotNode.storedTrainIds と一致）。出庫予約なし。
     localTrain(TRAIN_IDS.inDepot, { where: "facility", facilityId: N.depot }),
   ];
 }
