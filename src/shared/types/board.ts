@@ -1,11 +1,17 @@
 /**
  * 路線図（盤面）に関する共通型定義。
  *
- * 盤面はノード（nodes）と有向エッジ（edges）のグラフで表現する（docs/04_board_layout.md 4章）。
- * - 列車の移動可能方向はエッジの向き（from → to）だけで決まり、描画座標や見た目からは判定しない。
- * - 駅本体（乗客の待機）と駅構内の線路ブロック（列車の位置・占有）は別ノードとして分離する。
- * - 座標（position）は 2D 描画専用の情報であり、ゲームロジックでは参照しない。
+ * docs/04_board_layout.md（8章）に準拠し、盤面をノード（nodes）と有向エッジ（edges）のグラフで表現する。
+ * - ノードは「ブロック」（列車が停止・占有できる最小単位。最大1編成）と
+ *   「特殊拠点」（車両基地 / 積み込み基地 / 終点車庫。複数編成を扱う）の2系統。
+ * - 駅は旅客管理の単位であり、移動ノードにはしない（stations に別管理し、駅構内ブロックと対応づける）。
+ * - 分岐ポイント・分岐器・引き返し線・基地接続線・合流箇所はノードにしない。
+ *   引き返し線と基地への出入りはエッジとして表す。
+ * - 移動可能方向はエッジの向き（from → to）だけで判定し、描画座標や見た目からは判定しない。
+ * - A社・B社の盤面と会社間の直通境界ブロックは1つのグラフにまとめる（境界ブロックを二重に作らない）。
+ *   相手盤面の秘匿（FR-04）は配信時のフィルタリングで行う。
  *
+ * 列車（種別・位置・操作状態）は train.ts で定義する。
  * フロントエンドの描画とサーバ側の盤面ロジックの双方から使えるよう、
  * JSON シリアライズ可能なプレーンなデータ構造のみで構成する。
  *
@@ -30,26 +36,17 @@ export type LineColor = "green" | "blue";
 /** すべての路線カラー（ループ・初期化用）。 */
 export const LINE_COLORS: readonly LineColor[] = ["green", "blue"] as const;
 
-/** 盤面ID（例: "board-A"＝A社担当エリア, "board-B"＝B社担当エリア）。 */
-export type BoardId = string;
-
-/** ノードID（盤面内で一意）。 */
+/** ノードID（ブロック・特殊拠点。盤面全体で一意）。 */
 export type NodeId = string;
 
-/** エッジID（盤面内で一意）。 */
+/** エッジID（盤面全体で一意）。 */
 export type EdgeId = string;
 
-/** 列車ID。列車の詳細（種別など）は train.ts で定義する。 */
-export type TrainId = string;
+/** 駅ID（盤面全体で一意）。 */
+export type StationId = string;
 
-/**
- * 線路種別（1.2章）。
- * - main:     本線
- * - siding:   待避線（同一方向の本線から分岐し、同一方向の本線へ復帰）
- * - reversal: 引き返し線（緑線と青線を接続し進行方向を反転。一方通行）
- * - access:   基地接続線（車両基地・積み込み基地と本線を接続）
- */
-export type TrackKind = "main" | "siding" | "reversal" | "access";
+/** 列車ID。列車の詳細（種別・位置・操作状態）は train.ts で定義する。 */
+export type TrainId = string;
 
 // ---------------------------------------------------------------------------
 // 進行方向
@@ -58,257 +55,294 @@ export type TrackKind = "main" | "siding" | "reversal" | "access";
 /** 盤面上の進行方向（west＝左向き `←` / east＝右向き `→`）。 */
 export type TravelDirection = "west" | "east";
 
-/** 各路線の進行方向（1.1章：緑線は右→左、青線は左→右）。 */
+/** 各路線の進行方向（1.2章：緑線は右→左、青線は左→右）。 */
 export const LINE_DIRECTIONS: Readonly<Record<LineColor, TravelDirection>> = {
   green: "west",
   blue: "east",
 };
 
-/** 2D描画用の座標（盤面の論理座標系。ピクセル変換はクライアント側で行う）。 */
+/**
+ * 2D描画用の座標（盤面の論理座標系。ピクセル変換はクライアント側で行う）。
+ * 座標は 04_board_layout.md の対象外のため任意項目とし、ロジックでは参照しない。
+ */
 export interface Point {
   x: number;
   y: number;
 }
 
 // ---------------------------------------------------------------------------
-// ノード
+// ゲームルール上の固定値（04_board_layout.md 2章・7.3章）
+// ---------------------------------------------------------------------------
+
+/** 1ブロックを占有できる最大編成数（1.3章）。 */
+export const BLOCK_CAPACITY = 1;
+
+/** 各特殊拠点の1ターンあたり入庫上限（拠点単位。2.2章）。 */
+export const FACILITY_ENTRY_LIMIT_PER_TURN = 1;
+
+/** 各特殊拠点の1ターンあたり出庫上限（拠点単位。2.2章）。 */
+export const FACILITY_EXIT_LIMIT_PER_TURN = 1;
+
+/** 終点車庫の最大格納編成数（2.5章）。 */
+export const TERMINAL_GARAGE_CAPACITY = 3;
+
+// ---------------------------------------------------------------------------
+// 駅（旅客管理。移動ノードではない）
 // ---------------------------------------------------------------------------
 
 /**
- * ノード種別（1.2章）。
- * - station:     駅（乗客が待機する拠点。列車は載らない）
- * - trackBlock:  線路ブロック（列車の位置・占有を管理する区間）
- * - junction:    分岐ポイント
- * - depot:       車両基地
- * - cargoBase:   積み込み基地（港湾詰め込み基地 / 山岳物資基地）
- * - directPoint: 直通境界ポイント
+ * 駅構造（1.4章）。
+ * - major:        主要駅（2面4線。各方向に本線・待避線の2ブロック、計4ブロック）
+ * - intermediate: 中間駅（2線。各方向に本線の1ブロック、計2ブロック）
  */
-export type BoardNodeKind =
-  | "station"
-  | "trackBlock"
-  | "junction"
-  | "depot"
-  | "cargoBase"
-  | "directPoint";
+export type StationStructure = "major" | "intermediate";
 
-/** 全ノード共通の項目（位置・所属情報）。 */
-interface BoardNodeBase {
-  id: NodeId;
-  kind: BoardNodeKind;
-  /** 担当会社。 */
-  company: CompanyId;
-  /** 所属する盤面。 */
-  boardId: BoardId;
-  /** 2D描画用の座標（ロジックでは使わない）。 */
-  position: Point;
-  /** 表示用ラベル（駅名・拠点名など。省略可）。 */
-  label?: string;
+/** 引き返し線の向き（接続元路線 → 接続先路線。1.7章）。 */
+export interface ReversalDirection {
+  fromLine: LineColor;
+  toLine: LineColor;
 }
 
-/** 駅本体。乗客の待機を管理し、列車の位置は駅構内の線路ブロックで管理する。 */
-export interface StationNode extends BoardNodeBase {
-  kind: "station";
+/** 駅。旅客の待機を管理し、列車の位置は駅構内ブロックで管理する。 */
+export interface Station {
+  id: StationId;
   /** 駅名（例: "フェントンブリッジ"）。 */
   name: string;
-  /** 最大旅客待機数（2 または 4 等）。超過分は減点対象（FR-30）。 */
+  /** 管轄する会社。 */
+  company: CompanyId;
+  structure: StationStructure;
+  /** 最大旅客待機数（2 または 4 等）。ブロック数とは別の属性（1.4章）。超過分は減点対象（FR-30）。 */
   capacity: number;
   /** 現在の待機乗客数（0〜capacity）。 */
   waitingPassengers: number;
-  /** この駅の構内にある線路ブロック（本線・待避線など）。 */
-  trackBlockIds: NodeId[];
-}
-
-/** 線路ブロック。列車はこの単位で位置・占有を持つ。 */
-export interface TrackBlockNode extends BoardNodeBase {
-  kind: "trackBlock";
-  /** 線路種別。 */
-  trackKind: TrackKind;
+  /** この駅の構内ブロック（StationBlock の id）。 */
+  blockIds: NodeId[];
   /**
-   * 所属する路線。本線・待避線・基地接続線では接続している路線、
-   * 緑線と青線をまたぐ引き返し線では null。
+   * 引き返し線の向き（設置駅のみ。なければ null）。表示・検証用の情報で、
+   * 実際の移動可否は ReversalEdge で判定する。
    */
-  line: LineColor | null;
-  /** 駅構内のブロックであれば、その駅本体のID。駅間区間なら null。 */
-  stationId: NodeId | null;
+  reversal: ReversalDirection | null;
+  /** 2D描画用の座標（任意）。 */
+  position?: Point;
 }
 
-/** 分岐ポイントで選べる経路（1つの出口）。 */
-export interface JunctionRoute {
-  /** この経路で進むときに通る出口エッジ（from がこの分岐ポイント）。 */
-  edgeId: EdgeId;
-  /** UI表示用ラベル（例: "本線", "待避線", "引き返し"）。 */
-  label: string;
+// ---------------------------------------------------------------------------
+// ノード：ブロック（1編成占有）
+// ---------------------------------------------------------------------------
+
+/**
+ * ブロックの所在。
+ * - station: 駅構内（番線ごと）
+ * - section: 自社内の駅間（各線2ブロック）
+ * - border:  会社間の直通境界（各線1ブロック）
+ */
+export type BlockLocation = "station" | "section" | "border";
+
+/** 駅構内ブロックの番線種別（本線 / 待避線）。 */
+export type StationTrack = "main" | "siding";
+
+/** 全ブロック共通の項目。 */
+interface BlockNodeBase {
+  id: NodeId;
+  kind: "block";
+  location: BlockLocation;
+  /**
+   * このブロック上の列車を操作する会社。
+   * 通常は管轄会社、直通境界ブロックでは列車を受け取る側の会社（6.3章）。
+   */
+  company: CompanyId;
+  /** 所属する路線。 */
+  line: LineColor;
+  /** 表示用ラベル（任意）。 */
+  label?: string;
+  /** 2D描画用の座標（任意）。 */
+  position?: Point;
 }
 
-/** 分岐ポイント。到着した列車は selectedEdgeId のエッジへ進む。 */
-export interface JunctionNode extends BoardNodeBase {
-  kind: "junction";
-  /** 接続可能な経路（2件以上）。 */
-  routes: JunctionRoute[];
-  /** 現在の切り替え状態（routes のいずれかの edgeId）。 */
-  selectedEdgeId: EdgeId;
+/** 駅構内ブロック（本線・待避線の番線ごと）。 */
+export interface StationBlock extends BlockNodeBase {
+  location: "station";
+  stationId: StationId;
+  track: StationTrack;
 }
 
-/** 車両基地。出庫・入庫は1ターン1編成まで（FR-22）。 */
-export interface DepotNode extends BoardNodeBase {
-  kind: "depot";
-  /** 格納できる最大編成数。 */
-  capacity: number;
-  /** 現在格納中の列車。 */
-  storedTrainIds: TrainId[];
+/** 駅間ブロック。 */
+export interface SectionBlock extends BlockNodeBase {
+  location: "section";
+  /** 両端の駅（西側, 東側）。 */
+  between: [west: StationId, east: StationId];
+  /** 西から東への位置順（1 または 2。1.5章の G1/G2・B1/B2）。 */
+  index: 1 | 2;
 }
+
+/** 会社間の直通境界ブロック。 */
+export interface BorderBlock extends BlockNodeBase {
+  location: "border";
+  /** 列車を送り出す側の会社。 */
+  fromCompany: CompanyId;
+  /** 列車を受け取る側の会社（company と同じ。このブロック上の列車を操作する）。 */
+  toCompany: CompanyId;
+}
+
+/** ブロック（location で判別できる判別共用体）。 */
+export type BlockNode = StationBlock | SectionBlock | BorderBlock;
+
+// ---------------------------------------------------------------------------
+// ノード：特殊拠点（複数編成を扱う）
+// ---------------------------------------------------------------------------
+
+/**
+ * 特殊拠点の種別（2.1章）。
+ * - depot:          車両基地（保有編成の在庫。収容上限なし）
+ * - cargoBase:      積み込み基地（貨物列車の発生・受入。在庫・収容数は管理しない）
+ * - terminalGarage: 終点車庫（路線終端での留置。最大3編成）
+ */
+export type FacilityKind = "depot" | "cargoBase" | "terminalGarage";
 
 /**
  * 積み込み基地の種類。
+ * どちらも貨物列車の発生元・目的地になり得る（シナリオで指定、2.4章）。
  * - port:     港湾詰め込み基地（A社）
  * - mountain: 山岳物資基地（B社）
  */
 export type CargoBaseVariant = "port" | "mountain";
 
-/** 積み込み基地（貨物列車の出発・到着拠点、FR-33）。 */
-export interface CargoBaseNode extends BoardNodeBase {
-  kind: "cargoBase";
+/** 全特殊拠点共通の項目（8.4章）。 */
+interface FacilityNodeBase {
+  id: NodeId;
+  kind: "facility";
+  facilityKind: FacilityKind;
+  /** 所属会社。 */
+  company: CompanyId;
+  /** 表示名（例: "A社車両基地"）。 */
+  name: string;
+  /** 当該ターンの入庫編成数（0〜FACILITY_ENTRY_LIMIT_PER_TURN）。ターン開始時に 0 へ戻す。 */
+  entriesThisTurn: number;
+  /** 当該ターンの出庫編成数（0〜FACILITY_EXIT_LIMIT_PER_TURN）。ターン開始時に 0 へ戻す。 */
+  exitsThisTurn: number;
+  /** 2D描画用の座標（任意）。 */
+  position?: Point;
+}
+
+/** 車両基地。保有編成の在庫を管理し、収容上限は設けない（2.3章）。 */
+export interface DepotNode extends FacilityNodeBase {
+  facilityKind: "depot";
+  /** 在庫として格納中の編成。 */
+  storedTrainIds: TrainId[];
+}
+
+/**
+ * 積み込み基地。貨物列車のプールとして扱い、編成在庫・収容数は管理しない（2.4章）。
+ * 貨物専用車両のみ利用でき、通常列車は進入できない。
+ */
+export interface CargoBaseNode extends FacilityNodeBase {
+  facilityKind: "cargoBase";
   variant: CargoBaseVariant;
+  /** 発生済みで出庫待ちの貨物列車（貨物列車のプール）。 */
+  pendingFreightIds: TrainId[];
 }
 
-/** 直通境界ポイントの接続先。 */
-export interface DirectPointLink {
-  boardId: BoardId;
-  nodeId: NodeId;
+/** 終点車庫。最大3編成まで格納できる（2.5章）。 */
+export interface TerminalGarageNode extends FacilityNodeBase {
+  facilityKind: "terminalGarage";
+  /** 最大格納編成数（通常は TERMINAL_GARAGE_CAPACITY）。 */
+  capacity: number;
+  /** 格納中の編成。 */
+  storedTrainIds: TrainId[];
 }
 
-/** 直通境界ポイント。隣接盤面と路線ごとに車両を受け渡す接続端。 */
-export interface DirectPointNode extends BoardNodeBase {
-  kind: "directPoint";
-  /** 受け渡しを行う路線。 */
-  line: LineColor;
-  /** 盤面のどちらの端にあるか。 */
-  side: TravelDirection;
-  /** 接続先（隣接盤面の対応ポイント）。画面端などで未接続なら null。 */
-  link: DirectPointLink | null;
-}
+/** 特殊拠点（facilityKind で判別できる判別共用体）。 */
+export type FacilityNode = DepotNode | CargoBaseNode | TerminalGarageNode;
 
-/** 盤面上のノード（kind で判別できる判別共用体）。 */
-export type BoardNode =
-  | StationNode
-  | TrackBlockNode
-  | JunctionNode
-  | DepotNode
-  | CargoBaseNode
-  | DirectPointNode;
-
-/** kind からノード型を引くための対応表。 */
-export interface BoardNodeByKind {
-  station: StationNode;
-  trackBlock: TrackBlockNode;
-  junction: JunctionNode;
-  depot: DepotNode;
-  cargoBase: CargoBaseNode;
-  directPoint: DirectPointNode;
-}
+/** 盤面上のノード（kind で判別：ブロック / 特殊拠点）。 */
+export type BoardNode = BlockNode | FacilityNode;
 
 // ---------------------------------------------------------------------------
-// エッジ（有向）
+// エッジ（有向。1ターンで移動可能な経路）
 // ---------------------------------------------------------------------------
+
+/**
+ * エッジ種別。
+ * - advance:  同じ路線上の隣接ブロックへの移動（本線・待避線・駅間・直通境界）
+ * - reversal: 引き返し線による反対路線のブロックへの移動（一方通行、1.7章）
+ * - entry:    ブロックから特殊拠点への入庫
+ * - exit:     特殊拠点からブロックへの出庫
+ */
+export type EdgeKind = "advance" | "reversal" | "entry" | "exit";
 
 /** 全エッジ共通の項目。列車は from → to の向きにのみ進める。 */
 interface BoardEdgeBase {
   id: EdgeId;
-  /** 進入元ノード。 */
+  kind: EdgeKind;
+  /** 移動元ノード。 */
   from: NodeId;
-  /** 進入先ノード。 */
+  /** 移動先ノード。 */
   to: NodeId;
-  trackKind: TrackKind;
-  /** 描画用の中間点（折れ線にしたい場合のみ。ロジックでは使わない）。 */
+  /** 描画用の中間点（任意。ロジックでは使わない）。 */
   waypoints?: Point[];
 }
 
-/** 本線・待避線・基地接続線のエッジ。1つの路線に属する。 */
-export interface LineEdge extends BoardEdgeBase {
-  trackKind: "main" | "siding" | "access";
+/** 同じ路線上の隣接ブロックへの移動。 */
+export interface AdvanceEdge extends BoardEdgeBase {
+  kind: "advance";
   line: LineColor;
 }
 
 /**
- * 引き返し線のエッジ。接続元路線 → 接続先路線の一方通行（1.3章）。
- * 逆方向は通行できないため、逆向きのエッジは作らない。
+ * 引き返し線。接続元路線のブロック → 接続先路線のブロック。
+ * 独立したブロックや逆方向のエッジは作らない（8.5章）。
  */
 export interface ReversalEdge extends BoardEdgeBase {
-  trackKind: "reversal";
-  /** 接続元路線（例: フェントンブリッジでは green）。 */
+  kind: "reversal";
+  /** 設置駅。 */
+  stationId: StationId;
   fromLine: LineColor;
-  /** 接続先路線（例: フェントンブリッジでは blue）。 */
   toLine: LineColor;
 }
 
-/** 盤面上のエッジ（trackKind で判別できる判別共用体）。 */
-export type BoardEdge = LineEdge | ReversalEdge;
+/** 特殊拠点への入庫（from がブロック、to が特殊拠点）。 */
+export interface EntryEdge extends BoardEdgeBase {
+  kind: "entry";
+  /** 入庫元ブロックの路線。 */
+  line: LineColor;
+}
+
+/** 特殊拠点からの出庫（from が特殊拠点、to がブロック）。 */
+export interface ExitEdge extends BoardEdgeBase {
+  kind: "exit";
+  /** 出庫先ブロックの路線。 */
+  line: LineColor;
+}
+
+/** 盤面上のエッジ（kind で判別できる判別共用体）。 */
+export type BoardEdge = AdvanceEdge | ReversalEdge | EntryEdge | ExitEdge;
 
 // ---------------------------------------------------------------------------
 // 盤面
 // ---------------------------------------------------------------------------
 
 /**
- * 1盤面分の路線図グラフ。
- * 互いの盤面は非公開のため、クライアントへは自社分のみを配信する（FR-04）。
+ * 盤面全体（A社・B社・会社間境界）のグラフ。
+ * クライアントへ配信する際は、相手会社の未公開情報をフィルタリングする（FR-04）。
  */
 export interface Board {
-  id: BoardId;
-  /** 担当会社。 */
-  company: CompanyId;
-  /** 表示名（例: "盤面2"）。 */
-  name: string;
   nodes: Record<NodeId, BoardNode>;
   edges: Record<EdgeId, BoardEdge>;
-}
-
-// ---------------------------------------------------------------------------
-// 列車の位置・状態
-// ---------------------------------------------------------------------------
-
-/** 列車の進行 / 停止状態（次ターンに進むか止まるか、FR-20）。 */
-export type TrainMotion = "go" | "stop";
-
-/** 列車の現在位置（線路ブロック単位）。 */
-export interface TrainPosition {
-  boardId: BoardId;
-  /** 列車が載っている線路ブロック（TrackBlockNode の id）。 */
-  blockId: NodeId;
-}
-
-/**
- * 盤面上の列車の状態。
- * 列車の種別（A社/B社/王宮/貨物）などは train.ts の型と組み合わせて使う。
- */
-export interface TrainOnBoard {
-  trainId: TrainId;
-  position: TrainPosition;
-  /** 進行方向（描画用。移動先の判定はエッジの向きで行う）。 */
-  direction: TravelDirection;
-  /** 進行 / 停止。 */
-  motion: TrainMotion;
+  stations: Record<StationId, Station>;
 }
 
 // ---------------------------------------------------------------------------
 // ヘルパー
 // ---------------------------------------------------------------------------
 
-/** ノードが指定 kind かを判定する型ガード。 */
-export function isNodeKind<K extends BoardNodeKind>(
-  node: BoardNode,
-  kind: K,
-): node is BoardNodeByKind[K] {
-  return node.kind === kind;
+/** ノードがブロックか。 */
+export function isBlock(node: BoardNode): node is BlockNode {
+  return node.kind === "block";
 }
 
-/** 盤面から指定 kind のノードを一覧で取得する。 */
-export function getNodesByKind<K extends BoardNodeKind>(
-  board: Board,
-  kind: K,
-): BoardNodeByKind[K][] {
-  return Object.values(board.nodes).filter((n): n is BoardNodeByKind[K] =>
-    isNodeKind(n, kind),
-  );
+/** ノードが特殊拠点か。 */
+export function isFacility(node: BoardNode): node is FacilityNode {
+  return node.kind === "facility";
 }
 
 /** ノードから出ていくエッジ（from がそのノード）を取得する。 */
@@ -321,20 +355,51 @@ export function getIncomingEdges(board: Board, nodeId: NodeId): BoardEdge[] {
   return Object.values(board.edges).filter((e) => e.to === nodeId);
 }
 
-/**
- * 現在の分岐状態を反映した、実際に進める出口エッジを取得する。
- * 分岐ポイントでは選択中のエッジのみ、それ以外は出ていくエッジすべてを返す。
- */
-export function getActiveOutgoingEdges(board: Board, nodeId: NodeId): BoardEdge[] {
-  const node = board.nodes[nodeId];
-  const outgoing = getOutgoingEdges(board, nodeId);
-  if (node && isNodeKind(node, "junction")) {
-    return outgoing.filter((e) => e.id === node.selectedEdgeId);
-  }
-  return outgoing;
+/** 指定会社が操作するブロック（直通境界ブロックは受け取る側の会社に含まれる）。 */
+export function getBlocksOperatedBy(board: Board, company: CompanyId): BlockNode[] {
+  return Object.values(board.nodes).filter(
+    (n): n is BlockNode => isBlock(n) && n.company === company,
+  );
 }
 
 /** 駅の空き待機数（最大旅客待機数 − 現在待機乗客数。0 未満にはならない）。 */
-export function getStationVacancy(station: StationNode): number {
+export function getStationVacancy(station: Station): number {
   return Math.max(0, station.capacity - station.waitingPassengers);
+}
+
+/** 貨物専用の拠点か（積み込み基地は通常列車が進入できない、2.4章）。 */
+export function isFreightOnlyFacility(facility: FacilityNode): boolean {
+  return facility.facilityKind === "cargoBase";
+}
+
+/**
+ * 拠点の最大収容編成数。
+ * 上限なし（車両基地）・管理対象外（積み込み基地）の場合は null。
+ */
+export function getFacilityCapacity(facility: FacilityNode): number | null {
+  return facility.facilityKind === "terminalGarage" ? facility.capacity : null;
+}
+
+/** 拠点に格納中の編成数（積み込み基地は出庫待ちの貨物列車数）。 */
+export function getFacilityTrainCount(facility: FacilityNode): number {
+  return facility.facilityKind === "cargoBase"
+    ? facility.pendingFreightIds.length
+    : facility.storedTrainIds.length;
+}
+
+/**
+ * このターンにさらに1編成入庫できるか（拠点単位の入庫上限と収容上限のみを判定）。
+ * 車両種別による進入制限は isFreightOnlyFacility と組み合わせて判定する。
+ */
+export function canEnterFacility(facility: FacilityNode): boolean {
+  if (facility.entriesThisTurn >= FACILITY_ENTRY_LIMIT_PER_TURN) return false;
+  const capacity = getFacilityCapacity(facility);
+  return capacity === null || getFacilityTrainCount(facility) < capacity;
+}
+
+/** このターンにさらに1編成出庫できるか（拠点単位の出庫上限と、出庫できる編成の有無を判定）。 */
+export function canExitFacility(facility: FacilityNode): boolean {
+  return (
+    facility.exitsThisTurn < FACILITY_EXIT_LIMIT_PER_TURN && getFacilityTrainCount(facility) > 0
+  );
 }
