@@ -8,6 +8,7 @@ import {
   createEmptyPenaltyCounts,
   createEmptyPenaltySummary,
   createEmptyRequestState,
+  getTeamPenaltyTotal,
 } from "./game";
 
 describe("定数", () => {
@@ -48,6 +49,16 @@ describe("createEmptyPenaltySummary", () => {
     const b = createEmptyPenaltySummary();
     a.counts.blockedAhead = 1;
     expect(b.counts.blockedAhead).toBe(0);
+  });
+});
+
+describe("getTeamPenaltyTotal", () => {
+  it("2社の累積減点を合算する", () => {
+    const a = createEmptyPenaltySummary();
+    const b = createEmptyPenaltySummary();
+    a.total = 3;
+    b.total = 5;
+    expect(getTeamPenaltyTotal({ A: a, B: b })).toBe(8);
   });
 });
 

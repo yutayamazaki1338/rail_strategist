@@ -115,9 +115,13 @@ export type PenaltyCounts = Record<PenaltyKind, number>;
 /** 減点要因ごとの1単位あたりの減点値。難易度プリセットから読み込む（A-02）。 */
 export type PenaltyValues = Record<PenaltyKind, number>;
 
-/** 1社分の減点状況。 */
+/**
+ * 1社分の減点状況。
+ * 各減点は発生した場所を管轄する会社（直通境界ブロックでは受け取る側）に集計する。
+ * 評価は2社の合算（チームスコア）で行う（協力ゲーム、FR-12）。
+ */
 export interface PenaltySummary {
-  /** 累積減点（ペナルティ合計）。少ないほど良い（FR-12）。 */
+  /** この会社で発生した累積減点（ペナルティ合計）。 */
   total: number;
   /** 減点要因ごとの累積発生回数（ログ・リザルト表示用、NFR-05）。 */
   counts: PenaltyCounts;
@@ -151,6 +155,11 @@ export function createEmptyPenaltyCounts(): PenaltyCounts {
 /** 初期状態（減点 0）の PenaltySummary を生成する。 */
 export function createEmptyPenaltySummary(): PenaltySummary {
   return { total: 0, counts: createEmptyPenaltyCounts() };
+}
+
+/** チームスコア（2社の累積減点の合算）。少ないほど良い（FR-12）。 */
+export function getTeamPenaltyTotal(penalties: PerCompany<PenaltySummary>): number {
+  return COMPANY_IDS.reduce((sum, company) => sum + penalties[company].total, 0);
 }
 
 // ---------------------------------------------------------------------------
@@ -215,6 +224,8 @@ export interface GameResult {
   difficulty: DifficultyPresetId;
   /** 実施ターン数。 */
   turnsPlayed: number;
-  /** 各社の最終減点状況。 */
+  /** 各社の最終減点状況（内訳）。 */
   penalties: PerCompany<PenaltySummary>;
+  /** チームスコア（2社の累積減点の合算。getTeamPenaltyTotal(penalties) と一致させる）。2人共通の結果として記録する。 */
+  teamTotal: number;
 }
