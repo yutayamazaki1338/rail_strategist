@@ -6,7 +6,15 @@
 import type { TurnActions } from "../messages/protocol";
 import { isExitReservable, isFacility } from "../types/board";
 import type { CompanyId, GameState } from "../types/game";
+import { COMPANY_IDS } from "../types/game";
 import { isPlayerControllable } from "../types/train";
+
+/** ソロで人間が担当する会社（もう一方は Bot）。サーバーとクライアントで同じ判定を使う。 */
+export function getSoloPlayerCompany(state: GameState): CompanyId {
+  const company = COMPANY_IDS.find((c) => state.participants[c].kind === "human");
+  if (!company) throw new Error("人間の参加者がいません");
+  return company;
+}
 
 /**
  * 自社が操作できるもの（自社ブロック上の操作対象の列車と、自社の出庫予約できる拠点）の操作状態を集める。

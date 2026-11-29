@@ -22,7 +22,7 @@ import { DECK_KINDS, PASSENGER_COLORS, getTotalPassengers } from "../../shared/t
 import type { Train } from "../../shared/types/train";
 import { getTrainDirection, isPlayerControllable } from "../../shared/types/train";
 import { markOpponentReady, pressReady } from "../mocks/mockMatchmaking";
-import type { ResolutionStep, SampleMessage } from "../../shared/engine/resolveSampleTurn";
+import type { ResolutionStep, SampleMessage, SampleTurnResolution } from "../../shared/engine/resolveSampleTurn";
 import {
   RESOLUTION_STEPS,
   getDefaultEdge,
@@ -652,14 +652,23 @@ function initialPhaseFor(mode: BoardMode): ScreenPhase {
   return mode === "coop" ? "ready" : "operation";
 }
 
+/** ローカルで1ターン解決する（協力プレイのモック用。サーバーにつながっていないときに使う）。 */
+const resolveLocally = (state: GameState): Promise<SampleTurnResolution> => Promise.resolve(resolveSampleTurn(state));
+
 export function BoardCanvas({
   mode = "solo",
   initialState,
+  resolveTurn,
   onExit,
 }: {
   mode?: BoardMode;
   /** 初期状態（ソロはサーバーから受け取ったもの、協力プレイはモック）。「最初からやり直す」もこの状態に戻す。 */
   initialState: GameState;
+  /**
+   * 操作を確定して1ターン解決する（ソロはサーバーの GameRoom）。省略するとローカルのモックで解決する。
+   * 渡されたときは、確定状態がサーバー側にあるため「最初からやり直す」は出さない。
+   */
+  resolveTurn?: (draft: GameState) => Promise<SampleTurnResolution>;
   onExit?: () => void;
 }) {
   const [state, setState] = useState<GameState>(() => structuredClone(initialState));
@@ -670,13 +679,23 @@ export function BoardCanvas({
   const [pendingMessages, setPendingMessages] = useState<SampleMessage[]>([]);
   const [log, setLog] = useState<{ turn: number; messages: SampleMessage[] } | null>(null);
   const [hoveredTrainId, setHoveredTrainId] = useState<TrainId | null>(null);
+  /** 操作確定に失敗したときのメッセージ。 */
+  const [commitError, setCommitError] = useState<string | null>(null);
 
   const timers = useRef<number[]>([]);
   const clearTimers = () => {
     for (const t of timers.current) window.clearTimeout(t);
     timers.current = [];
   };
-  useEffect(() => clearTimers, []);
+  /** 画面を離れたあとに解決結果が届いても、演出を始めないためのフラグ。 */
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      clearTimers();
+    };
+  }, []);
 
   const display = displayOverride ?? state;
   const { board } = display;
@@ -724,9 +743,28 @@ export function BoardCanvas({
       facility.exitReservation = cycle[(index + 1) % cycle.length] ?? null;
     });
 
-  const handleNext = () => {
+  const handleNext = async () => {
     if (busy) return;
-    const result = resolveSampleTurn(state);
+    // 結果が届くまでは「操作終了」の幕を出して操作を止める
+    clearTimers();
+    setHoveredTrainId(null);
+    setCommitError(null);
+    setPhase("closing");
+    let result: SampleTurnResolution;
+    try {
+      result = await (resolveTurn ?? resolveLocally)(state);
+    } catch (e) {
+      if (!mounted.current) return;
+      setCommitError(e instanceof Error ? e.message : String(e));
+      setPhase("operation");
+      return;
+    }
+    if (!mounted.current) return;
+    playResolution(result);
+  };
+
+  /** 解決結果を4段階の演出で見せてから、次のターンの状態にする。 */
+  const playResolution = (result: SampleTurnResolution) => {
     const blockedTrains = new Set<TrainId>();
     const blockedFacilities = new Set<NodeId>();
     for (const e of result.log.penaltyEvents) {
@@ -745,12 +783,9 @@ export function BoardCanvas({
       ),
     };
 
-    clearTimers();
-    setHoveredTrainId(null);
     setFx(null);
     setPendingMessages(result.messages);
-    setPhase("closing");
-    const at = (ms: number, fn: () => void) => timers.current.push(window.setTimeout(fn, ms));
+    const at =(ms: number, fn: () => void) => timers.current.push(window.setTimeout(fn, ms));
     at(CLOSING_MS, () => {
       setPhase("resolving");
       setDisplayOverride(result.stages.afterMove);
@@ -790,6 +825,7 @@ export function BoardCanvas({
     setFx(null);
     setLog(null);
     setPendingMessages([]);
+    setCommitError(null);
     setPhase(initialPhaseFor(mode));
   };
 
@@ -929,9 +965,11 @@ export function BoardCanvas({
               {phase === "finished" ? "ゲーム終了" : busy ? "解決中…" : "次のターンへ進む ▶"}
             </button>
           )}
-          <button type="button" className="bc-sub" onClick={handleReset}>
-            ⟲ 最初からやり直す
-          </button>
+          {!resolveTurn && (
+            <button type="button" className="bc-sub" onClick={handleReset}>
+              ⟲ 最初からやり直す
+            </button>
+          )}
           {onExit && (
             <button type="button" className="bc-sub" onClick={onExit}>
               ⌂ タイトルへ戻る
@@ -951,6 +989,13 @@ export function BoardCanvas({
               ))
             )}
           </section>
+
+          {commitError && (
+            <section className="bc-card bc-warnings" role="alert">
+              <span className="bc-caption">操作確定に失敗しました</span>
+              <p>⚠ {commitError}</p>
+            </section>
+          )}
 
           {warnings.length > 0 && (
             <section className="bc-card bc-warnings">

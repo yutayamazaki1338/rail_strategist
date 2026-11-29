@@ -12,6 +12,7 @@
 
 import { type Client, type MessageContext, Room } from "@colyseus/core";
 import { resolveSampleTurn } from "../../shared/engine/resolveSampleTurn";
+import { getSoloPlayerCompany } from "../../shared/engine/turnActions";
 import { createInitialSampleBoardState } from "../../shared/fixtures/sampleBoardState";
 import type {
   CommitTurnRejection,
@@ -20,7 +21,6 @@ import type {
   TurnResolvedMessage,
 } from "../../shared/messages/protocol";
 import { MESSAGE } from "../../shared/messages/protocol";
-import { COMPANY_IDS, type CompanyId } from "../../shared/types/game";
 import { applyTurnActions, TurnActionError } from "../engine/applyTurnActions";
 
 export class GameRoom extends Room {
@@ -35,7 +35,7 @@ export class GameRoom extends Room {
 
     [MESSAGE.commitTurn]: (_client: Client, actions: TurnActions, ctx: MessageContext) => {
       try {
-        const applied = applyTurnActions(this.game, actions, this.playerCompany());
+        const applied = applyTurnActions(this.game, actions, getSoloPlayerCompany(this.game));
         const result: TurnResolvedMessage = resolveSampleTurn(applied);
         console.log(`[GameRoom ${this.roomId}] ターン${this.game.turnState.turn}を解決`);
         this.game = result.state;
@@ -48,13 +48,6 @@ export class GameRoom extends Room {
       }
     },
   };
-
-  /** ソロで人間が担当する会社（もう一方は Bot）。 */
-  private playerCompany(): CompanyId {
-    const company = COMPANY_IDS.find((c) => this.game.participants[c].kind === "human");
-    if (!company) throw new Error("人間の参加者がいません");
-    return company;
-  }
 
   onCreate() {
     console.log(`[GameRoom ${this.roomId}] 作成`);

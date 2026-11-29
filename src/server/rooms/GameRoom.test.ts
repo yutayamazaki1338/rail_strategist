@@ -45,6 +45,19 @@ describe("GameRoom（ソロ入室）", () => {
     });
   });
 
+  it("接続ラッパーの commitTurn で、下書きの操作が解決されて次のターンが返る", async () => {
+    const session = await joinSoloRoom(url);
+    const draft = structuredClone(session.initialState);
+    draft.trains[TRAIN_IDS.atStation]!.control = { motion: "stop", selectedEdgeId: null };
+
+    const result = await session.commitTurn(draft);
+    expect(result.state.turnState.turn).toBe(2);
+    // 送ったのと同じ下書き（ターン1）をもう一度送ると、画面に出せるメッセージで拒否される
+    await expect(session.commitTurn(draft)).rejects.toThrow("操作が受け付けられませんでした");
+
+    await session.leave();
+  });
+
   it("再入室すると別のルームになる", async () => {
     const first = await new Client(url).create(GAME_ROOM);
     await first.leave();

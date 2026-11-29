@@ -47,7 +47,9 @@ export function App() {
         void session?.leave();
         toTitle();
       };
-      return <BoardCanvas key={mode} mode={mode} initialState={initialState} onExit={exit} />;
+      return (
+        <BoardCanvas key={mode} mode={mode} initialState={initialState} resolveTurn={session?.commitTurn} onExit={exit} />
+      );
     }
   }
 }
