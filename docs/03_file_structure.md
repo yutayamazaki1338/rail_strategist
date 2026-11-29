@@ -16,7 +16,8 @@ rail_strategist/
 │   │   ├── fixtures/
 │   │   │   └── sampleBoardState.ts# 固定の検証用盤面（サーバーのソロ入室とクライアントのモックで共有）
 │   │   └── engine/
-│   │       └── resolveSampleTurn.ts# 簡易版のターン解決と移動候補の取得（サーバーとクライアントで共有）
+│   │       ├── resolveSampleTurn.ts# 簡易版のターン解決と移動候補の取得（サーバーとクライアントで共有）
+│   │       └── turnActions.ts     # 画面の下書きから、送信する自社の操作（TurnActions）を取り出す
 │   │
 │   ├── client/                    # フロントエンド（2D路線図・操作UI）
 │   │   ├── mocks/                 # サーバ不要でUIを動かすためのモック（模擬マッチング）
@@ -33,7 +34,8 @@ rail_strategist/
 │   │
 │   └── server/                    # バックエンド（Node.js / TypeScript + Colyseus）
 │       ├── engine/
-│       │   ├── applyActions.ts    # 操作反映（ブロック移動）・拠点の入出庫・直通受け渡し
+│       │   ├── applyTurnActions.ts# 受け取った操作の検証と確定状態への反映（実装済み。ROOM-02）
+│       │   ├── applyActions.ts    # 操作反映（ブロック移動）・拠点の入出庫・直通受け渡し（予定。現在は shared/engine の簡易版）
 │       │   ├── evaluatePenalties.ts# 減点判定（定員オーバー・閉塞・王宮停止・貨物未到着）
 │       │   ├── spawnAndAdvance.ts # 山札乗客発生・貨物/王宮カウントダウン・王宮自動進行
 │       │   └── botPolicy.ts       # 簡易Botの行動決定

@@ -4,8 +4,17 @@ import { matchMaker } from "@colyseus/core";
 import { Client } from "@colyseus/sdk";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { joinSoloRoom } from "../../client/network/roomClient";
-import { createInitialSampleBoardState } from "../../shared/fixtures/sampleBoardState";
-import { GAME_ROOM } from "../../shared/messages/protocol";
+import { resolveSampleTurn } from "../../shared/engine/resolveSampleTurn";
+import { collectTurnActions } from "../../shared/engine/turnActions";
+import { createInitialSampleBoardState, TRAIN_IDS } from "../../shared/fixtures/sampleBoardState";
+import type {
+  CommitTurnRejection,
+  InitialStateMessage,
+  TurnActions,
+  TurnResolvedMessage,
+} from "../../shared/messages/protocol";
+import { GAME_ROOM, MESSAGE } from "../../shared/messages/protocol";
+import { applyTurnActions } from "../engine/applyTurnActions";
 import { createGameServer } from "../gameServer";
 
 const httpServer = createServer();
@@ -42,5 +51,72 @@ describe("GameRoom（ソロ入室）", () => {
     const second = await new Client(url).create(GAME_ROOM);
     expect(second.roomId).not.toBe(first.roomId);
     await second.leave();
+  });
+});
+
+describe("GameRoom（操作確定と1ターン解決）", () => {
+  /** SDK で入室し、確定状態を取得する関数とともに返す。 */
+  async function openRoom() {
+    const room = await new Client(url).create(GAME_ROOM);
+    const fetchState = async () => (await room.request<undefined, InitialStateMessage>(MESSAGE.initialState)).state;
+    const commit = (actions: TurnActions) => room.request<TurnActions, TurnResolvedMessage>(MESSAGE.commitTurn, actions);
+    return { room, fetchState, commit, initial: await fetchState() };
+  }
+
+  /** 拒否された request のエラーから、サーバーが返した理由を取り出す。 */
+  async function rejectionOf(promise: Promise<unknown>): Promise<CommitTurnRejection> {
+    const error = await promise.then(
+      () => expect.fail("拒否されるはずの操作が受け付けられました"),
+      (e: unknown) => e as Error & { reason: CommitTurnRejection },
+    );
+    expect(error.name).toBe("rejected");
+    return error.reason;
+  }
+
+  it("操作を送ると、サーバーが解決した盤面と次のターン番号が返る", async () => {
+    const { room, fetchState, commit, initial } = await openRoom();
+
+    // 回収テスト用の列車を停止に切り替えた下書きから、操作を取り出して送る
+    const draft = structuredClone(initial);
+    draft.trains[TRAIN_IDS.atStation]!.control = { motion: "stop", selectedEdgeId: null };
+    const actions = collectTurnActions(draft, "A");
+    const result = await commit(actions);
+
+    expect(result.state.turnState.turn).toBe(2);
+    // ローカルで同じ操作を反映・解決した結果と一致する（時刻だけはサーバーの解決時刻に合わせる）
+    const expected = resolveSampleTurn(applyTurnActions(initial, actions, "A"), undefined, result.state.turnState.timer.startedAt);
+    expect(result).toEqual(expected);
+    // 返った盤面がサーバーの確定状態になっている
+    expect(await fetchState()).toEqual(result.state);
+
+    await room.leave();
+  });
+
+  it("同じターンの操作を2回送ると、2回目は拒否され、確定状態は変わらない", async () => {
+    const { room, fetchState, commit, initial } = await openRoom();
+    const actions = collectTurnActions(initial, "A");
+    const first = await commit(actions);
+
+    const reason = await rejectionOf(commit(actions));
+    expect(reason.message).toContain("ターン 1");
+    expect(await fetchState()).toEqual(first.state);
+
+    // 次のターン番号なら受け付ける
+    const second = await commit({ ...actions, turn: 2 });
+    expect(second.state.turnState.turn).toBe(3);
+
+    await room.leave();
+  });
+
+  it("移動候補にないエッジを送ると拒否され、確定状態は変わらない", async () => {
+    const { room, fetchState, commit, initial } = await openRoom();
+    const actions = collectTurnActions(initial, "A");
+    actions.trains[TRAIN_IDS.running] = { motion: "go", selectedEdgeId: "NO-SUCH-EDGE" };
+
+    const reason = await rejectionOf(commit(actions));
+    expect(reason.message).toContain("NO-SUCH-EDGE");
+    expect(await fetchState()).toEqual(initial);
+
+    await room.leave();
   });
 });

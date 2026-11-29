@@ -39,3 +39,11 @@ export interface TurnActions {
 
 /** `MESSAGE.commitTurn` の応答：解決結果。演出用の途中経過（stages）も含む。 */
 export type TurnResolvedMessage = SampleTurnResolution;
+
+/**
+ * `MESSAGE.commitTurn` を拒否したときの理由（サーバーは `ctx.reject` で返す）。
+ * SDK の `room.request` は name が "rejected" の Error で reject し、この値を `error.reason` に入れる。
+ */
+export interface CommitTurnRejection {
+  message: string;
+}
