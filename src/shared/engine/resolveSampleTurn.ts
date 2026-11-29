@@ -27,7 +27,7 @@ import type {
   NodeId,
   StationId,
   TrainId,
-} from "../../shared/types/board";
+} from "../types/board";
 import {
   canEnterFacility,
   canExitFacility,
@@ -37,7 +37,7 @@ import {
   isBlock,
   isExitReservable,
   isFacility,
-} from "../../shared/types/board";
+} from "../types/board";
 import type {
   CompanyId,
   GameState,
@@ -48,28 +48,28 @@ import type {
   PerCompany,
   TurnLogRecord,
   UnixTimeMs,
-} from "../../shared/types/game";
+} from "../types/game";
 import {
   COMPANY_IDS,
   applyPenaltyEvent,
   createEmptyPenaltyCounts,
-} from "../../shared/types/game";
+} from "../types/game";
 import type {
   DrawRequest,
   PassengerCollection,
   PassengerCounts,
   PassengerSpawnResult,
   YellowHandover,
-} from "../../shared/types/passenger";
+} from "../types/passenger";
 import {
   DEFAULT_NORMAL_DRAWS_PER_TURN,
   createCollectionDrawRequests,
   createEmptyPassengerCounts,
   createHandoverDrawRequest,
   getTotalPassengers,
-} from "../../shared/types/passenger";
-import type { Train } from "../../shared/types/train";
-import { createDefaultControl, createStoredControl } from "../../shared/types/train";
+} from "../types/passenger";
+import type { Train } from "../types/train";
+import { createDefaultControl, createStoredControl } from "../types/train";
 
 /** 画面確認用の仮の減点値（すべて1点。本来は難易度プリセットから読み込む）。 */
 export const SAMPLE_PENALTY_VALUES: PenaltyValues = {

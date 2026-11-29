@@ -13,11 +13,13 @@ rail_strategist/
 │   │   │   └── game.ts            # ターン・フェーズ・要請・減点の型
 │   │   ├── messages/
 │   │   │   └── protocol.ts        # クライアント〜サーバ間のルーム名・メッセージ名・payload の型
-│   │   └── fixtures/
-│   │       └── sampleBoardState.ts# 固定の検証用盤面（サーバーのソロ入室とクライアントのモックで共有）
+│   │   ├── fixtures/
+│   │   │   └── sampleBoardState.ts# 固定の検証用盤面（サーバーのソロ入室とクライアントのモックで共有）
+│   │   └── engine/
+│   │       └── resolveSampleTurn.ts# 簡易版のターン解決と移動候補の取得（サーバーとクライアントで共有）
 │   │
 │   ├── client/                    # フロントエンド（2D路線図・操作UI）
-│   │   ├── mocks/                 # サーバ不要でUIを動かすためのモック（簡易ターン解決・模擬マッチング）
+│   │   ├── mocks/                 # サーバ不要でUIを動かすためのモック（模擬マッチング）
 │   │   ├── state/
 │   │   │   ├── localActions.ts    # 未確定の列車操作（移動先選択）/要請の状態管理
 │   │   │   └── timerView.ts       # 残り時間カウントダウン表示用ロジック

@@ -22,7 +22,7 @@ import { DECK_KINDS, PASSENGER_COLORS, getTotalPassengers } from "../../shared/t
 import type { Train } from "../../shared/types/train";
 import { getTrainDirection, isPlayerControllable } from "../../shared/types/train";
 import { markOpponentReady, pressReady } from "../mocks/mockMatchmaking";
-import type { ResolutionStep, SampleMessage } from "../mocks/resolveSampleTurn";
+import type { ResolutionStep, SampleMessage } from "../../shared/engine/resolveSampleTurn";
 import {
   RESOLUTION_STEPS,
   getDefaultEdge,
@@ -33,7 +33,7 @@ import {
   getReservedExitEdge,
   getTrainOnBlock,
   resolveSampleTurn,
-} from "../mocks/resolveSampleTurn";
+} from "../../shared/engine/resolveSampleTurn";
 import type { BoardLayout, NodeLayout } from "./boardLayout";
 import { LAYOUT, computeBoardLayout, edgePath } from "./boardLayout";
 import "./BoardCanvas.css";

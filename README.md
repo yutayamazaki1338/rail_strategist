@@ -89,7 +89,8 @@ rail_strategist/
 │   ├── shared/
 │   │   ├── types/               # クライアント・サーバ共通の型定義（盤面・列車・乗客・ゲーム状態）
 │   │   ├── messages/protocol.ts # ルーム名・メッセージ名・payload の型
-│   │   └── fixtures/            # 固定の検証用盤面（サーバーとモックで共有）
+│   │   ├── fixtures/            # 固定の検証用盤面（サーバーとモックで共有）
+│   │   └── engine/              # 簡易版のターン解決（サーバーとクライアントで共有、テスト付き）
 │   ├── server/
 │   │   ├── index.ts             # サーバー起動（dist/ の静的配信 + Colyseus）
 │   │   ├── gameServer.ts        # Colyseus の設定とルーム登録
@@ -98,7 +99,7 @@ rail_strategist/
 │       ├── App.tsx              # 画面の切り替え（タイトル / 入室中 / マッチング / 運行）
 │       ├── components/          # TitleMenu・SoloJoinScreen・MatchingScreen・BoardCanvas（運行画面）
 │       ├── network/             # Colyseus 接続ラッパー
-│       └── mocks/               # 簡易ターン解決・模擬マッチング（テスト付き）
+│       └── mocks/               # 模擬マッチング（テスト付き）
 ├── index.html
 ├── package.json
 ├── tsconfig.json

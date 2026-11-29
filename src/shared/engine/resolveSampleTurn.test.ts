@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
-import type { DepotNode } from "../../shared/types/board";
-import type { GameState } from "../../shared/types/game";
-import { getTotalPassengers } from "../../shared/types/passenger";
-import type { Train } from "../../shared/types/train";
-import { NODE_IDS, STATION_IDS, TRAIN_IDS, createInitialSampleBoardState } from "../../shared/fixtures/sampleBoardState";
+import type { DepotNode } from "../types/board";
+import type { GameState } from "../types/game";
+import { getTotalPassengers } from "../types/passenger";
+import type { Train } from "../types/train";
+import { NODE_IDS, STATION_IDS, TRAIN_IDS, createInitialSampleBoardState } from "../fixtures/sampleBoardState";
 import { getExitOptions, getMoveOptions, resolveSampleTurn } from "./resolveSampleTurn";
 
 const NOW = 0;
