@@ -124,8 +124,14 @@ export type RequestKind = "go" | "stop";
 /** 要請に添付できる任意コメントの最大文字数（仮値）。 */
 export const REQUEST_COMMENT_MAX_LENGTH = 30;
 
-/** 1ゲームで各社が送信できる要請の回数（FR-23）。 */
-export const REQUEST_LIMIT_PER_GAME = 1;
+/** すべての要請の種別（ループ・初期化用）。 */
+export const REQUEST_KINDS: readonly RequestKind[] = ["go", "stop"] as const;
+
+/** 要請の種別ごとに値を持つマップ。 */
+export type PerRequestKind<T> = Record<RequestKind, T>;
+
+/** 1ゲームで各社が送信できる、要請の種別ごとの回数（GO・STOP それぞれ1回、FR-23）。 */
+export const REQUEST_LIMIT_PER_KIND = 1;
 
 /** 送信された要請。 */
 export interface TrainRequest {
@@ -143,14 +149,15 @@ export interface TrainRequest {
   sentAt?: UnixTimeMs;
 }
 
-/** 1社分の要請の状態（サイドバーの送信/受信UI用）。 */
+/**
+ * 1社分の要請の状態（サイドバーの送信/受信UI用）。
+ * GO・STOP はそれぞれ1ゲームに1回まで送信できるため、種別ごとに持つ。
+ */
 export interface RequestState {
-  /** このゲームで要請を送信済みか（送信は REQUEST_LIMIT_PER_GAME 回まで）。 */
-  sent: boolean;
-  /** 自社が送信した要請。未送信なら null。 */
-  sentRequest: TrainRequest | null;
-  /** 相手から受信した要請。未受信なら null。 */
-  receivedRequest: TrainRequest | null;
+  /** 自社が送信した要請（種別ごと）。未送信なら null（= まだ送信できる）。 */
+  sent: PerRequestKind<TrainRequest | null>;
+  /** 相手から受信した要請（種別ごと）。未受信なら null。 */
+  received: PerRequestKind<TrainRequest | null>;
 }
 
 /** 要請の送信入力（クライアント → サーバ）。送信元・ターン・時刻はサーバ側で確定する。 */
@@ -159,19 +166,37 @@ export interface RequestDraft {
   comment?: string;
 }
 
-/** 初期状態（未送信・未受信）の RequestState を生成する。 */
+/** 初期状態（GO・STOP とも未送信・未受信）の RequestState を生成する。 */
 export function createEmptyRequestState(): RequestState {
-  return { sent: false, sentRequest: null, receivedRequest: null };
+  return {
+    sent: { go: null, stop: null },
+    received: { go: null, stop: null },
+  };
 }
 
-/** 残りの要請送信回数。 */
-export function getRemainingRequestCount(state: RequestState): number {
-  return state.sent ? Math.max(0, REQUEST_LIMIT_PER_GAME - 1) : REQUEST_LIMIT_PER_GAME;
+/** まだ送信できる要請の種別。 */
+export function getAvailableRequestKinds(state: RequestState): RequestKind[] {
+  return REQUEST_KINDS.filter((kind) => state.sent[kind] === null);
 }
 
-/** 要請を送信できるか（Ready待ちフェーズ中かつ残り回数あり、FR-23）。 */
-export function canSendRequest(state: RequestState, phase: GamePhase): boolean {
-  return phase === "ready" && getRemainingRequestCount(state) > 0;
+/** 指定したターンに、いずれかの種別の要請をすでに送信しているか。 */
+export function hasSentRequestInTurn(state: RequestState, turn: TurnNumber): boolean {
+  return REQUEST_KINDS.some((kind) => state.sent[kind]?.sentTurn === turn);
+}
+
+/**
+ * 指定した種別の要請を送信できるか（FR-23）。
+ * - Ready待ちフェーズ中であること
+ * - その種別が未送信であること（GO・STOP それぞれ1ゲームに1回）
+ * - そのターンにまだ要請を送信していないこと（1回のReady待ちで送れるのは片方のみ）
+ */
+export function canSendRequest(
+  state: RequestState,
+  kind: RequestKind,
+  phase: GamePhase,
+  turn: TurnNumber,
+): boolean {
+  return phase === "ready" && state.sent[kind] === null && !hasSentRequestInTurn(state, turn);
 }
 
 // ---------------------------------------------------------------------------
@@ -474,7 +499,7 @@ export interface ClientGameView {
   trains: Record<TrainId, Train>;
   /** 自社の山札の枚数。 */
   deckCounts: DeckCounts;
-  /** 自社の要請の状態（送信済み・受信した要請）。 */
+  /** 自社の要請の状態（種別ごとの送信済み・受信した要請）。 */
   request: RequestState;
   /** スコア（協力ゲームのため、チームスコアと両社の内訳を表示する）。 */
   score: ScoreState;

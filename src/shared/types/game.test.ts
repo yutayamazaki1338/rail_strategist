@@ -4,10 +4,13 @@ import {
   PENALTY_KINDS,
   TOTAL_TURNS,
   OPERATION_TIME_LIMIT_SEC,
-  REQUEST_LIMIT_PER_GAME,
+  REQUEST_KINDS,
+  REQUEST_LIMIT_PER_KIND,
+  canSendRequest,
   createEmptyPenaltyCounts,
   createEmptyPenaltySummary,
   createEmptyRequestState,
+  getAvailableRequestKinds,
   getTeamPenaltyTotal,
 } from "./game";
 
@@ -15,7 +18,8 @@ describe("定数", () => {
   it("ドキュメントの仕様値と一致する", () => {
     expect(TOTAL_TURNS).toBe(25); // FR-11
     expect(OPERATION_TIME_LIMIT_SEC).toBe(60); // FR-14
-    expect(REQUEST_LIMIT_PER_GAME).toBe(1); // FR-23
+    expect(REQUEST_KINDS).toEqual(["go", "stop"]); // FR-23
+    expect(REQUEST_LIMIT_PER_KIND).toBe(1); // FR-23：GO・STOP それぞれ1回
     expect(COMPANY_IDS).toEqual(["A", "B"]);
   });
 });
@@ -63,11 +67,39 @@ describe("getTeamPenaltyTotal", () => {
 });
 
 describe("createEmptyRequestState", () => {
-  it("未送信・未受信で初期化される", () => {
+  it("GO・STOP とも未送信・未受信で初期化される", () => {
     expect(createEmptyRequestState()).toEqual({
-      sent: false,
-      sentRequest: null,
-      receivedRequest: null,
+      sent: { go: null, stop: null },
+      received: { go: null, stop: null },
     });
+  });
+});
+
+describe("要請の送信可否", () => {
+  const goRequest = { from: "A", to: "B", kind: "go", sentTurn: 1 } as const;
+
+  it("初期状態では GO・STOP の両方を送信できる", () => {
+    expect(getAvailableRequestKinds(createEmptyRequestState())).toEqual(["go", "stop"]);
+  });
+
+  it("GO を送信したターンには STOP も送信できない（1回のReady待ちで片方のみ）", () => {
+    const state = createEmptyRequestState();
+    state.sent.go = goRequest; // ターン1に送信
+    expect(canSendRequest(state, "go", "ready", 1)).toBe(false);
+    expect(canSendRequest(state, "stop", "ready", 1)).toBe(false);
+  });
+
+  it("GO を送信済みでも、別のターンなら STOP は送信できる", () => {
+    const state = createEmptyRequestState();
+    state.sent.go = goRequest; // ターン1に送信
+    expect(canSendRequest(state, "go", "ready", 2)).toBe(false);
+    expect(canSendRequest(state, "stop", "ready", 2)).toBe(true);
+    expect(getAvailableRequestKinds(state)).toEqual(["stop"]);
+  });
+
+  it("Ready待ち以外のフェーズでは送信できない", () => {
+    const state = createEmptyRequestState();
+    expect(canSendRequest(state, "go", "operation", 1)).toBe(false);
+    expect(canSendRequest(state, "stop", "resolving", 1)).toBe(false);
   });
 });
