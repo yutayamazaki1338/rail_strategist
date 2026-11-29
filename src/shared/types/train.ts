@@ -1,29 +1,33 @@
 /**
  * 列車に関する共通型定義。
  *
- * - 列車種別（普通 / 貨物 / 王宮）と所有区分（A社 / B社 / 特別車両）
- * - 現在位置（線路ブロック単位）・所属路線・進行方向・運行状態
- * - 乗車中の乗客数、貨物列車の積み込み・目的地状態
+ * - 列車種別（普通 / 貨物 / 王宮）は共通の TrainBase を継承する形で定義する。
+ *   移動処理の順序はすべての種別で共通（種別による優先順位はない。04_board_layout.md 8.3章）。
+ * - 列車の位置はブロック（1編成占有）または特殊拠点（複数編成）で表す。
+ *   所属路線・進行方向は位置のブロックから求め、列車側には重複して持たない。
+ * - 操作状態（進行 / 停止と移動先）は切り替えない限り前ターンの状態を引き継ぐ（1.8章）。
+ * - 列車を操作できるのは、列車がいるブロック・拠点を操作する会社
+ *   （直通境界ブロックでは受け取る側の会社）。列車の所有区分とは無関係。
  *
- * 盤面側の型（盤面ID・ノードID・路線カラー・進行方向・位置）は board.ts から import し、
- * ここでは再定義しない。移動可能方向の判定は board.ts のエッジ（有向グラフ）で行い、
- * ここで持つ進行方向・路線は列車の状態（描画・自動解決の入力）として扱う。
+ * 盤面側の型は board.ts から import し、ここでは再定義しない。
  *
  * 参照: docs/04_board_layout.md, docs/00_gamedesign_abstract.md（5章・6章）,
- *       docs/01_requirements..md（FR-20〜FR-22, FR-32, FR-33）
+ *       docs/01_requirements..md（FR-20〜FR-24, FR-31〜FR-33）
  */
 
 import type {
-  BoardId,
+  Board,
+  BlockNode,
   CompanyId,
+  EdgeId,
+  FacilityNode,
   LineColor,
   NodeId,
   TrainId,
-  TrainMotion,
-  TrainOnBoard,
-  TrainPosition,
   TravelDirection,
 } from "./board";
+import { LINE_DIRECTIONS, isBlock, isFacility } from "./board";
+import type { TurnNumber } from "./game";
 
 // ---------------------------------------------------------------------------
 // 種別・所有区分
@@ -31,9 +35,9 @@ import type {
 
 /**
  * 列車種別。
- * - local:   普通列車（乗客を運ぶ。プレイヤーが進行/停止・分岐を操作）
- * - freight: 貨物列車（積み込み基地間で物資を運ぶ。プレイヤーが操作）
- * - royal:   王宮列車（システムが自動制御。プレイヤーは停止できない、FR-21）
+ * - local:   普通列車（乗客を運ぶ。プレイヤーが操作）
+ * - freight: 貨物列車（積み込み基地間で貨物を運ぶ。プレイヤーが操作）
+ * - royal:   王宮列車（システムが自動制御。プレイヤーは操作できない、FR-21）
  */
 export type TrainKind = "local" | "freight" | "royal";
 
@@ -48,54 +52,67 @@ export const TRAIN_KINDS: readonly TrainKind[] = ["local", "freight", "royal"] a
 export type TrainOwner = CompanyId | "special";
 
 // ---------------------------------------------------------------------------
-// 位置・運行状態
+// 位置
 // ---------------------------------------------------------------------------
+
+/** ブロック上にいる。 */
+export interface TrainOnBlock {
+  where: "block";
+  /** 占有しているブロック（BlockNode の id）。 */
+  blockId: NodeId;
+}
 
 /**
- * 運行状態。
- * - go:      線路上で、次ターンに進行する
- * - stop:    線路上で、次ターンは停止する
- * - inDepot: 車両基地で待機中（線路上にいない）
- *
- * go / stop は board.ts の TrainMotion と同じ値を使う。
+ * 特殊拠点内にいる（車両基地・終点車庫の格納編成、積み込み基地の出庫待ち貨物列車）。
+ * 拠点側の storedTrainIds / pendingFreightIds と一致させる。
  */
-export type TrainStatus = TrainMotion | "inDepot";
-
-/** 線路上にいる列車の配置。 */
-export interface TrainOnTrack {
-  status: TrainMotion;
-  /** 現在位置（線路ブロック単位）。 */
-  position: TrainPosition;
-  /**
-   * 所属路線（今走っている、または引き返し線を抜けた後に入る路線）。
-   * 引き返し線を通過すると接続先路線（ReversalEdge.toLine）に切り替わる。
-   */
-  line: LineColor;
-  /** 進行方向。通常は LINE_DIRECTIONS[line] と一致する。 */
-  direction: TravelDirection;
+export interface TrainInFacility {
+  where: "facility";
+  /** 拠点（FacilityNode の id）。 */
+  facilityId: NodeId;
 }
 
-/** 車両基地で待機中の列車の配置。 */
-export interface TrainInDepot {
-  status: "inDepot";
-  boardId: BoardId;
-  /** 待機している車両基地（DepotNode の id）。 */
-  depotId: NodeId;
+/** 盤面から外れた（輸送完了した貨物列車など）。 */
+export interface TrainOffBoard {
+  where: "offBoard";
 }
 
-/** 列車の配置（status で判別できる判別共用体）。 */
-export type TrainPlacement = TrainOnTrack | TrainInDepot;
+/** 列車の位置（where で判別できる判別共用体）。 */
+export type TrainPlacement = TrainOnBlock | TrainInFacility | TrainOffBoard;
 
 // ---------------------------------------------------------------------------
-// 列車本体
+// 操作状態
+// ---------------------------------------------------------------------------
+
+/** 進行 / 停止。 */
+export type TrainMotion = "go" | "stop";
+
+/**
+ * 列車の操作状態。プレイヤーが切り替えない限り前ターンの値を引き継ぐ。
+ *
+ * - motion が "stop" ならその場にとどまる（拠点内なら出庫しない）。
+ * - motion が "go" なら、現在位置から出ていくエッジのうち selectedEdgeId のエッジで移動する。
+ *   selectedEdgeId が null の場合は既定の移動先（同じ路線の次のブロック等）を使う。
+ *   既定の移動先の決め方はターン処理仕様で定義する。
+ * - selectedEdgeId は現在位置に対するエッジなので、移動して位置が変わったら null に戻す。
+ */
+export interface TrainControl {
+  motion: TrainMotion;
+  /** 次ターンに通るエッジ（現在位置から出ていくもの）。未選択なら null。 */
+  selectedEdgeId: EdgeId | null;
+}
+
+// ---------------------------------------------------------------------------
+// 列車本体（TrainBase を継承）
 // ---------------------------------------------------------------------------
 
 /** 全列車共通の項目。 */
-interface TrainBase {
+export interface TrainBase {
   id: TrainId;
   kind: TrainKind;
   owner: TrainOwner;
   placement: TrainPlacement;
+  control: TrainControl;
 }
 
 /** 普通列車。 */
@@ -109,29 +126,23 @@ export interface LocalTrain extends TrainBase {
 }
 
 /**
- * 貨物の状態。
- * - empty:     未積載（積み込み基地へ向かう途中など）
- * - loaded:    積載済み（目的地へ輸送中）
- * - delivered: 目的地へ到着済み（終了時の未到着減点の対象外、FR-33）
+ * 貨物列車。積み込み基地で発生し、シナリオで指定された目的地の積み込み基地へ届ける（2.4章）。
+ * 港湾詰め込み基地・山岳物資基地のどちらも発生元・目的地になり得る。
  * 到着判定の厳密な条件は TBD-02。
  */
-export type CargoStatus = "empty" | "loaded" | "delivered";
-
-/** 貨物列車の目的地（積み込み基地）。 */
-export interface FreightDestination {
-  boardId: BoardId;
-  /** 目的地の積み込み基地（CargoBaseNode の id）。 */
-  cargoBaseId: NodeId;
-}
-
-/** 貨物列車。 */
 export interface FreightTrain extends TrainBase {
   kind: "freight";
-  cargo: CargoStatus;
-  destination: FreightDestination;
+  /** 発生元の積み込み基地（CargoBaseNode の id）。 */
+  originId: NodeId;
+  /** 目的地の積み込み基地（CargoBaseNode の id）。 */
+  destinationId: NodeId;
+  /** 発生したターン。 */
+  spawnedTurn: TurnNumber;
+  /** 目的地へ到着したターン。未到着なら null（ゲーム終了時に未到着なら減点、FR-33）。 */
+  deliveredTurn: TurnNumber | null;
 }
 
-/** 王宮列車（特別車両）。運行はシステムの自動制御。 */
+/** 王宮列車（特別車両）。運行はシステムの自動制御で、control.motion は常に "go"。 */
 export interface RoyalTrain extends TrainBase {
   kind: "royal";
   owner: "special";
@@ -156,34 +167,61 @@ export function isTrainKind<K extends TrainKind>(train: Train, kind: K): train i
   return train.kind === kind;
 }
 
-/** 列車が線路上にいるか（車両基地で待機中でないか）を判定する。 */
-export function isOnTrack(
-  train: Train,
-): train is Train & { placement: TrainOnTrack } {
-  return train.placement.status !== "inDepot";
+/** 列車がブロック上にいるか。 */
+export function isOnBlock(train: Train): train is Train & { placement: TrainOnBlock } {
+  return train.placement.where === "block";
 }
 
-/** プレイヤーが操作できる列車か（王宮列車は対象外、FR-21）。 */
+/** 列車が特殊拠点内にいるか。 */
+export function isInFacility(train: Train): train is Train & { placement: TrainInFacility } {
+  return train.placement.where === "facility";
+}
+
+/** プレイヤーが操作できる種別か（王宮列車は対象外、FR-21）。 */
 export function isPlayerControllable(train: Train): boolean {
   return train.kind !== "royal";
 }
 
+/** 列車がいるブロック。ブロック上にいなければ null。 */
+export function getTrainBlock(board: Board, train: Train): BlockNode | null {
+  if (train.placement.where !== "block") return null;
+  const node = board.nodes[train.placement.blockId];
+  return node && isBlock(node) ? node : null;
+}
+
+/** 列車がいる特殊拠点。拠点内にいなければ null。 */
+export function getTrainFacility(board: Board, train: Train): FacilityNode | null {
+  if (train.placement.where !== "facility") return null;
+  const node = board.nodes[train.placement.facilityId];
+  return node && isFacility(node) ? node : null;
+}
+
+/** 列車の所属路線（いるブロックの路線）。ブロック上にいなければ null。 */
+export function getTrainLine(board: Board, train: Train): LineColor | null {
+  return getTrainBlock(board, train)?.line ?? null;
+}
+
+/** 列車の進行方向（所属路線の向き）。ブロック上にいなければ null。 */
+export function getTrainDirection(board: Board, train: Train): TravelDirection | null {
+  const line = getTrainLine(board, train);
+  return line ? LINE_DIRECTIONS[line] : null;
+}
+
 /**
- * 盤面描画用の TrainOnBoard（board.ts）に変換する。
- * 車両基地で待機中の列車は線路上にいないため null を返す。
+ * この列車を操作できる会社（いるブロック・拠点の操作会社。直通境界ブロックでは受け取る側）。
+ * 王宮列車・盤面外の列車は null。
  */
-export function toTrainOnBoard(train: Train): TrainOnBoard | null {
-  const p = train.placement;
-  if (p.status === "inDepot") return null;
-  return {
-    trainId: train.id,
-    position: p.position,
-    direction: p.direction,
-    motion: p.status,
-  };
+export function getOperatingCompany(board: Board, train: Train): CompanyId | null {
+  if (!isPlayerControllable(train)) return null;
+  return (getTrainBlock(board, train) ?? getTrainFacility(board, train))?.company ?? null;
 }
 
 /** 普通列車の空き座席数（0 未満にはならない）。 */
 export function getTrainVacancy(train: LocalTrain): number {
   return Math.max(0, train.passengerCapacity - train.passengers);
+}
+
+/** 初期状態の操作状態（停止・移動先未選択）を生成する。 */
+export function createDefaultControl(): TrainControl {
+  return { motion: "stop", selectedEdgeId: null };
 }
