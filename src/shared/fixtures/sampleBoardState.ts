@@ -36,23 +36,23 @@ import type {
   StationId,
   StationTrack,
   TrainId,
-} from "../../shared/types/board";
-import type { GameState, UnixTimeMs } from "../../shared/types/game";
+} from "../types/board";
+import type { GameState, UnixTimeMs } from "../types/game";
 import {
   OPERATION_TIME_LIMIT_SEC,
   TOTAL_TURNS,
   createEmptyRequestState,
   createEmptyScoreState,
-} from "../../shared/types/game";
-import type { DeckCardSpec, DeckComposition, DeckSet, PassengerCounts } from "../../shared/types/passenger";
+} from "../types/game";
+import type { DeckCardSpec, DeckComposition, DeckSet, PassengerCounts } from "../types/passenger";
 import {
   createCardsFromSpecs,
   createEmptyCompanyDecks,
   createEmptyPassengerCounts,
   filterSpecsByCompany,
-} from "../../shared/types/passenger";
-import type { LocalTrain, Train } from "../../shared/types/train";
-import { createDefaultControl, createStoredControl } from "../../shared/types/train";
+} from "../types/passenger";
+import type { LocalTrain, Train } from "../types/train";
+import { createDefaultControl, createStoredControl } from "../types/train";
 
 // ---------------------------------------------------------------------------
 // ID

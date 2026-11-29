@@ -21,7 +21,7 @@ import type { DeckKind, PassengerColor, PassengerCounts } from "../../shared/typ
 import { DECK_KINDS, PASSENGER_COLORS, getTotalPassengers } from "../../shared/types/passenger";
 import type { Train } from "../../shared/types/train";
 import { getTrainDirection, isPlayerControllable } from "../../shared/types/train";
-import { createInitialSampleBoardState } from "../mocks/sampleBoardState";
+import { createInitialSampleBoardState } from "../../shared/fixtures/sampleBoardState";
 import { createCoopSampleState, markOpponentReady, pressReady } from "../mocks/mockMatchmaking";
 import type { ResolutionStep, SampleMessage } from "../mocks/resolveSampleTurn";
 import {

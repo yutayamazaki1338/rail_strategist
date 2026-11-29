@@ -3,7 +3,7 @@ import type { DepotNode } from "../../shared/types/board";
 import type { GameState } from "../../shared/types/game";
 import { getTotalPassengers } from "../../shared/types/passenger";
 import type { Train } from "../../shared/types/train";
-import { NODE_IDS, STATION_IDS, TRAIN_IDS, createInitialSampleBoardState } from "./sampleBoardState";
+import { NODE_IDS, STATION_IDS, TRAIN_IDS, createInitialSampleBoardState } from "../../shared/fixtures/sampleBoardState";
 import { getExitOptions, getMoveOptions, resolveSampleTurn } from "./resolveSampleTurn";
 
 const NOW = 0;

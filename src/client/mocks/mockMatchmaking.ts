@@ -11,7 +11,7 @@
 
 import type { CompanyId, GameState, UnixTimeMs } from "../../shared/types/game";
 import { OPERATION_TIME_LIMIT_SEC } from "../../shared/types/game";
-import { createInitialSampleBoardState } from "./sampleBoardState";
+import { createInitialSampleBoardState } from "../../shared/fixtures/sampleBoardState";
 
 /** 野良マッチングの待機上限（秒、FR-03）。 */
 export const MATCH_WAIT_LIMIT_SEC = 60;
