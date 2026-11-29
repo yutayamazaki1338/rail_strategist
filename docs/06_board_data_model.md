@@ -50,7 +50,7 @@ A社・B社の盤面と会社間の直通境界ブロックは1つのグラフ�
 | --- | --- | --- |
 | 盤面全体 | `Board`（board.ts） | `nodes` / `edges` / `stations` |
 | 駅 | `Station`（board.ts） | 移動ノードではない。構内ブロックの id と色別の待機乗客数（`waiting`）を持つ |
-| 乗客の色・人数 | `PassengerColor` / `PassengerCounts`（passenger.ts） | 緑・青・黄色。乗客は個別データを持たず色別の人数で管理する |
+| 乗客の色・人数 | `PassengerColor` / `PassengerCounts`（passenger.ts） | 緑・青・黄色。乗客は個別データを持たず色別の人数で管理する（駅の待機乗客）。列車は黄色の乗客数のみ保持する |
 | 山札 | `Deck` / `CompanyDecks` / `DeckSet`（passenger.ts） | 会社ごとに通常・緑・青・黄色の4種類。山と捨て札を持つ |
 | 山札のカード | `PassengerCard` / `DeckCardSpec`（passenger.ts） | 発生駅・色・人数。カード表は `DeckCardSpec` で定義する |
 | 乗客発生・回収の記録 | `PassengerSpawnResult` / `PassengerCollection`（passenger.ts） | 追加人数・溢れた人数（減点）、回収人数（ログ） |
@@ -63,7 +63,7 @@ A社・B社の盤面と会社間の直通境界ブロックは1つのグラフ�
 | 隣接ブロックへの移動 | `AdvanceEdge`（board.ts） | 本線・待避線・駅間・境界 |
 | 引き返し線 | `ReversalEdge`（board.ts） | 接続元路線 → 接続先路線 |
 | 入庫 / 出庫 | `EntryEdge` / `ExitEdge`（board.ts） | ブロック ⇄ 特殊拠点 |
-| 列車 | `Train`（train.ts） | `TrainBase` を継承した普通 / 貨物 / 王宮。普通列車は色別の乗車乗客数（`passengers`）を持つ |
+| 列車 | `Train`（train.ts） | `TrainBase` を継承した普通 / 貨物 / 王宮。普通列車は保持する黄色の乗客数（`yellowPassengers`）のみを持つ |
 | 列車の位置 | `TrainPlacement`（train.ts） | ブロック / 拠点内 / 盤面外 |
 | 列車の操作状態 | `TrainControl`（train.ts） | 進行・停止と選択エッジ。前ターンを引き継ぐ |
 

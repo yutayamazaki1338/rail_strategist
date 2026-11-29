@@ -91,7 +91,7 @@ export type DifficultyPresetId = "easy" | "normal" | "hard";
  * - blockedAhead:      進行先に別の列車が停止（占有）していた（1件ごと）
  * - royalTrainStopped: 自動進行中の王宮列車が停止した（1回ごと）
  * - freightNotArrived: ゲーム終了時に貨物列車が目的地に未到着（1編成ごと）
- * - yellowNotDelivered: 黄色の乗客を相手会社エリアへ運べなかった（FR-34。判定タイミング・単位は TBD-11）
+ * - yellowNotDelivered: ゲーム終了時に列車が黄色の乗客を保持したまま（1名ごと、FR-34）
  */
 export type PenaltyKind =
   | "overCapacity"

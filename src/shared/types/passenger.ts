@@ -2,11 +2,13 @@
  * 乗客・山札に関する共通型定義。
  *
  * - 乗客は個別のデータを持たず、色（属性）ごとの人数で管理する。
- *   駅の待機乗客（board.ts の Station.waiting）と列車の乗車乗客（train.ts の LocalTrain.passengers）は
- *   どちらも PassengerCounts を使い、データの基準を人数に統一する。
+ *   駅の待機乗客は board.ts の Station.waiting（PassengerCounts）で持つ。
+ * - 列車は基本的に乗客を保持しない。緑・青の乗客は回収した時点で消化され、山札を引く契機になる。
+ *   黄色の乗客のみ train.ts の LocalTrain.yellowPassengers に人数を保持し、
+ *   直通境界ブロックで受け渡されたら、受け取る側が人数分だけ黄色の山札を引いて 0 に戻す。
  * - 山札は会社ごとに持つ。各社の山札は全体デッキをカードの発生駅の所属会社で分けたもので、
  *   自社の山札には自社の駅のカードのみが含まれる。ドロー・乗客発生・定員オーバー判定も会社ごとに行う。
- * - ドロー枚数などの未確定事項（TBD-08, TBD-10）は型に固定せず、プリセットや定数で与える。
+ * - 通常の山札のドロー枚数（TBD-08）は型に固定せず、プリセットや定数で与える。
  *
  * 参照: docs/07_passenger_and_deck_rules.md, docs/01_requirements..md（FR-25, FR-30, FR-34）
  */
@@ -43,7 +45,7 @@ export type PassengerCounts = Record<PassengerColor, number>;
  * - normal: 通常の山札（白枠）。毎ターン定数枚を引く
  * - green:  緑の山札（緑枠）。緑の乗客を回収した人数分だけ引く
  * - blue:   青の山札（青枠）。青の乗客を回収した人数分だけ引く
- * - yellow: 黄色の山札（黄枠）。黄色の乗客を乗せた列車を直通で受け取った際に引く
+ * - yellow: 黄色の山札（黄枠）。黄色の乗客を保持した列車を直通境界ブロックで受け取った際に、その人数分だけ引く
  */
 export type DeckKind = "normal" | "green" | "blue" | "yellow";
 
@@ -154,13 +156,26 @@ export interface PassengerSpawnResult {
   overflowed: number;
 }
 
-/** 普通列車による乗客の回収（1回の停止分）。 */
+/**
+ * 普通列車による乗客の回収（1回の停止分）。
+ * 緑・青は山札ドローの契機、黄色は列車の yellowPassengers に加算する。
+ */
 export interface PassengerCollection {
   turn: TurnNumber;
   trainId: TrainId;
   stationId: StationId;
   /** 回収した人数（色ごと）。 */
   collected: PassengerCounts;
+}
+
+/** 黄色の乗客の受け渡し（直通境界ブロックへ進入した列車1編成分）。 */
+export interface YellowHandover {
+  turn: TurnNumber;
+  trainId: TrainId;
+  /** 受け取る側の会社（黄色の山札を引く会社）。 */
+  receiver: CompanyId;
+  /** 受け渡した黄色の乗客数（= 黄色の山札を引く枚数）。 */
+  passengers: number;
 }
 
 // ---------------------------------------------------------------------------
@@ -233,9 +248,20 @@ export function createCardsFromSpecs(
   return cards;
 }
 
+/** 黄色の乗客の受け渡しから、受け取る側が黄色の山札を引く要求を作る（人数分）。0 人なら null。 */
+export function createHandoverDrawRequest(handover: YellowHandover): DrawRequest | null {
+  if (handover.passengers <= 0) return null;
+  return {
+    company: handover.receiver,
+    deck: "yellow",
+    cards: handover.passengers,
+    reason: "received",
+  };
+}
+
 /**
  * 回収した乗客数から、引くべき枚数の要求を作る（回収した緑・青の人数分）。
- * 黄色は直通受け取りで引くため、ここでは要求を作らない。
+ * 黄色は直通境界ブロックでの受け渡しで引くため、ここでは要求を作らない。
  */
 export function createCollectionDrawRequests(
   company: CompanyId,
