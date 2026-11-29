@@ -21,8 +21,7 @@ import type { DeckKind, PassengerColor, PassengerCounts } from "../../shared/typ
 import { DECK_KINDS, PASSENGER_COLORS, getTotalPassengers } from "../../shared/types/passenger";
 import type { Train } from "../../shared/types/train";
 import { getTrainDirection, isPlayerControllable } from "../../shared/types/train";
-import { createInitialSampleBoardState } from "../../shared/fixtures/sampleBoardState";
-import { createCoopSampleState, markOpponentReady, pressReady } from "../mocks/mockMatchmaking";
+import { markOpponentReady, pressReady } from "../mocks/mockMatchmaking";
 import type { ResolutionStep, SampleMessage } from "../mocks/resolveSampleTurn";
 import {
   RESOLUTION_STEPS,
@@ -649,16 +648,21 @@ function StepBar({ fx, messages }: { fx: ResolutionFx | null; messages: SampleMe
 
 const PLAYER: CompanyId = "A";
 
-function createStateFor(mode: BoardMode): GameState {
-  return mode === "coop" ? createCoopSampleState() : createInitialSampleBoardState();
-}
-
 function initialPhaseFor(mode: BoardMode): ScreenPhase {
   return mode === "coop" ? "ready" : "operation";
 }
 
-export function BoardCanvas({ mode = "solo", onExit }: { mode?: BoardMode; onExit?: () => void }) {
-  const [state, setState] = useState<GameState>(() => createStateFor(mode));
+export function BoardCanvas({
+  mode = "solo",
+  initialState,
+  onExit,
+}: {
+  mode?: BoardMode;
+  /** 初期状態（ソロはサーバーから受け取ったもの、協力プレイはモック）。「最初からやり直す」もこの状態に戻す。 */
+  initialState: GameState;
+  onExit?: () => void;
+}) {
+  const [state, setState] = useState<GameState>(() => structuredClone(initialState));
   /** 解決演出中に盤面へ表示する途中経過（なければ state を表示）。 */
   const [displayOverride, setDisplayOverride] = useState<GameState | null>(null);
   const [phase, setPhase] = useState<ScreenPhase>(() => initialPhaseFor(mode));
@@ -781,7 +785,7 @@ export function BoardCanvas({ mode = "solo", onExit }: { mode?: BoardMode; onExi
 
   const handleReset = () => {
     clearTimers();
-    setState(createStateFor(mode));
+    setState(structuredClone(initialState));
     setDisplayOverride(null);
     setFx(null);
     setLog(null);
