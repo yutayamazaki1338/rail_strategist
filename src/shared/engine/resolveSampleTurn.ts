@@ -6,13 +6,11 @@
  * 未確定事項は以下の仮の挙動とする（確定したら差し替える）。
  * - 「進行」で移動先未選択の場合：advance エッジのうち本線を優先し、なければ引き返し → 入庫
  * - 複数列車の同一移動先・循環依存（TBD-07）：処理順で先に空いた側が進み、残りは閉塞扱い
- * - 回収する色（TBD-09）：停止した駅の待機乗客を全色まとめて回収する
  * - 玉突きで止まった列車（TBD-13）：「停止」を選んでいた列車のみ回収し、移動に失敗した列車は回収しない
  * - 出庫予約は1回の出庫で解除する（成功しても失敗しても、次ターンは予約なし）
  * - 積み込み基地からの自動出庫・貨物列車の発生（TBD-02）：未実装
  * - 目的地へ到着した貨物列車（TBD-02）：盤面から外す
  * - 王宮列車の経路（TBD-14）：既定の移動先を使う。車両基地へ入庫したら盤面から外す
- * - 山札が空のとき：捨て札をそのまま（シャッフルせず）山に戻す
  * - 減点値（TBD-03）：プリセットがないため SAMPLE_PENALTY_VALUES（すべて1点）を使う
  *
  * 入力の状態は変更せず、新しい状態を返す。
@@ -25,9 +23,8 @@ import type {
   ExitEdge,
   FacilityNode,
   NodeId,
-  StationId,
   TrainId,
-} from "../../shared/types/board";
+} from "../types/board";
 import {
   canEnterFacility,
   canExitFacility,
@@ -37,7 +34,7 @@ import {
   isBlock,
   isExitReservable,
   isFacility,
-} from "../../shared/types/board";
+} from "../types/board";
 import type {
   CompanyId,
   GameState,
@@ -48,28 +45,29 @@ import type {
   PerCompany,
   TurnLogRecord,
   UnixTimeMs,
-} from "../../shared/types/game";
+} from "../types/game";
 import {
   COMPANY_IDS,
   applyPenaltyEvent,
   createEmptyPenaltyCounts,
-} from "../../shared/types/game";
+} from "../types/game";
 import type {
   DrawRequest,
   PassengerCollection,
-  PassengerCounts,
   PassengerSpawnResult,
   YellowHandover,
-} from "../../shared/types/passenger";
+} from "../types/passenger";
 import {
   DEFAULT_NORMAL_DRAWS_PER_TURN,
   createCollectionDrawRequests,
   createEmptyPassengerCounts,
   createHandoverDrawRequest,
+  getCollectableColors,
   getTotalPassengers,
-} from "../../shared/types/passenger";
-import type { Train } from "../../shared/types/train";
-import { createDefaultControl, createStoredControl } from "../../shared/types/train";
+} from "../types/passenger";
+import type { Train } from "../types/train";
+import { createDefaultControl, createStoredControl } from "../types/train";
+import { shuffle } from "./random";
 
 /** 画面確認用の仮の減点値（すべて1点。本来は難易度プリセットから読み込む）。 */
 export const SAMPLE_PENALTY_VALUES: PenaltyValues = {
@@ -376,20 +374,22 @@ export function resolveSampleTurn(
   // ---- ② 乗車（回収） ----
   const collections: PassengerCollection[] = [];
   const drawRequests: DrawRequest[] = [];
-  const collectedStations = new Set<StationId>();
   for (const train of trains) {
     if (train.kind !== "local" || moved.has(train.id) || !chosenStop.has(train.id)) continue;
     if (train.placement.where !== "block") continue;
     const block = board.nodes[train.placement.blockId];
     if (!block || !isBlock(block) || block.location !== "station") continue;
-    if (collectedStations.has(block.stationId)) continue;
     const station = board.stations[block.stationId];
-    if (!station || getTotalPassengers(station.waiting) === 0) continue;
+    if (!station) continue;
 
-    const collected: PassengerCounts = { ...station.waiting };
-    station.waiting = createEmptyPassengerCounts();
+    // 停車したホームの路線の色（相手会社へ向かう線なら黄色も）だけを回収する（07 4章、TBD-09）
+    const collected = createEmptyPassengerCounts();
+    for (const color of getCollectableColors(station.company, block.line)) {
+      collected[color] = station.waiting[color];
+      station.waiting[color] = 0;
+    }
+    if (getTotalPassengers(collected) === 0) continue;
     train.yellowPassengers += collected.yellow;
-    collectedStations.add(station.id);
     collections.push({ turn, trainId: train.id, stationId: station.id, collected });
     drawRequests.push(...createCollectionDrawRequests(station.company, collected));
     say("collect", `${train.id}：${station.name}で回収（緑${collected.green}・青${collected.blue}・黄${collected.yellow}）`);
@@ -423,8 +423,11 @@ export function resolveSampleTurn(
     const deck = state.decks[request.company][request.deck];
     for (let i = 0; i < request.cards; i++) {
       if (deck.drawPile.length === 0) {
-        deck.drawPile = deck.discardPile;
+        // 山札が空になったら、捨て札をシャッフルして作り直す（07 2.1章）
+        const reshuffled = shuffle(deck.discardPile, state.rngState);
+        deck.drawPile = reshuffled.items;
         deck.discardPile = [];
+        state.rngState = reshuffled.state;
       }
       const card = deck.drawPile.shift();
       if (!card) break;

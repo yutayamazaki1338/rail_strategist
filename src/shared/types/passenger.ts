@@ -14,6 +14,7 @@
  */
 
 import type { Board, LineColor, StationId, TrainId } from "./board";
+import { OUTBOUND_LINE_BY_COMPANY } from "./board";
 import type { CompanyId, PerCompany, TurnNumber } from "./game";
 
 // ---------------------------------------------------------------------------
@@ -59,6 +60,14 @@ export const DECK_CARD_COLORS: Readonly<Record<DeckKind, readonly PassengerColor
   blue: ["green"],
   yellow: ["yellow"],
 };
+
+/**
+ * 会社 company の駅で、路線 line のホームに停車した普通列車が回収できる乗客の色（07 4章、TBD-09）。
+ * 停車したホームの路線と同じ色に加え、相手会社へ向かう線（OUTBOUND_LINE_BY_COMPANY）なら黄色も回収できる。
+ */
+export function getCollectableColors(company: CompanyId, line: LineColor): PassengerColor[] {
+  return line === OUTBOUND_LINE_BY_COMPANY[company] ? [line, "yellow"] : [line];
+}
 
 /** 回収した乗客の色ごとに、引く山札（黄色は回収ではなく直通受け取りで引くため対象外）。 */
 export const COLLECTION_DRAW_DECK: Readonly<Partial<Record<PassengerColor, DeckKind>>> = {

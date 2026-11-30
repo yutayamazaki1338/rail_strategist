@@ -1,0 +1,9 @@
+# RAIL STRATEGIST のサーバーを docker compose で起動する設定。
+# 使い方は README.md の「Docker で起動する」を参照。
+services:
+  app:
+    build: .
+    image: rail-strategist
+    ports:
+      # ホスト側のポートは環境変数 HOST_PORT で変えられる（既定は 2567）
+      - "${HOST_PORT:-2567}:2567"

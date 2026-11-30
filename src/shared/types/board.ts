@@ -67,6 +67,12 @@ export const LINE_DIRECTIONS: Readonly<Record<LineColor, TravelDirection>> = {
 };
 
 /**
+ * 各社から相手会社へ向かう路線（04 6.3章）。A社は西側なので東行きの青線、B社は東側なので西行きの緑線。
+ * 直通境界ブロック（BorderBlock）の fromCompany と line の対応と一致する。
+ */
+export const OUTBOUND_LINE_BY_COMPANY: Readonly<Record<CompanyId, LineColor>> = { A: "blue", B: "green" };
+
+/**
  * 2D描画用の座標（盤面の論理座標系。ピクセル変換はクライアント側で行う）。
  * 座標は 04_board_layout.md の対象外のため任意項目とし、ロジックでは参照しない。
  */

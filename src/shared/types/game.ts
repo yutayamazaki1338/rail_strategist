@@ -467,6 +467,11 @@ export interface GameState {
   trains: Record<TrainId, Train>;
   /** 会社ごとの山札（山の並びはサーバのみが知る）。 */
   decks: DeckSet;
+  /**
+   * 山札のシャッフルに使う乱数の状態（32bit の整数。shared/engine/random.ts）。
+   * 山札の並びと同じく、サーバのみが知るべき値（秘匿は ROOM-04 で扱う）。
+   */
+  rngState: number;
   requests: PerCompany<RequestState>;
   score: ScoreState;
   countdowns: SpawnCountdown[];

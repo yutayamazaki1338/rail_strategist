@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
-import type { DepotNode } from "../../shared/types/board";
-import type { GameState } from "../../shared/types/game";
-import { getTotalPassengers } from "../../shared/types/passenger";
-import type { Train } from "../../shared/types/train";
-import { NODE_IDS, STATION_IDS, TRAIN_IDS, createInitialSampleBoardState } from "./sampleBoardState";
+import type { DepotNode } from "../types/board";
+import type { GameState } from "../types/game";
+import { getTotalPassengers } from "../types/passenger";
+import type { Train } from "../types/train";
+import { NODE_IDS, STATION_IDS, TRAIN_IDS, createInitialSampleBoardState } from "../fixtures/sampleBoardState";
 import { getExitOptions, getMoveOptions, resolveSampleTurn } from "./resolveSampleTurn";
 
 const NOW = 0;
@@ -21,6 +21,35 @@ describe("sampleBoardState", () => {
       expect(s.trains[id]?.control.motion).toBe("go");
     }
     expect(s.trains[TRAIN_IDS.inDepot]?.control).toEqual({ motion: "stop", selectedEdgeId: null });
+  });
+});
+
+describe("山札の作り直し（07 2.1章）", () => {
+  it("山札が空になったら、捨て札をシャッフルして作り直し、乱数の状態を進める", () => {
+    const s = createInitialSampleBoardState(NOW);
+    s.rngState = 99;
+    const normal = s.decks.A.normal;
+    normal.discardPile = normal.drawPile;
+    normal.drawPile = [];
+    const before = normal.discardPile.map((c) => c.id);
+
+    const { state } = resolveSampleTurn(s, undefined, NOW);
+    const after = state.decks.A.normal;
+    // 2枚引いたあとの残り＋捨て札で、全カードがそろっている
+    const all = [...after.drawPile, ...after.discardPile].map((c) => c.id).sort();
+    expect(all).toEqual([...before].sort());
+    expect(after.discardPile).toHaveLength(2);
+    // 捨て札の並びのまま戻すのではなく、混ぜ直している
+    expect([...after.discardPile, ...after.drawPile].map((c) => c.id)).not.toEqual(before);
+    expect(state.rngState).not.toBe(99);
+  });
+
+  it("同じ状態からは同じ結果になる（サーバーの解決結果をテストで再現できる）", () => {
+    const s = createInitialSampleBoardState(NOW);
+    s.rngState = 5;
+    s.decks.A.normal.discardPile = s.decks.A.normal.drawPile;
+    s.decks.A.normal.drawPile = [];
+    expect(resolveSampleTurn(s, undefined, NOW)).toEqual(resolveSampleTurn(s, undefined, NOW));
   });
 });
 
@@ -73,6 +102,57 @@ describe("resolveSampleTurn", () => {
     expect(log.spawns.filter((s) => s.company === "A")).toHaveLength(3);
     expect(state.decks.A.green.discardPile).toHaveLength(1);
     expect(state.decks.A.yellow.discardPile).toHaveLength(0);
+  });
+
+  describe("回収する色は停車したホームの路線で決まる（07 4章、TBD-09）", () => {
+    /** 列車 trainId をブロック blockId に置いて停止させる。 */
+    const stopAt = (s: GameState, trainId: string, blockId: string) => {
+      s.trains[trainId]!.placement = { where: "block", blockId };
+      s.trains[trainId]!.control = { motion: "stop", selectedEdgeId: null };
+    };
+    /** 列車 trainId をブロック blockId に置いて停止させ、1ターン解決した結果を返す。 */
+    const collectAt = (s: GameState, trainId: string, blockId: string) => {
+      stopAt(s, trainId, blockId);
+      return resolveSampleTurn(s, undefined, NOW);
+    };
+
+    it("緑線のホームでは青の客を回収せず、駅に残す", () => {
+      const s = createInitialSampleBoardState();
+      s.board.stations[STATION_IDS.wisterbullHeath]!.waiting = { green: 1, blue: 1, yellow: 0 };
+      const { state, log } = collectAt(s, TRAIN_IDS.atStation, NODE_IDS.wisterGreen);
+      expect(log.collections.map((c) => c.collected)).toEqual([{ green: 1, blue: 0, yellow: 0 }]);
+      expect(state.board.stations[STATION_IDS.wisterbullHeath]?.waiting.blue).toBeGreaterThanOrEqual(1);
+    });
+
+    it("A社の駅では、B社へ向かう青線のホームで黄色を回収する", () => {
+      const s = createInitialSampleBoardState();
+      s.board.stations[STATION_IDS.wisterbullHeath]!.waiting = { green: 1, blue: 1, yellow: 1 };
+      const { state, log } = collectAt(s, TRAIN_IDS.atStation, NODE_IDS.wisterBlue);
+      expect(log.collections.map((c) => c.collected)).toEqual([{ green: 0, blue: 1, yellow: 1 }]);
+      const t2 = state.trains[TRAIN_IDS.atStation];
+      expect(t2?.kind === "local" && t2.yellowPassengers).toBe(1);
+    });
+
+    it("A社の駅では、緑線のホームで黄色を回収しない", () => {
+      const s = createInitialSampleBoardState();
+      s.board.stations[STATION_IDS.wisterbullHeath]!.waiting = { green: 0, blue: 0, yellow: 1 };
+      const { state, log } = collectAt(s, TRAIN_IDS.atStation, NODE_IDS.wisterGreen);
+      expect(log.collections).toEqual([]);
+      const t2 = state.trains[TRAIN_IDS.atStation];
+      expect(t2?.kind === "local" && t2.yellowPassengers).toBe(0);
+    });
+
+    it("同じ駅の緑線と青線の列車は、それぞれ自分の路線の色を回収する", () => {
+      const s = createInitialSampleBoardState();
+      s.board.stations[STATION_IDS.wisterbullHeath]!.waiting = { green: 1, blue: 1, yellow: 0 };
+      stopAt(s, TRAIN_IDS.running, NODE_IDS.wisterBlue);
+      const { log } = collectAt(s, TRAIN_IDS.atStation, NODE_IDS.wisterGreen);
+      const byTrain = Object.fromEntries(log.collections.map((c) => [c.trainId, c.collected]));
+      expect(byTrain).toEqual({
+        [TRAIN_IDS.atStation]: { green: 1, blue: 0, yellow: 0 },
+        [TRAIN_IDS.running]: { green: 0, blue: 1, yellow: 0 },
+      });
+    });
   });
 
   it("前の列車が空けたブロックへ後続列車が同じターンに進める", () => {
