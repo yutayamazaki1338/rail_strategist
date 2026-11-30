@@ -61,6 +61,22 @@ npm run serve      # ビルド（dist/ を作成）→ サーバー起動 を一
 - `dist/` がない場合は、ビルドを促すメッセージを出して終了します。
 - 画面の開発（ホットリロード）は `npm run dev` を使います。ソロプレイの入室にはサーバーが必要なので、別の端末で `npm run serve` を起動したままにしてください（開発時は `http://localhost:2567` に接続します）。
 
+### Docker で起動する
+
+Docker（Windows では Docker Desktop）が動いていれば、Node.js を入れなくても起動できます。
+
+```bash
+docker build -t rail-strategist .                       # イメージを作る（中で npm ci → npm run build）
+docker run --rm -p 2567:2567 rail-strategist            # サーバーを起動する
+```
+
+ブラウザで `http://localhost:2567` を開くと、タイトル画面が表示されます。
+
+- 止めるときは端末で Ctrl+C を押すか、`docker stop <コンテナ名>` を実行します。
+- ホスト側のポートを変えるときは `-p 3000:2567` のように左側の番号を変えます（`http://localhost:3000` で開く）。
+- ソースを変えたら `docker build` からやり直してください。イメージにはビルド時点のソースが入ります。
+- イメージは `Dockerfile` の2段構成で作ります。ビルド段で型チェックと `dist/` の作成を行い、実行段には `dist/`・`src/server`・`src/shared` と依存パッケージだけを置きます。
+
 ## 画面の流れ
 
 ```text

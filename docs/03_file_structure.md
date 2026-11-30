@@ -46,5 +46,7 @@ rail_strategist/
 │       ├── gameServer.ts          # Colyseus を http サーバーに載せ、ルームを登録する
 │       └── index.ts               # サーバ起動エントリポイント（静的配信 + Colyseus）
 │
+├── Dockerfile                     # サーバーのイメージ（ビルド段で dist/ を作り、実行段で静的配信 + Colyseus を起動）
+├── .dockerignore                  # イメージに持ち込まないもの（ホストの node_modules・dist など）
 ├── package.json
 └── tsconfig.json
