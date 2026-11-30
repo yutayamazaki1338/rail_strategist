@@ -48,5 +48,6 @@ rail_strategist/
 │
 ├── Dockerfile                     # サーバーのイメージ（ビルド段で dist/ を作り、実行段で静的配信 + Colyseus を起動）
 ├── .dockerignore                  # イメージに持ち込まないもの（ホストの node_modules・dist など）
+├── compose.yaml                   # docker compose up で上の Dockerfile をビルド・起動する（ポートは HOST_PORT）
 ├── package.json
 └── tsconfig.json

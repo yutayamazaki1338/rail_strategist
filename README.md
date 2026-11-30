@@ -66,15 +66,18 @@ npm run serve      # ビルド（dist/ を作成）→ サーバー起動 を一
 Docker（Windows では Docker Desktop）が動いていれば、Node.js を入れなくても起動できます。
 
 ```bash
-docker build -t rail-strategist .                       # イメージを作る（中で npm ci → npm run build）
-docker run --rm -p 2567:2567 rail-strategist            # サーバーを起動する
+docker compose up --build    # イメージを作って（中で npm ci → npm run build）サーバーを起動する
+docker compose down          # 止めて、コンテナを片付ける
 ```
 
 ブラウザで `http://localhost:2567` を開くと、タイトル画面が表示されます。
 
-- 止めるときは端末で Ctrl+C を押すか、`docker stop <コンテナ名>` を実行します。
-- ホスト側のポートを変えるときは `-p 3000:2567` のように左側の番号を変えます（`http://localhost:3000` で開く）。
-- ソースを変えたら `docker build` からやり直してください。イメージにはビルド時点のソースが入ります。
+- `up` に `-d` を付けると裏で動かせます。ログは `docker compose logs -f` で見られます。
+- `-d` なしで動かしているときは Ctrl+C で止まります（コンテナを消すには続けて `docker compose down`）。
+- ホスト側のポートは環境変数 `HOST_PORT` で変えられます（例：PowerShell なら `$env:HOST_PORT=3000; docker compose up --build`、`http://localhost:3000` で開く）。
+- ソースを変えたら `--build` を付けて起動し直してください。イメージにはビルド時点のソースが入ります。
+- `npm run serve` と同じポート 2567 を使うので、同時には起動できません。
+- compose を使わない場合は `docker build -t rail-strategist .` → `docker run --rm -p 2567:2567 rail-strategist` でも同じように動きます。
 - イメージは `Dockerfile` の2段構成で作ります。ビルド段で型チェックと `dist/` の作成を行い、実行段には `dist/`・`src/server`・`src/shared` と依存パッケージだけを置きます。
 
 ## 画面の流れ
