@@ -1,22 +1,16 @@
 /**
  * 運行画面の右側パネル（減点・操作ボタン・要請・警告・ヘルプ・ログ）。
- * BoardCanvas.tsx から切り出した表示専用コンポーネント。ターン進行の状態と処理は BoardCanvas が持ち、
+ * BoardCanvas.tsx から切り出した表示専用コンポーネント。ターン進行の状態と処理は useBoardTurn.ts が持ち、
  * ここには表示に必要な値と操作用のコールバックだけを渡す。スタイルは BoardCanvas.css のクラスを使う。
  */
 
 import type { PenaltyKind, RequestState, ScoreState } from "../../shared/types/game";
 import { PENALTY_KINDS, REQUEST_KINDS } from "../../shared/types/game";
-import type { SampleMessage } from "../mocks/resolveSampleTurn";
 import { RESOLUTION_STEPS } from "../mocks/resolveSampleTurn";
 import type { RouteWarning } from "./boardOrders";
+import type { TurnLog } from "./resolutionFx";
 import { STEP_LABEL } from "./resolutionFx";
 import type { ScreenPhase } from "./screenPhase";
-
-/** 直前に解決したターンの結果（ログに表示する）。 */
-export interface TurnLog {
-  turn: number;
-  messages: SampleMessage[];
-}
 
 const PENALTY_LABEL: Record<PenaltyKind, string> = {
   overCapacity: "定員超過",

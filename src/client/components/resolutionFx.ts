@@ -1,10 +1,16 @@
 /**
- * BoardCanvas.tsx と各レイヤーで共有する、解決演出の表示状態と解決ステップの表示名。
+ * BoardCanvas.tsx と各レイヤーで共有する、解決演出の表示状態・解決ステップの表示名・ターンのログ。
  */
 
 import type { NodeId, StationId, TrainId } from "../../shared/types/board";
 import type { PassengerCounts } from "../../shared/types/passenger";
-import type { ResolutionStep } from "../mocks/resolveSampleTurn";
+import type { ResolutionStep, SampleMessage } from "../mocks/resolveSampleTurn";
+
+/** 直前に解決したターンの結果（ログに表示する）。 */
+export interface TurnLog {
+  turn: number;
+  messages: SampleMessage[];
+}
 
 /** 解決演出で強調する対象。 */
 export interface ResolutionFx {

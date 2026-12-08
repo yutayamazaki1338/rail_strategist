@@ -9,40 +9,32 @@
  *
  * 描画の重ね順（下から）：駅（ホーム・看板・待機スロット）→ 線路 → ブロック・拠点 → 進行先の矢印 → 列車
  * 移動の可否・候補は有向エッジのみで判定し、座標は描画にだけ使う。
- * 1ターンの解決は resolveSampleTurn.ts（画面確認用の簡易版）で行う。
+ * ターン進行は useBoardTurn.ts が持ち、1ターンの解決は resolveSampleTurn.ts（画面確認用の簡易版）で行う。
  */
 
-import { useEffect, useMemo, useRef, useState } from "react";
-import type { NodeId, TrainId } from "../../shared/types/board";
-import { isExitReservable, isFacility } from "../../shared/types/board";
-import type { CompanyId, GameState } from "../../shared/types/game";
+import { useMemo, useState } from "react";
+import type { TrainId } from "../../shared/types/board";
+import { isFacility } from "../../shared/types/board";
+import type { CompanyId } from "../../shared/types/game";
 import { isPlayerControllable } from "../../shared/types/train";
-import { createInitialSampleBoardState } from "../mocks/sampleBoardState";
-import { createCoopSampleState, markOpponentReady, pressReady } from "../mocks/mockMatchmaking";
-import type { SampleMessage } from "../mocks/resolveSampleTurn";
-import { getIntendedEdge, getMoveOptions, getTrainOnBlock, resolveSampleTurn } from "../mocks/resolveSampleTurn";
-import { computeWarnings, getExitCycle, getTrainCycle, getTrainOrder } from "./boardOrders";
+import { getIntendedEdge, getMoveOptions, getTrainOnBlock } from "../mocks/resolveSampleTurn";
+import { computeWarnings } from "./boardOrders";
 import { computeBoardLayout } from "./boardLayout";
 import { BlockShape, FacilityShape } from "./BoardNodes";
 import { BoardRails } from "./BoardRails";
 import { RouteArrows } from "./BoardRouteArrows";
-import type { TurnLog } from "./BoardSidePanel";
 import { BoardSidePanel } from "./BoardSidePanel";
 import { BoardStations } from "./BoardStations";
 import { StepBar, TopBar } from "./BoardTopBar";
 import { TrainToken } from "./BoardTrains";
-import type { ResolutionFx } from "./resolutionFx";
 import { AFTER_PENALTY } from "./resolutionFx";
-import type { ScreenPhase } from "./screenPhase";
+import type { BoardMode } from "./screenPhase";
+import { useBoardTurn } from "./useBoardTurn";
 import "./BoardCanvas.css";
 
-// ---------------------------------------------------------------------------
-// 演出時間
-// ---------------------------------------------------------------------------
+export type { BoardMode } from "./screenPhase";
 
-/** 「操作終了」の暗転時間と、解決演出の1ステップの時間（ms）。 */
-const CLOSING_MS = 800;
-const STEP_MS = 1000;
+// ターン進行（状態・操作・解決演出のタイマー） → useBoardTurn.ts
 
 // Layer 1：駅 → BoardStations.tsx
 
@@ -62,40 +54,17 @@ const STEP_MS = 1000;
 // 本体
 // ---------------------------------------------------------------------------
 
-/** 盤面を開くモード。solo は従来の運行モック、coop は Ready 待ちから始める協力プレイ（模擬）。 */
-export type BoardMode = "solo" | "coop";
-
 const PLAYER: CompanyId = "A";
 
-function createStateFor(mode: BoardMode): GameState {
-  return mode === "coop" ? createCoopSampleState() : createInitialSampleBoardState();
-}
-
-function initialPhaseFor(mode: BoardMode): ScreenPhase {
-  return mode === "coop" ? "ready" : "operation";
-}
-
 export function BoardCanvas({ mode = "solo", onExit }: { mode?: BoardMode; onExit?: () => void }) {
-  const [state, setState] = useState<GameState>(() => createStateFor(mode));
-  /** 解決演出中に盤面へ表示する途中経過（なければ state を表示）。 */
-  const [displayOverride, setDisplayOverride] = useState<GameState | null>(null);
-  const [phase, setPhase] = useState<ScreenPhase>(() => initialPhaseFor(mode));
-  const [fx, setFx] = useState<ResolutionFx | null>(null);
-  const [pendingMessages, setPendingMessages] = useState<SampleMessage[]>([]);
-  const [log, setLog] = useState<TurnLog | null>(null);
+  const { state, display, phase, busy, fx, pendingMessages, log, cycleTrain, cycleExit, next, ready, reset } = useBoardTurn(
+    mode,
+    PLAYER,
+  );
   const [hoveredTrainId, setHoveredTrainId] = useState<TrainId | null>(null);
 
-  const timers = useRef<number[]>([]);
-  const clearTimers = () => {
-    for (const t of timers.current) window.clearTimeout(t);
-    timers.current = [];
-  };
-  useEffect(() => clearTimers, []);
-
-  const display = displayOverride ?? state;
   const { board } = display;
   const layout = useMemo(() => computeBoardLayout(board), [board]);
-  const busy = phase !== "operation";
 
   const warnings = useMemo(() => (busy ? [] : computeWarnings(state)), [state, busy]);
   const warnEdges = useMemo(() => new Set(warnings.map((w) => w.edgeId)), [warnings]);
@@ -111,100 +80,9 @@ export function BoardCanvas({ mode = "solo", onExit }: { mode?: BoardMode; onExi
       .filter((id) => id !== current);
   }, [busy, hoveredTrainId, state]);
 
-  const update = (mutate: (next: GameState) => void) => {
-    setState((prev) => {
-      const next = structuredClone(prev);
-      mutate(next);
-      return next;
-    });
-  };
-
-  const cycleTrain = (trainId: TrainId) =>
-    update((next) => {
-      const train = next.trains[trainId];
-      if (!train) return;
-      const cycle = getTrainCycle(next.board, train);
-      const index = cycle.indexOf(getTrainOrder(next.board, train));
-      const order = cycle[(index + 1) % cycle.length] ?? "stop";
-      train.control = order === "stop" ? { motion: "stop", selectedEdgeId: null } : { motion: "go", selectedEdgeId: order };
-    });
-
-  const cycleExit = (facilityId: NodeId) =>
-    update((next) => {
-      const facility = next.board.nodes[facilityId];
-      if (!facility || !isFacility(facility) || !isExitReservable(facility)) return;
-      const cycle = getExitCycle(next.board, facility);
-      const index = cycle.indexOf(facility.exitReservation);
-      facility.exitReservation = cycle[(index + 1) % cycle.length] ?? null;
-    });
-
+  // ターンの解決を始めたら、ホバー中の候補表示を消す
   const handleNext = () => {
-    if (busy) return;
-    const result = resolveSampleTurn(state);
-    const blockedTrains = new Set<TrainId>();
-    const blockedFacilities = new Set<NodeId>();
-    for (const e of result.log.penaltyEvents) {
-      if (e.kind !== "blockedAhead" && e.kind !== "royalTrainStopped") continue;
-      const node = e.nodeId ? state.board.nodes[e.nodeId] : undefined;
-      if (node && isFacility(node)) blockedFacilities.add(node.id);
-      else if (e.trainId) blockedTrains.add(e.trainId);
-    }
-    const base: Omit<ResolutionFx, "step"> = {
-      collected: new Set(result.log.collections.map((c) => c.stationId)),
-      blockedTrains,
-      blockedFacilities,
-      overflow: new Set(result.log.spawns.filter((s) => s.overflowed > 0).map((s) => s.card.stationId)),
-      beforeSpawn: Object.fromEntries(
-        Object.values(result.stages.afterCollect.board.stations).map((s) => [s.id, { ...s.waiting }]),
-      ),
-    };
-
-    clearTimers();
-    setHoveredTrainId(null);
-    setFx(null);
-    setPendingMessages(result.messages);
-    setPhase("closing");
-    const at = (ms: number, fn: () => void) => timers.current.push(window.setTimeout(fn, ms));
-    at(CLOSING_MS, () => {
-      setPhase("resolving");
-      setDisplayOverride(result.stages.afterMove);
-      setFx({ ...base, step: "move" });
-    });
-    at(CLOSING_MS + STEP_MS, () => {
-      setDisplayOverride(result.stages.afterCollect);
-      setFx({ ...base, step: "collect" });
-    });
-    at(CLOSING_MS + STEP_MS * 2, () => setFx({ ...base, step: "penalty" }));
-    at(CLOSING_MS + STEP_MS * 3, () => {
-      setDisplayOverride(result.state);
-      setFx({ ...base, step: "spawn" });
-    });
-    at(CLOSING_MS + STEP_MS * 4 + 300, () => {
-      const finished = result.state.turnState.timer.phase === "finished";
-      // 協力プレイは次ターンの Ready 待ちへ（相手は準備済みとして扱う）。ソロプレイは従来どおり続けて操作できる
-      setState(mode === "coop" && !finished ? markOpponentReady(result.state) : result.state);
-      setDisplayOverride(null);
-      setFx({ ...base, step: "done" });
-      setLog({ turn: state.turnState.turn, messages: result.messages });
-      setPhase(finished ? "finished" : mode === "coop" ? "ready" : "operation");
-    });
-  };
-
-  const handleReady = () => {
-    if (phase !== "ready") return;
-    const next = pressReady(state, PLAYER);
-    setState(next);
-    if (next.turnState.timer.phase === "operation") setPhase("operation");
-  };
-
-  const handleReset = () => {
-    clearTimers();
-    setState(createStateFor(mode));
-    setDisplayOverride(null);
-    setFx(null);
-    setLog(null);
-    setPendingMessages([]);
-    setPhase(initialPhaseFor(mode));
+    if (next()) setHoveredTrainId(null);
   };
 
   return (
@@ -295,7 +173,7 @@ export function BoardCanvas({ mode = "solo", onExit }: { mode?: BoardMode; onExi
                       </li>
                     ))}
                   </ul>
-                  <button type="button" className="bc-next bc-ready__btn" onClick={handleReady}>
+                  <button type="button" className="bc-next bc-ready__btn" onClick={ready}>
                     準備完了（Ready）
                   </button>
                   <p className="bc-muted">全員が準備完了になると操作フェーズが始まります。</p>
@@ -321,9 +199,9 @@ export function BoardCanvas({ mode = "solo", onExit }: { mode?: BoardMode; onExi
           turn={state.turnState.turn}
           warnings={warnings}
           log={log}
-          onReady={handleReady}
+          onReady={ready}
           onNext={handleNext}
-          onReset={handleReset}
+          onReset={reset}
           onExit={onExit}
         />
       </div>
