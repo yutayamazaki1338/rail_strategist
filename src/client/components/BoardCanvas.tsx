@@ -13,12 +13,12 @@
  */
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { BlockNode, EdgeId, FacilityNode, NodeId, StationId, TrainId } from "../../shared/types/board";
+import type { BlockNode, EdgeId, FacilityNode, NodeId, TrainId } from "../../shared/types/board";
 import { getFacilityTrainCount, getNextExitTrainId, isExitReservable, isFacility } from "../../shared/types/board";
 import type { CompanyId, GameState, PenaltyKind } from "../../shared/types/game";
 import { PENALTY_KINDS, REQUEST_KINDS } from "../../shared/types/game";
-import type { DeckKind, PassengerColor, PassengerCounts } from "../../shared/types/passenger";
-import { DECK_KINDS, PASSENGER_COLORS, getTotalPassengers } from "../../shared/types/passenger";
+import type { DeckKind } from "../../shared/types/passenger";
+import { DECK_KINDS } from "../../shared/types/passenger";
 import type { Train } from "../../shared/types/train";
 import { getTrainDirection, isPlayerControllable } from "../../shared/types/train";
 import { createInitialSampleBoardState } from "../mocks/sampleBoardState";
@@ -35,8 +35,11 @@ import {
 } from "../mocks/resolveSampleTurn";
 import { computeWarnings, describeOrder, getExitCycle, getTrainCycle, getTrainOrder } from "./boardOrders";
 import type { BoardLayout, NodeLayout } from "./boardLayout";
-import { LAYOUT, computeBoardLayout, edgePath } from "./boardLayout";
+import { computeBoardLayout, edgePath } from "./boardLayout";
 import { BoardRails } from "./BoardRails";
+import { BoardStations } from "./BoardStations";
+import type { ResolutionFx } from "./resolutionFx";
+import { AFTER_PENALTY } from "./resolutionFx";
 import "./BoardCanvas.css";
 
 // ---------------------------------------------------------------------------
@@ -71,122 +74,7 @@ type ScreenPhase = "ready" | "operation" | "closing" | "resolving" | "finished";
 /** 盤面を開くモード。solo は従来の運行モック、coop は Ready 待ちから始める協力プレイ（模擬）。 */
 export type BoardMode = "solo" | "coop";
 
-/** 解決演出で強調する対象。 */
-interface ResolutionFx {
-  step: ResolutionStep | "done";
-  collected: Set<StationId>;
-  blockedTrains: Set<TrainId>;
-  blockedFacilities: Set<NodeId>;
-  overflow: Set<StationId>;
-  /** 発生ステップ前（回収後）の待機乗客。新しく入った客を見分けるために使う。 */
-  beforeSpawn: Record<StationId, PassengerCounts>;
-}
-
-const AFTER_PENALTY: ReadonlySet<ResolutionFx["step"]> = new Set(["penalty", "spawn", "done"]);
-const AFTER_SPAWN: ReadonlySet<ResolutionFx["step"]> = new Set(["spawn", "done"]);
-
-// ---------------------------------------------------------------------------
-// Layer 1：駅（ホーム・駅名看板・待機スロット）
-// ---------------------------------------------------------------------------
-
-const SLOT_W = 20;
-const SLOT_GAP = 5;
-
-function Passenger({ x, y, color, isNew }: { x: number; y: number; color: PassengerColor | null; isNew: boolean }) {
-  if (!color) {
-    return <rect x={x - SLOT_W / 2} y={y - 13} width={SLOT_W} height={26} rx={5} className="bc-slot bc-slot--empty" />;
-  }
-  return (
-    <g transform={`translate(${x}, ${y})`}>
-      {/* 位置は外側の g、出現アニメーション（scale）は内側の g に分ける */}
-      <g className={`bc-slot bc-slot--${color}${isNew ? " is-new" : ""}`}>
-        <rect x={-SLOT_W / 2} y={-13} width={SLOT_W} height={26} rx={5} className="bc-slot__bg" />
-        <circle cy={-5} r={4} className="bc-slot__person" />
-        <path d="M -6.5 10 C -6.5 2, 6.5 2, 6.5 10 Z" className="bc-slot__person" />
-      </g>
-    </g>
-  );
-}
-
-function WaitingSlots({
-  cx,
-  y,
-  waiting,
-  before,
-  capacity,
-}: {
-  cx: number;
-  y: number;
-  waiting: PassengerCounts;
-  before: PassengerCounts | null;
-  capacity: number;
-}) {
-  const slots: { color: PassengerColor; isNew: boolean }[] = [];
-  for (const color of PASSENGER_COLORS) {
-    for (let i = 0; i < waiting[color]; i++) slots.push({ color, isNew: !!before && i >= before[color] });
-  }
-  const total = capacity * SLOT_W + (capacity - 1) * SLOT_GAP;
-  const left = cx - total / 2 + SLOT_W / 2;
-  return (
-    <g>
-      {Array.from({ length: capacity }, (_, i) => {
-        const slot = slots[i];
-        return (
-          <Passenger
-            key={i}
-            x={left + i * (SLOT_W + SLOT_GAP)}
-            y={y}
-            color={slot?.color ?? null}
-            isNew={slot?.isNew ?? false}
-          />
-        );
-      })}
-    </g>
-  );
-}
-
-function Stations({ state, layout, fx }: { state: GameState; layout: BoardLayout; fx: ResolutionFx | null }) {
-  const { board } = state;
-  return (
-    <g className="bc-layer-stations">
-      {Object.values(board.stations).map((station) => {
-        const s = layout.stations[station.id];
-        if (!s) return null;
-        const total = getTotalPassengers(station.waiting);
-        const overflow = !!fx && AFTER_SPAWN.has(fx.step) && fx.overflow.has(station.id);
-        const collected = !!fx && fx.step === "collect" && fx.collected.has(station.id);
-        const before = fx && AFTER_SPAWN.has(fx.step) ? fx.beforeSpawn[station.id] ?? null : null;
-        const signW = Math.max(118, station.name.length * 14 + 28);
-        const cls = `${overflow ? " is-overflow" : ""}${collected ? " is-collected" : ""}`;
-        return (
-          <g key={station.id} className={`bc-station bc-station--${station.company}${cls}`}>
-            {/* 看板からホームへの支柱 */}
-            <line x1={s.cx} y1={LAYOUT.slotsY + 16} x2={s.cx} y2={s.y} className="bc-station__post" />
-            {/* ホーム */}
-            <rect x={s.x} y={s.y} width={s.w} height={s.h} rx={10} className="bc-station__platform" />
-            {/* 駅名看板 */}
-            <g className="bc-sign">
-              <rect x={s.cx - signW / 2} y={LAYOUT.signTop} width={signW} height={LAYOUT.signH} rx={6} className="bc-sign__board" />
-              <rect x={s.cx - signW / 2} y={LAYOUT.signTop + LAYOUT.signH - 6} width={signW} height={6} className="bc-sign__band" />
-              <text x={s.cx} y={LAYOUT.signTop + 20} textAnchor="middle" className="bc-sign__name">
-                {station.name}
-              </text>
-            </g>
-            {/* 待機スロット（定員分） */}
-            <WaitingSlots cx={s.cx} y={LAYOUT.slotsY} waiting={station.waiting} before={before} capacity={station.capacity} />
-            <text
-              x={s.cx + (station.capacity * (SLOT_W + SLOT_GAP)) / 2 + 6}
-              y={LAYOUT.slotsY + 4}
-              className={`bc-station__count${total >= station.capacity ? " is-full" : ""}`}
-            >
-              {total}/{station.capacity}
-            </text>
-          </g>
-        );
-      })}
-    </g>
-  );
-}
+// Layer 1：駅 → BoardStations.tsx
 
 // Layer 2：線路 → BoardRails.tsx
 
@@ -714,7 +602,7 @@ export function BoardCanvas({ mode = "solo", onExit }: { mode?: BoardMode; onExi
                 ))}
               </defs>
 
-              <Stations state={display} layout={layout} fx={fx} />
+              <BoardStations state={display} layout={layout} fx={fx} />
               <BoardRails board={board} layout={layout} />
               <g className="bc-layer-blocks">
                 {Object.values(board.nodes).map((node) => {
