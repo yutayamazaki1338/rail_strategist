@@ -3,7 +3,7 @@
  * BoardCanvas.tsx から切り出した。スタイルは BoardCanvas.css のクラスを使う。
  */
 
-import type { GameState } from "../../shared/types/game";
+import type { Board } from "../../shared/types/board";
 import type { PassengerColor, PassengerCounts } from "../../shared/types/passenger";
 import { PASSENGER_COLORS, getTotalPassengers } from "../../shared/types/passenger";
 import type { BoardLayout } from "./boardLayout";
@@ -67,8 +67,7 @@ function WaitingSlots({
   );
 }
 
-export function BoardStations({ state, layout, fx }: { state: GameState; layout: BoardLayout; fx: ResolutionFx | null }) {
-  const { board } = state;
+export function BoardStations({ board, layout, fx }: { board: Board; layout: BoardLayout; fx: ResolutionFx | null }) {
   return (
     <g className="bc-layer-stations">
       {Object.values(board.stations).map((station) => {

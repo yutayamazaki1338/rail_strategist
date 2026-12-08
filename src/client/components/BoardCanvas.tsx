@@ -602,7 +602,7 @@ export function BoardCanvas({ mode = "solo", onExit }: { mode?: BoardMode; onExi
                 ))}
               </defs>
 
-              <BoardStations state={display} layout={layout} fx={fx} />
+              <BoardStations board={board} layout={layout} fx={fx} />
               <BoardRails board={board} layout={layout} />
               <g className="bc-layer-blocks">
                 {Object.values(board.nodes).map((node) => {
