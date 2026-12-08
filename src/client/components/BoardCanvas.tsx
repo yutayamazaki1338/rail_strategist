@@ -13,14 +13,13 @@
  */
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { BlockNode, EdgeId, FacilityNode, NodeId, TrainId } from "../../shared/types/board";
-import { getFacilityTrainCount, getNextExitTrainId, isExitReservable, isFacility } from "../../shared/types/board";
+import type { NodeId, TrainId } from "../../shared/types/board";
+import { isExitReservable, isFacility } from "../../shared/types/board";
 import type { CompanyId, GameState, PenaltyKind } from "../../shared/types/game";
 import { PENALTY_KINDS, REQUEST_KINDS } from "../../shared/types/game";
 import type { DeckKind } from "../../shared/types/passenger";
 import { DECK_KINDS } from "../../shared/types/passenger";
-import type { Train } from "../../shared/types/train";
-import { getTrainDirection, isPlayerControllable } from "../../shared/types/train";
+import { isPlayerControllable } from "../../shared/types/train";
 import { createInitialSampleBoardState } from "../mocks/sampleBoardState";
 import { createCoopSampleState, markOpponentReady, pressReady } from "../mocks/mockMatchmaking";
 import type { ResolutionStep, SampleMessage } from "../mocks/resolveSampleTurn";
@@ -28,16 +27,16 @@ import {
   RESOLUTION_STEPS,
   getIntendedEdge,
   getMoveOptions,
-  getNodeDisplayName,
-  getReservedExitEdge,
   getTrainOnBlock,
   resolveSampleTurn,
 } from "../mocks/resolveSampleTurn";
-import { computeWarnings, describeOrder, getExitCycle, getTrainCycle, getTrainOrder } from "./boardOrders";
-import type { BoardLayout, NodeLayout } from "./boardLayout";
-import { computeBoardLayout, edgePath } from "./boardLayout";
+import { computeWarnings, getExitCycle, getTrainCycle, getTrainOrder } from "./boardOrders";
+import { computeBoardLayout } from "./boardLayout";
+import { BlockShape, FacilityShape } from "./BoardNodes";
 import { BoardRails } from "./BoardRails";
+import { RouteArrows } from "./BoardRouteArrows";
 import { BoardStations } from "./BoardStations";
+import { TrainToken } from "./BoardTrains";
 import type { ResolutionFx } from "./resolutionFx";
 import { AFTER_PENALTY } from "./resolutionFx";
 import "./BoardCanvas.css";
@@ -78,274 +77,11 @@ export type BoardMode = "solo" | "coop";
 
 // Layer 2：線路 → BoardRails.tsx
 
-// ---------------------------------------------------------------------------
-// Layer 3：ブロック・拠点
-// ---------------------------------------------------------------------------
+// Layer 3：ブロック・拠点 → BoardNodes.tsx
 
-function BlockShape({ block, node, occupied }: { block: BlockNode; node: NodeLayout; occupied: boolean }) {
-  const x = node.cx - node.w / 2;
-  const y = node.cy - node.h / 2;
-  if (block.location === "station") {
-    return (
-      <g className={`bc-block bc-block--station bc-block--${block.line}`}>
-        <rect x={x} y={y} width={node.w} height={node.h} rx={5} className="bc-block__body" />
-        {/* 列車がいるときは、列車のアイコンと重ならないよう番線名を隠す（ツールチップで確認できる） */}
-        {!occupied && (
-          <text x={x + 3} y={y - 4} className="bc-block__label">
-            {block.line === "green" ? "緑" : "青"}・{block.track === "main" ? "本線" : "待避線"}
-          </text>
-        )}
-        <title>
-          {block.line === "green" ? "緑線" : "青線"}
-          {block.track === "main" ? "本線" : "待避線"}
-        </title>
-      </g>
-    );
-  }
-  const label = block.location === "section" ? `${block.line === "green" ? "G" : "B"}${block.index}` : "境界";
-  return (
-    <g className={`bc-block bc-block--${block.location} bc-block--${block.line}`}>
-      <rect x={x} y={y} width={node.w} height={node.h} rx={node.h / 2} className="bc-block__body" />
-      <text x={x + 10} y={node.cy + 4} className="bc-block__label bc-block__label--inside">
-        {label}
-      </text>
-    </g>
-  );
-}
+// Layer 4：進行先の矢印 → BoardRouteArrows.tsx
 
-function FacilityShape({
-  state,
-  facility,
-  node,
-  blocked,
-  disabled,
-  onCycleExit,
-}: {
-  state: GameState;
-  facility: FacilityNode;
-  node: NodeLayout;
-  blocked: boolean;
-  disabled: boolean;
-  onCycleExit: () => void;
-}) {
-  const { board } = state;
-  const x = node.cx - node.w / 2;
-  const y = node.cy - node.h / 2;
-  const count = getFacilityTrainCount(facility);
-  const countLabel =
-    facility.facilityKind === "terminalGarage"
-      ? `${count} / ${facility.capacity} 編成`
-      : facility.facilityKind === "cargoBase"
-        ? `貨物待機 ${count}`
-        : `格納 ${count} 編成`;
-  const nextId = getNextExitTrainId(facility);
-  const reservable = isExitReservable(facility);
-  const reserved = getReservedExitEdge(board, facility);
-  const canPress = reservable && !disabled && (count > 0 || reserved !== null);
-  const btnY = y + node.h - 30;
-
-  return (
-    <g className={`bc-facility bc-facility--${facility.facilityKind}${blocked ? " is-blocked" : ""}`}>
-      <rect x={x} y={y} width={node.w} height={node.h} rx={10} className="bc-facility__body" />
-      <path d={`M ${x + 12} ${y + 20} l 8 -8 l 8 8 v 8 h -16 z`} className="bc-facility__icon" />
-      <text x={x + 34} y={y + 23} className="bc-facility__name">
-        {facility.name}
-      </text>
-      <text x={x + node.w - 12} y={y + 23} textAnchor="end" className="bc-facility__count">
-        {countLabel}
-      </text>
-      {reservable ? (
-        <g
-          className={`bc-exit-btn${reserved ? " is-reserved" : ""}${canPress ? "" : " is-disabled"}`}
-          onClick={(e) => {
-            e.stopPropagation();
-            if (canPress) onCycleExit();
-          }}
-          role="button"
-          aria-label={`${facility.name}の出庫予約を切り替える`}
-        >
-          <title>クリックで切り替え：予約なし → 出庫先1 → 出庫先2 → 予約なし（先に入庫した編成から出庫）</title>
-          <rect x={x + 10} y={btnY} width={node.w - 20} height={22} rx={11} className="bc-exit-btn__body" />
-          <text x={node.cx} y={btnY + 15} textAnchor="middle" className="bc-exit-btn__text">
-            {reserved
-              ? `出庫 ▸ ${getNodeDisplayName(board, reserved.to)}${nextId ? `（${nextId}）` : ""}`
-              : count > 0
-                ? `出庫：予約なし（次は ${nextId}）`
-                : "出庫：格納編成なし"}
-          </text>
-        </g>
-      ) : (
-        <text x={node.cx} y={btnY + 15} textAnchor="middle" className="bc-facility__note">
-          出庫はシステムが自動で行います
-        </text>
-      )}
-    </g>
-  );
-}
-
-// ---------------------------------------------------------------------------
-// Layer 4：進行先の矢印
-// ---------------------------------------------------------------------------
-
-function RouteArrows({
-  state,
-  layout,
-  warnEdges,
-  ghostEdges,
-}: {
-  state: GameState;
-  layout: BoardLayout;
-  warnEdges: Set<EdgeId>;
-  ghostEdges: EdgeId[];
-}) {
-  const { board } = state;
-  const arrows: { id: EdgeId; cls: string; marker: string }[] = [];
-  for (const train of Object.values(state.trains)) {
-    const edge = getIntendedEdge(board, train);
-    if (!edge) continue;
-    const warn = warnEdges.has(edge.id);
-    const royal = train.kind === "royal";
-    arrows.push({
-      id: edge.id,
-      cls: warn ? "is-warn" : royal ? "is-royal" : "",
-      marker: warn ? "bc-head-warn" : royal ? "bc-head-royal" : "bc-head",
-    });
-  }
-  for (const node of Object.values(board.nodes)) {
-    if (!isFacility(node)) continue;
-    const edge = getReservedExitEdge(board, node);
-    if (!edge) continue;
-    const warn = warnEdges.has(edge.id);
-    arrows.push({ id: edge.id, cls: `is-exit${warn ? " is-warn" : ""}`, marker: warn ? "bc-head-warn" : "bc-head" });
-  }
-  return (
-    <g className="bc-layer-arrows">
-      {ghostEdges.map((id) => {
-        const edge = board.edges[id];
-        const p = edge ? edgePath(edge, layout, 5) : null;
-        return p ? <path key={`ghost-${id}`} d={p.d} className="bc-arrow is-ghost" markerEnd="url(#bc-head-ghost)" /> : null;
-      })}
-      {arrows.map((a) => {
-        const edge = board.edges[a.id];
-        const p = edge ? edgePath(edge, layout, 5) : null;
-        return p ? <path key={a.id} d={p.d} className={`bc-arrow ${a.cls}`} markerEnd={`url(#${a.marker})`} /> : null;
-      })}
-    </g>
-  );
-}
-
-// ---------------------------------------------------------------------------
-// Layer 5：列車（機関車＋客車のシルエット）
-// ---------------------------------------------------------------------------
-
-function TrainSilhouette({ kind }: { kind: Train["kind"] }) {
-  return (
-    <g className="bc-train__art">
-      {/* 後ろの車両 */}
-      {kind === "freight" ? (
-        <>
-          <rect x={-44} y={-3} width={40} height={11} rx={2} className="bc-train__car" />
-          <rect x={-41} y={-9} width={15} height={7} rx={1} className="bc-train__cargo" />
-          <rect x={-23} y={-9} width={15} height={7} rx={1} className="bc-train__cargo" />
-        </>
-      ) : (
-        <>
-          <rect x={-44} y={-9} width={40} height={17} rx={4} className="bc-train__car" />
-          <rect x={-40} y={-5} width={8} height={5} rx={1} className="bc-train__window" />
-          <rect x={-28} y={-5} width={8} height={5} rx={1} className="bc-train__window" />
-          <rect x={-16} y={-5} width={8} height={5} rx={1} className="bc-train__window" />
-          <rect x={-44} y={3} width={40} height={2.5} className="bc-train__stripe" />
-        </>
-      )}
-      <rect x={-5} y={1} width={6} height={2.5} className="bc-train__coupler" />
-      {/* 機関車（進行方向が右） */}
-      <path d="M 0 -9 H 28 Q 32 -9 34 -6 L 43 3 Q 45 8 40 8 H 0 Z" className="bc-train__loco" />
-      <rect x={4} y={-5} width={13} height={5} rx={1} className="bc-train__window" />
-      <path d="M 27 -6 H 31 L 36 -1 H 27 Z" className="bc-train__window" />
-      <rect x={0} y={3} width={42} height={2.5} className="bc-train__stripe" />
-      {[-36, -12, 8, 32].map((wx) => (
-        <circle key={wx} cx={wx} cy={9.5} r={3} className="bc-train__wheel" />
-      ))}
-    </g>
-  );
-}
-
-function TrainToken({
-  state,
-  train,
-  x,
-  y,
-  blocked,
-  disabled,
-  onCycle,
-  onHover,
-}: {
-  state: GameState;
-  train: Train;
-  x: number;
-  y: number;
-  blocked: boolean;
-  disabled: boolean;
-  onCycle: () => void;
-  onHover: (hovered: boolean) => void;
-}) {
-  const { board } = state;
-  const dir = getTrainDirection(board, train);
-  const controllable = isPlayerControllable(train);
-  const order = getTrainOrder(board, train);
-  const going = train.kind === "royal" || order !== "stop";
-  const yellow = train.kind === "local" ? train.yellowPassengers : 0;
-  const owner = train.owner === "special" ? "special" : train.owner;
-  const cycle = controllable ? getTrainCycle(board, train) : [];
-  const title = controllable
-    ? `${train.id}：${describeOrder(board, order)}\nクリックで切り替え：${cycle.map((o) => describeOrder(board, o)).join(" → ")}`
-    : `${train.id}：王宮列車（システムが自動で運行）`;
-
-  return (
-    <g
-      className={`bc-train bc-train--${train.kind} bc-train--owner-${owner}${controllable && !disabled ? " is-clickable" : ""}${blocked ? " is-blocked" : ""}`}
-      style={{ transform: `translate(${x}px, ${y}px)` }}
-      onClick={(e) => {
-        e.stopPropagation();
-        if (controllable && !disabled) onCycle();
-      }}
-      onMouseEnter={() => onHover(true)}
-      onMouseLeave={() => onHover(false)}
-    >
-      <title>{title}</title>
-      <rect x={-48} y={-34} width={96} height={58} className="bc-train__hit" />
-      <g transform={dir === "west" ? "scale(-1, 1)" : undefined}>
-        <TrainSilhouette kind={train.kind} />
-      </g>
-      {/* 進行・停止アイコン（常時表示） */}
-      <g transform="translate(0, -24)" className={`bc-order ${going ? "bc-order--go" : "bc-order--stop"}`}>
-        {going ? (
-          <>
-            <circle r={9} className="bc-order__bg" />
-            <path d={dir === "west" ? "M 3.5 -5 L -4.5 0 L 3.5 5 Z" : "M -3.5 -5 L 4.5 0 L -3.5 5 Z"} className="bc-order__icon" />
-          </>
-        ) : (
-          <>
-            <path d="M -3.7 -9 H 3.7 L 9 -3.7 V 3.7 L 3.7 9 H -3.7 L -9 3.7 V -3.7 Z" className="bc-order__bg" />
-            <rect x={-4.5} y={-1.6} width={9} height={3.2} className="bc-order__icon" />
-          </>
-        )}
-      </g>
-      {yellow > 0 && (
-        <g transform={`translate(${dir === "west" ? 24 : -24}, -16)`} className="bc-train__yellow">
-          <circle r={8} />
-          <text y={3.5} textAnchor="middle">
-            {yellow}
-          </text>
-        </g>
-      )}
-      <text y={23} textAnchor="middle" className="bc-train__id">
-        {train.kind === "royal" ? "♛ " : ""}
-        {train.id}
-      </text>
-    </g>
-  );
-}
+// Layer 5：列車 → BoardTrains.tsx
 
 // ---------------------------------------------------------------------------
 // 上部バー（山札・ターン・特殊列車の残りターン）と解決ステップ
@@ -612,7 +348,7 @@ export function BoardCanvas({ mode = "solo", onExit }: { mode?: BoardMode; onExi
                     return (
                       <FacilityShape
                         key={node.id}
-                        state={display}
+                        board={board}
                         facility={node}
                         node={nl}
                         blocked={!!fx && AFTER_PENALTY.has(fx.step) && fx.blockedFacilities.has(node.id)}
@@ -633,7 +369,7 @@ export function BoardCanvas({ mode = "solo", onExit }: { mode?: BoardMode; onExi
                   return (
                     <TrainToken
                       key={train.id}
-                      state={display}
+                      board={board}
                       train={train}
                       x={nl.cx}
                       y={nl.cy}
