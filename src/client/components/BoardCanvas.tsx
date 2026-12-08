@@ -13,7 +13,7 @@
  */
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { Board, BlockNode, EdgeId, FacilityNode, NodeId, StationId, TrainId } from "../../shared/types/board";
+import type { BlockNode, EdgeId, FacilityNode, NodeId, StationId, TrainId } from "../../shared/types/board";
 import { getFacilityTrainCount, getNextExitTrainId, isExitReservable, isFacility } from "../../shared/types/board";
 import type { CompanyId, GameState, PenaltyKind } from "../../shared/types/game";
 import { PENALTY_KINDS, REQUEST_KINDS } from "../../shared/types/game";
@@ -36,6 +36,7 @@ import {
 import { computeWarnings, describeOrder, getExitCycle, getTrainCycle, getTrainOrder } from "./boardOrders";
 import type { BoardLayout, NodeLayout } from "./boardLayout";
 import { LAYOUT, computeBoardLayout, edgePath } from "./boardLayout";
+import { BoardRails } from "./BoardRails";
 import "./BoardCanvas.css";
 
 // ---------------------------------------------------------------------------
@@ -187,37 +188,7 @@ function Stations({ state, layout, fx }: { state: GameState; layout: BoardLayout
   );
 }
 
-// ---------------------------------------------------------------------------
-// Layer 2：線路
-// ---------------------------------------------------------------------------
-
-function Rails({ board, layout }: { board: Board; layout: BoardLayout }) {
-  return (
-    <g className="bc-layer-rails">
-      {Object.values(board.edges).map((edge) => {
-        const p = edgePath(edge, layout);
-        if (!p) return null;
-        const kind =
-          edge.kind === "advance"
-            ? `bc-rail--${edge.line}`
-            : edge.kind === "reversal"
-              ? `bc-rail--reversal bc-rail--${edge.toLine}`
-              : "bc-rail--depot";
-        return (
-          <g key={edge.id} className={`bc-rail ${kind}`}>
-            <path d={p.d} className="bc-rail__bed" />
-            <path d={p.d} className="bc-rail__line" />
-            {p.label && (
-              <text x={p.label.x} y={p.label.y + 4} textAnchor="middle" className="bc-rail__label">
-                ↺
-              </text>
-            )}
-          </g>
-        );
-      })}
-    </g>
-  );
-}
+// Layer 2：線路 → BoardRails.tsx
 
 // ---------------------------------------------------------------------------
 // Layer 3：ブロック・拠点
@@ -744,7 +715,7 @@ export function BoardCanvas({ mode = "solo", onExit }: { mode?: BoardMode; onExi
               </defs>
 
               <Stations state={display} layout={layout} fx={fx} />
-              <Rails board={board} layout={layout} />
+              <BoardRails board={board} layout={layout} />
               <g className="bc-layer-blocks">
                 {Object.values(board.nodes).map((node) => {
                   const nl = layout.nodes[node.id];
