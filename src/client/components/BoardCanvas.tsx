@@ -15,63 +15,34 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { NodeId, TrainId } from "../../shared/types/board";
 import { isExitReservable, isFacility } from "../../shared/types/board";
-import type { CompanyId, GameState, PenaltyKind } from "../../shared/types/game";
-import { PENALTY_KINDS, REQUEST_KINDS } from "../../shared/types/game";
-import type { DeckKind } from "../../shared/types/passenger";
-import { DECK_KINDS } from "../../shared/types/passenger";
+import type { CompanyId, GameState } from "../../shared/types/game";
 import { isPlayerControllable } from "../../shared/types/train";
 import { createInitialSampleBoardState } from "../mocks/sampleBoardState";
 import { createCoopSampleState, markOpponentReady, pressReady } from "../mocks/mockMatchmaking";
-import type { ResolutionStep, SampleMessage } from "../mocks/resolveSampleTurn";
-import {
-  RESOLUTION_STEPS,
-  getIntendedEdge,
-  getMoveOptions,
-  getTrainOnBlock,
-  resolveSampleTurn,
-} from "../mocks/resolveSampleTurn";
+import type { SampleMessage } from "../mocks/resolveSampleTurn";
+import { getIntendedEdge, getMoveOptions, getTrainOnBlock, resolveSampleTurn } from "../mocks/resolveSampleTurn";
 import { computeWarnings, getExitCycle, getTrainCycle, getTrainOrder } from "./boardOrders";
 import { computeBoardLayout } from "./boardLayout";
 import { BlockShape, FacilityShape } from "./BoardNodes";
 import { BoardRails } from "./BoardRails";
 import { RouteArrows } from "./BoardRouteArrows";
+import type { TurnLog } from "./BoardSidePanel";
+import { BoardSidePanel } from "./BoardSidePanel";
 import { BoardStations } from "./BoardStations";
+import { StepBar, TopBar } from "./BoardTopBar";
 import { TrainToken } from "./BoardTrains";
 import type { ResolutionFx } from "./resolutionFx";
 import { AFTER_PENALTY } from "./resolutionFx";
+import type { ScreenPhase } from "./screenPhase";
 import "./BoardCanvas.css";
 
 // ---------------------------------------------------------------------------
-// 表示用ラベル・演出時間
+// 演出時間
 // ---------------------------------------------------------------------------
-
-const PENALTY_LABEL: Record<PenaltyKind, string> = {
-  overCapacity: "定員超過",
-  blockedAhead: "閉塞",
-  royalTrainStopped: "王宮列車停止",
-  freightNotArrived: "貨物未到着",
-  yellowNotDelivered: "黄色未輸送",
-};
-const STEP_LABEL: Record<ResolutionStep, string> = {
-  move: "列車移動",
-  collect: "乗客回収",
-  penalty: "運行の減点",
-  spawn: "乗客・特殊列車の発生",
-};
-const DECK_LABEL: Record<DeckKind, string> = { normal: "通常", green: "緑", blue: "青", yellow: "黄" };
 
 /** 「操作終了」の暗転時間と、解決演出の1ステップの時間（ms）。 */
 const CLOSING_MS = 800;
 const STEP_MS = 1000;
-
-/**
- * 画面の操作フェーズ（モック内の表示用）。
- * ready は協力プレイの Ready 待ち（列車の操作はできない）。ソロプレイは従来どおり ready を使わない。
- */
-type ScreenPhase = "ready" | "operation" | "closing" | "resolving" | "finished";
-
-/** 盤面を開くモード。solo は従来の運行モック、coop は Ready 待ちから始める協力プレイ（模擬）。 */
-export type BoardMode = "solo" | "coop";
 
 // Layer 1：駅 → BoardStations.tsx
 
@@ -83,91 +54,16 @@ export type BoardMode = "solo" | "coop";
 
 // Layer 5：列車 → BoardTrains.tsx
 
-// ---------------------------------------------------------------------------
-// 上部バー（山札・ターン・特殊列車の残りターン）と解決ステップ
-// ---------------------------------------------------------------------------
+// 上部バー・解決ステップ → BoardTopBar.tsx
 
-const PHASE_LABEL: Record<ScreenPhase, string> = {
-  ready: "Ready待ち",
-  operation: "操作中",
-  closing: "解決中",
-  resolving: "解決中",
-  finished: "終了",
-};
-
-function TopBar({
-  state,
-  company,
-  phase,
-  modeLabel,
-}: {
-  state: GameState;
-  company: CompanyId;
-  phase: ScreenPhase;
-  modeLabel: string;
-}) {
-  const decks = state.decks[company];
-  const turn = state.turnState.turn;
-  const countdown = (kind: "royal" | "freight") => {
-    const next = state.countdowns.find((c) => c.kind === kind)?.nextTurn ?? null;
-    return next === null ? "予定なし" : next <= turn ? "発車" : `あと ${next - turn} ターン`;
-  };
-  return (
-    <header className="bc-top">
-      <div className="bc-top__title">
-        <span className="bc-top__logo">RAIL STRATEGIST</span>
-        <span className="bc-top__sub">
-          {modeLabel}・{company}社 運行指令
-        </span>
-      </div>
-      <div className="bc-decks" aria-label="山札">
-        {DECK_KINDS.map((kind) => (
-          <div key={kind} className={`bc-deck bc-deck--${kind}`} title={`${DECK_LABEL[kind]}の山札（捨て札 ${decks[kind].discardPile.length}枚）`}>
-            <span className="bc-deck__card" />
-            <span className="bc-deck__label">{DECK_LABEL[kind]}</span>
-            <span className="bc-deck__count">{decks[kind].drawPile.length}</span>
-          </div>
-        ))}
-      </div>
-      <div className="bc-top__status">
-        <div className="bc-top__turn">
-          <span className="bc-caption">TURN</span>
-          <strong>{turn}</strong>
-          <small>/ {state.turnState.totalTurns}</small>
-        </div>
-        <div className="bc-top__countdowns">
-          <span>♛ 王宮列車：{countdown("royal")}</span>
-          <span>▤ 貨物列車：{countdown("freight")}</span>
-        </div>
-        <span className={`bc-phase bc-phase--${phase}`}>{PHASE_LABEL[phase]}</span>
-      </div>
-    </header>
-  );
-}
-
-/** 解決ステップの帯。盤面の位置がずれないよう常に表示し、解決中だけ進行中の項目を強調する。 */
-function StepBar({ fx, messages }: { fx: ResolutionFx | null; messages: SampleMessage[] }) {
-  const resolving = !!fx && fx.step !== "done";
-  const activeIndex = resolving ? RESOLUTION_STEPS.indexOf(fx.step as ResolutionStep) : -1;
-  return (
-    <ol className={`bc-steps${resolving ? " is-resolving" : ""}`} aria-label="ターン解決">
-      {RESOLUTION_STEPS.map((step, i) => {
-        const n = resolving ? messages.filter((m) => m.step === step).length : 0;
-        return (
-          <li key={step} className={`bc-steps__item${i === activeIndex ? " is-active" : ""}${i < activeIndex ? " is-done" : ""}`}>
-            <span className="bc-steps__no">{i + 1}</span>
-            {STEP_LABEL[step]}
-            {n > 0 && <span className="bc-steps__n">{n}</span>}
-          </li>
-        );
-      })}
-    </ol>
-  );
-}
+// 右側パネル → BoardSidePanel.tsx
 
 // ---------------------------------------------------------------------------
 // 本体
 // ---------------------------------------------------------------------------
+
+/** 盤面を開くモード。solo は従来の運行モック、coop は Ready 待ちから始める協力プレイ（模擬）。 */
+export type BoardMode = "solo" | "coop";
 
 const PLAYER: CompanyId = "A";
 
@@ -186,7 +82,7 @@ export function BoardCanvas({ mode = "solo", onExit }: { mode?: BoardMode; onExi
   const [phase, setPhase] = useState<ScreenPhase>(() => initialPhaseFor(mode));
   const [fx, setFx] = useState<ResolutionFx | null>(null);
   const [pendingMessages, setPendingMessages] = useState<SampleMessage[]>([]);
-  const [log, setLog] = useState<{ turn: number; messages: SampleMessage[] } | null>(null);
+  const [log, setLog] = useState<TurnLog | null>(null);
   const [hoveredTrainId, setHoveredTrainId] = useState<TrainId | null>(null);
 
   const timers = useRef<number[]>([]);
@@ -311,11 +207,6 @@ export function BoardCanvas({ mode = "solo", onExit }: { mode?: BoardMode; onExi
     setPhase(initialPhaseFor(mode));
   };
 
-  const team = display.score;
-  const received = REQUEST_KINDS.map((kind) => state.requests[PLAYER].received[kind]).filter(
-    (r): r is NonNullable<typeof r> => !!r && r.sentTurn === state.turnState.turn,
-  );
-
   return (
     <div className="bc-app">
       <TopBar state={display} company={PLAYER} phase={phase} modeLabel={mode === "coop" ? "協力プレイ" : "ソロプレイ"} />
@@ -422,96 +313,19 @@ export function BoardCanvas({ mode = "solo", onExit }: { mode?: BoardMode; onExi
           </div>
         </main>
 
-        <aside className="bc-side">
-          <section className="bc-card bc-score">
-            <span className="bc-caption">チーム減点</span>
-            <strong className="bc-score__value">{team.teamTotal}</strong>
-            <div className="bc-score__chips">
-              {PENALTY_KINDS.map((kind) => {
-                const n = team.byCompany.A.counts[kind] + team.byCompany.B.counts[kind];
-                return (
-                  <span key={kind} className={`bc-chip${n > 0 ? " is-hot" : ""}`}>
-                    {PENALTY_LABEL[kind]} {n}
-                  </span>
-                );
-              })}
-            </div>
-          </section>
-
-          {phase === "ready" ? (
-            <button type="button" className="bc-next" onClick={handleReady}>
-              準備完了（Ready）
-            </button>
-          ) : (
-            <button type="button" className="bc-next" onClick={handleNext} disabled={busy}>
-              {phase === "finished" ? "ゲーム終了" : busy ? "解決中…" : "次のターンへ進む ▶"}
-            </button>
-          )}
-          <button type="button" className="bc-sub" onClick={handleReset}>
-            ⟲ 最初からやり直す
-          </button>
-          {onExit && (
-            <button type="button" className="bc-sub" onClick={onExit}>
-              ⌂ タイトルへ戻る
-            </button>
-          )}
-
-          <section className="bc-card">
-            <span className="bc-caption">受け取った要請</span>
-            {received.length === 0 ? (
-              <p className="bc-muted">このターンに受け取った要請はありません。</p>
-            ) : (
-              received.map((r) => (
-                <div key={r.kind} className={`bc-request bc-request--${r.kind}`}>
-                  <strong>{r.kind === "go" ? "GO" : "STOP"}</strong>
-                  <span>{r.comment ?? "（コメントなし）"}</span>
-                </div>
-              ))
-            )}
-          </section>
-
-          {warnings.length > 0 && (
-            <section className="bc-card bc-warnings">
-              <span className="bc-caption">注意</span>
-              {warnings.map((w) => (
-                <p key={w.edgeId}>⚠ {w.text}</p>
-              ))}
-            </section>
-          )}
-
-          <section className="bc-card bc-help">
-            <span className="bc-caption">操作</span>
-            <p>
-              <b>列車をクリック</b>：進行先1 → 停止 → 進行先2 と切り替え
-            </p>
-            <p>
-              <b>出庫ボタン</b>：予約なし → 出庫先1 → 出庫先2
-            </p>
-            <p className="bc-muted">列車にマウスを乗せると、ほかの進行先が薄く表示されます。</p>
-          </section>
-
-          <details className="bc-card bc-log">
-            <summary>
-              <span className="bc-caption">ログ</span>
-              <span className="bc-log__latest">{log ? `ターン${log.turn}の結果（${log.messages.length}件）` : "まだターンを進めていません"}</span>
-            </summary>
-            {log &&
-              RESOLUTION_STEPS.map((step) => {
-                const items = log.messages.filter((m) => m.step === step);
-                if (items.length === 0) return null;
-                return (
-                  <div key={step} className="bc-log__group">
-                    <h4>{STEP_LABEL[step]}</h4>
-                    <ul>
-                      {items.map((m, i) => (
-                        <li key={i}>{m.text}</li>
-                      ))}
-                    </ul>
-                  </div>
-                );
-              })}
-          </details>
-        </aside>
+        <BoardSidePanel
+          score={display.score}
+          phase={phase}
+          busy={busy}
+          requests={state.requests[PLAYER]}
+          turn={state.turnState.turn}
+          warnings={warnings}
+          log={log}
+          onReady={handleReady}
+          onNext={handleNext}
+          onReset={handleReset}
+          onExit={onExit}
+        />
       </div>
     </div>
   );
