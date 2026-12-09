@@ -4,10 +4,20 @@
 
 対象となる実装ファイルは以下のとおり。
 
+データ構造
+
 - `src/shared/types/board.ts`：盤面データ構造
 - `src/shared/types/train.ts`：列車データ構造
+- `src/shared/types/passenger.ts`：乗客・山札のデータ構造
+- `src/shared/types/game.ts`：ゲーム状態（`GameState`）・ターン・減点
 - `src/client/mocks/sampleBoardState.ts`：モックデータ
-- `src/client/components/BoardCanvas.tsx`：2D路線図描画
+- `src/client/mocks/resolveSampleTurn.ts`：有向エッジによる移動候補の判定と、1ターンの簡易解決（画面確認用）
+
+2D描画（`src/client/components/`。各ファイルの担当は `03_file_structure.md` の「運行画面の構成」を参照）
+
+- `BoardCanvas.tsx`：運行画面の組み立て。表示用の盤面データを各描画コンポーネントへ渡す
+- `boardLayout.ts`：描画座標と線路の経路の計算
+- `BoardStations.tsx` / `BoardRails.tsx` / `BoardNodes.tsx` / `BoardRouteArrows.tsx` / `BoardTrains.tsx`：盤面の各レイヤーの描画
 
 ## 1. グラフ構造
 
@@ -69,20 +79,45 @@ A社・B社の盤面と会社間の直通境界ブロックは1つのグラフ�
 
 ## 6. 2D描画
 
-`BoardCanvas.tsx` は盤面データに基づき、以下を描画する。
+運行画面は盤面データに基づき、以下を描画する（括弧内は担当ファイル）。
 
-- 緑線・青線と進行方向
-- 駅構内の本線・待避線ブロック
-- 駅間ブロックと会社間境界ブロック
-- 引き返し線と通行可能方向
-- 駅名、最大旅客待機数、現在の旅客待機数
-- 車両基地と編成在庫
-- 積み込み基地と発生した貨物列車
-- 終点車庫と格納編成数
-- 各特殊拠点への接続経路
-- 列車の現在位置、進行方向、進行・停止状態、操作選択肢
+- 緑線・青線と進行方向（`BoardRails.tsx`）
+- 駅構内の本線・待避線ブロック（`BoardNodes.tsx` の `BlockShape`）
+- 駅間ブロックと会社間境界ブロック（`BoardNodes.tsx` の `BlockShape`）
+- 引き返し線と通行可能方向（`BoardRails.tsx`）
+- 駅名、最大旅客待機数、現在の旅客待機数（`BoardStations.tsx`）
+- 車両基地と編成在庫（`BoardNodes.tsx` の `FacilityShape`）
+- 積み込み基地と発生した貨物列車（`BoardNodes.tsx` の `FacilityShape`）
+- 終点車庫と格納編成数（`BoardNodes.tsx` の `FacilityShape`）
+- 各特殊拠点への接続経路（`BoardRails.tsx`）
+- 列車の現在位置、進行方向、進行・停止状態（`BoardTrains.tsx`）、操作選択肢（`BoardRouteArrows.tsx` の進行先・ホバー時の候補の矢印）
 
-正確な2D座標や線路の形状は対象外とする。描画の論理接続は盤面データと一致させる。旧盤面境界や操作可能な分岐器を描画しない。
+描画の論理接続は盤面データと一致させる。旧盤面境界や操作可能な分岐器を描画しない。
+
+### 6.1 描画データの流れ
+
+1. `useBoardTurn.ts` が表示用のゲーム状態 `display` を返す。通常は確定した状態で、ターン解決の演出中は途中経過（移動後・回収後）に差し替わる。
+2. `BoardCanvas.tsx` は `display` から盤面 `board` を取り出し、`computeBoardLayout(board)` でレイアウト `layout` を求める。
+3. `BoardCanvas.tsx` は、各描画コンポーネントへ必要な盤面データと `layout` を渡す。描画コンポーネントは自分で状態を持たず、受け取ったデータだけで描画する。
+
+| 描画コンポーネント | 受け取る盤面データ |
+| --- | --- |
+| `BoardStations`（駅・待ち客） | `Board`（`board.stations`） |
+| `BoardRails`（線路） | `Board`（`board.edges`） |
+| `BlockShape` / `FacilityShape`（ブロック・特殊拠点） | 個々のノード。`FacilityShape` は出庫先の表示のため `Board` も受け取る |
+| `TrainToken`（列車） | 個々の列車と、進行方向・指示の判定に使う `Board` |
+| `RouteArrows`（進行先の矢印） | `GameState`（列車と盤面の両方を参照するため） |
+
+駅の描画（`BoardStations`）は `GameState` 全体ではなく `Board` を直接受け取る。駅名・定員・待機乗客は `board.stations` から、位置は `layout.stations` から読む。
+
+### 6.2 座標と経路の計算（`boardLayout.ts`）
+
+`boardLayout.ts` は描画専用の座標と経路を計算する。ゲームロジックからは独立している。
+
+- `computeBoardLayout(board)`：ノードの `position`（仮の論理座標）を `LAYOUT` の寸法でピクセル座標に変換する。ノードの形状（`NodeShape`：platform / section / border / facility）ごとに大きさを決める。駅エリアは構内ブロックの範囲から求める。駅名看板と待機スロットは盤面上部の帯にそろえる。
+- `edgePath(edge, layout, trim?)`：エッジの描画パスを返す。隣接移動は 45 度で折れる線（`railPoints`）、引き返し線は待避線の外側を回る U 字、入出庫はブロックと拠点を結ぶ折れ線で描く。進行先の矢印には `trim` を指定し、両端をノードの枠の外まで縮める。
+
+座標と線路の形状は、`boardLayout.ts` の仮の配置規則で決める描画専用の情報であり、仕様としては固定しない。移動の可否や候補は有向エッジ（`resolveSampleTurn.ts` の `getMoveOptions` など）だけで判定し、座標は参照しない。
 
 ## 7. 検証項目
 
