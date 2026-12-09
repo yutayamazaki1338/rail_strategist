@@ -6,7 +6,7 @@
 
 今回の完了地点は、プレイヤーが「運行開始」を押し、確保済みのルームへ入室すること。協力プレイのReady、操作確定、ターン解決と結果同期、相手情報の秘匿、Botによる列車操作は後続の工程で扱う。既存のソロプレイの復旧・動作確認は [11](11_backend_merge_documentation.md) に従う。
 
-上位要件は [01](01_requirements..md) の FR-01・FR-03・NFR-01 と [10](10_backend_functional_requirements.md) の MATCH-02・MATCH-03。画面全体の遷移は [09](09_screen_flow.md)、実装で追加・修正するファイルの一覧は [03](03_file_structure.md) を参照する。
+上位要件は [01](01_requirements..md) の FR-01・FR-03・NFR-01 と [10](10_backend_functional_requirements.md) の MATCH-02・MATCH-03。画面全体の遷移は [09](09_screen_flow.md)、工程1〜4の追加・変更ファイルと各ファイルの作業内容は [03](03_file_structure.md) の「工程1〜4のファイルと変更内容」を参照する。
 
 ## 2. 人同士のマッチング
 
