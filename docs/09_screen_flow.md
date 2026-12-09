@@ -73,7 +73,7 @@
 - 運行画面は A社の検証用盤面と簡易ターン処理（[08](08_operation_screen.md) 5章）を使う。各ターンの Ready 待ちで相手を準備済みにする。
 - 「最初からやり直す」で第1ターンの Ready 待ちに戻す。
 
-実マッチングの今回の完了条件は [11](11_backend_merge_documentation.md) を参照する。サーバー接続するソロの検証手順は [12](12_solo_integration_design.md) に従う。
+実マッチングの実装範囲と完了条件は [13](13_matchmaking_requirements.md) を参照する。サーバー接続するソロの検証手順は [12](12_solo_integration_design.md) に従う。
 
 ## 8. 未確定事項
 
