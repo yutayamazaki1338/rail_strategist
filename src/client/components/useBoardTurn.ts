@@ -1,5 +1,5 @@
 /**
- * 運行画面のターン進行（状態・操作・解決演出のタイマー）。BoardCanvas.tsx から切り出したカスタムフック。
+ * 運行画面のターン進行（状態・操作・解決依頼・解決演出のタイマー）。BoardCanvas.tsx から切り出したカスタムフック。
  *
  * - 開始状態：渡された initialState の複製。ソロはルームから受け取ったもの、協力プレイはモック（docs/12）
  * - 開始フェーズ：ソロは操作中から、協力プレイは Ready 待ちから始める
@@ -7,12 +7,14 @@
  * - next()：操作を締め切って1ターン解決し、結果を4ステップの演出で順に盤面へ反映する。
  *   resolveTurn（ソロはサーバーの GameRoom）があれば解決を依頼し、なければローカルの resolveSampleTurn で解決する。
  *   依頼が失敗したら commitError に理由を入れて操作フェーズへ戻す（下書きは残す）
- * - reset()：予約中のタイマーを解除して最初の状態へ戻す（resolveTurn がないときだけ使う）。アンマウント時もタイマーを解除する
+ * - reset()：予約中のタイマーを解除して最初の状態へ戻す。確定状態がサーバー側にある（resolveTurn あり）ときは返さない。
+ *   アンマウント時もタイマーを解除し、届いていない解決結果は捨てる
  */
 
 import { useEffect, useRef, useState } from "react";
-import type { SampleMessage, SampleTurnResolution } from "../../shared/engine/resolveSampleTurn";
+import type { SampleMessage } from "../../shared/engine/resolveSampleTurn";
 import { resolveSampleTurn } from "../../shared/engine/resolveSampleTurn";
+import type { TurnResolvedMessage } from "../../shared/messages/protocol";
 import type { NodeId, TrainId } from "../../shared/types/board";
 import { isExitReservable, isFacility } from "../../shared/types/board";
 import type { CompanyId, GameState } from "../../shared/types/game";
@@ -25,8 +27,8 @@ import type { BoardMode, ScreenPhase } from "./screenPhase";
 const CLOSING_MS = 800;
 const STEP_MS = 1000;
 
-/** 1ターンを解決する関数。下書きの状態を受け取り、解決結果を返す。 */
-export type ResolveTurn = (draft: GameState) => Promise<SampleTurnResolution>;
+/** 1ターンを解決する関数。下書きの状態を受け取り、解決結果を返す（ソロは RoomSession.commitTurn）。 */
+export type ResolveTurn = (draft: GameState) => Promise<TurnResolvedMessage>;
 
 /** ローカルで1ターン解決する（協力プレイのモック用。サーバーにつながっていないときに使う）。 */
 const resolveLocally: ResolveTurn = (state) => Promise.resolve(resolveSampleTurn(state));
@@ -55,15 +57,16 @@ export function useBoardTurn(
     for (const t of timers.current) window.clearTimeout(t);
     timers.current = [];
   };
-  /** 画面を離れたあとに解決結果が届いても、演出を始めないためのフラグ。 */
-  const mounted = useRef(true);
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-      clearTimers();
-    };
-  }, []);
+  /**
+   * 解決依頼の世代。やり直し・アンマウントで進め、古い依頼の結果が後から届いても捨てる。
+   * 予約中のタイマーもあわせて解除する。
+   */
+  const generation = useRef(0);
+  const cancelPending = () => {
+    generation.current++;
+    clearTimers();
+  };
+  useEffect(() => cancelPending, []);
 
   const display = displayOverride ?? state;
   const busy = phase !== "operation";
@@ -96,7 +99,7 @@ export function useBoardTurn(
     });
 
   /** 解決結果を4段階の演出で見せてから、次のターンの状態にする。before は解決前の状態。 */
-  const playResolution = (result: SampleTurnResolution, before: GameState) => {
+  const playResolution = (result: TurnResolvedMessage, before: GameState) => {
     const blockedTrains = new Set<TrainId>();
     const blockedFacilities = new Set<NodeId>();
     for (const e of result.log.penaltyEvents) {
@@ -148,15 +151,16 @@ export function useBoardTurn(
     if (busy) return false;
     const before = state;
     // 結果が届くまでは「操作終了」の幕を出して操作を止める
-    clearTimers();
+    cancelPending();
+    const id = generation.current;
     setCommitError(null);
     setPhase("closing");
     (resolveTurn ?? resolveLocally)(before).then(
       (result) => {
-        if (mounted.current) playResolution(result, before);
+        if (id === generation.current) playResolution(result, before);
       },
       (e: unknown) => {
-        if (!mounted.current) return;
+        if (id !== generation.current) return;
         setCommitError(e instanceof Error ? e.message : String(e));
         setPhase("operation");
       },
@@ -172,7 +176,7 @@ export function useBoardTurn(
   };
 
   const reset = () => {
-    clearTimers();
+    cancelPending();
     setState(structuredClone(initialState));
     setDisplayOverride(null);
     setFx(null);
@@ -191,12 +195,11 @@ export function useBoardTurn(
     pendingMessages,
     log,
     commitError,
-    /** 確定状態がサーバー側にあるとき（resolveTurn あり）は、やり直しを出さない。 */
-    canReset: !resolveTurn,
     cycleTrain,
     cycleExit,
     next,
     ready,
-    reset,
+    /** 確定状態がサーバー側にあるとき（resolveTurn あり）は undefined（やり直しを出さない）。 */
+    reset: resolveTurn ? undefined : reset,
   };
 }

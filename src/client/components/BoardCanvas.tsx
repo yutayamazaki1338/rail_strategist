@@ -36,26 +36,6 @@ import "./BoardCanvas.css";
 
 export type { BoardMode } from "./screenPhase";
 
-// ターン進行（状態・操作・解決依頼・解決演出のタイマー） → useBoardTurn.ts
-
-// Layer 1：駅 → BoardStations.tsx
-
-// Layer 2：線路 → BoardRails.tsx
-
-// Layer 3：ブロック・拠点 → BoardNodes.tsx
-
-// Layer 4：進行先の矢印 → BoardRouteArrows.tsx
-
-// Layer 5：列車 → BoardTrains.tsx
-
-// 上部バー・解決ステップ → BoardTopBar.tsx
-
-// 右側パネル → BoardSidePanel.tsx
-
-// ---------------------------------------------------------------------------
-// 本体
-// ---------------------------------------------------------------------------
-
 const PLAYER: CompanyId = "A";
 
 export function BoardCanvas({
@@ -83,7 +63,6 @@ export function BoardCanvas({
     pendingMessages,
     log,
     commitError,
-    canReset,
     cycleTrain,
     cycleExit,
     next,
@@ -231,7 +210,7 @@ export function BoardCanvas({
           log={log}
           onReady={ready}
           onNext={handleNext}
-          onReset={canReset ? reset : undefined}
+          onReset={reset}
           onExit={onExit}
         />
       </div>

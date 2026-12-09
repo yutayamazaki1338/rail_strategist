@@ -54,12 +54,7 @@ export function BoardSidePanel({
       <ScorePanel score={score} />
       <TurnControls phase={phase} busy={busy} onReady={onReady} onNext={onNext} onReset={onReset} onExit={onExit} />
       <RequestPanel requests={requests} turn={turn} />
-      {commitError && (
-        <section className="bc-card bc-warnings" role="alert">
-          <span className="bc-caption">操作確定に失敗しました</span>
-          <p>⚠ {commitError}</p>
-        </section>
-      )}
+      <CommitErrorPanel message={commitError} />
       <WarningPanel warnings={warnings} />
       <HelpPanel />
       <LogPanel log={log} />
@@ -146,6 +141,17 @@ function RequestPanel({ requests, turn }: { requests: RequestState; turn: number
           </div>
         ))
       )}
+    </section>
+  );
+}
+
+/** 操作確定に失敗した理由（あるときだけ表示）。 */
+function CommitErrorPanel({ message }: { message?: string | null }) {
+  if (!message) return null;
+  return (
+    <section className="bc-card bc-warnings" role="alert">
+      <span className="bc-caption">操作確定に失敗しました</span>
+      <p>⚠ {message}</p>
     </section>
   );
 }
