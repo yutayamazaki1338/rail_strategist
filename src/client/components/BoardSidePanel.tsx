@@ -6,7 +6,7 @@
 
 import type { PenaltyKind, RequestState, ScoreState } from "../../shared/types/game";
 import { PENALTY_KINDS, REQUEST_KINDS } from "../../shared/types/game";
-import { RESOLUTION_STEPS } from "../mocks/resolveSampleTurn";
+import { RESOLUTION_STEPS } from "../../shared/engine/resolveSampleTurn";
 import type { RouteWarning } from "./boardOrders";
 import type { TurnLog } from "./resolutionFx";
 import { STEP_LABEL } from "./resolutionFx";
@@ -27,6 +27,7 @@ export function BoardSidePanel({
   requests,
   turn,
   warnings,
+  commitError,
   log,
   onReady,
   onNext,
@@ -39,10 +40,13 @@ export function BoardSidePanel({
   requests: RequestState;
   turn: number;
   warnings: RouteWarning[];
+  /** 操作確定に失敗したときのメッセージ（なければ表示しない）。 */
+  commitError?: string | null;
   log: TurnLog | null;
   onReady: () => void;
   onNext: () => void;
-  onReset: () => void;
+  /** 省略すると「最初からやり直す」を出さない（確定状態がサーバー側にあるソロ）。 */
+  onReset?: () => void;
   onExit?: () => void;
 }) {
   return (
@@ -50,6 +54,12 @@ export function BoardSidePanel({
       <ScorePanel score={score} />
       <TurnControls phase={phase} busy={busy} onReady={onReady} onNext={onNext} onReset={onReset} onExit={onExit} />
       <RequestPanel requests={requests} turn={turn} />
+      {commitError && (
+        <section className="bc-card bc-warnings" role="alert">
+          <span className="bc-caption">操作確定に失敗しました</span>
+          <p>⚠ {commitError}</p>
+        </section>
+      )}
       <WarningPanel warnings={warnings} />
       <HelpPanel />
       <LogPanel log={log} />
@@ -90,7 +100,7 @@ function TurnControls({
   busy: boolean;
   onReady: () => void;
   onNext: () => void;
-  onReset: () => void;
+  onReset?: () => void;
   onExit?: () => void;
 }) {
   return (
@@ -104,9 +114,11 @@ function TurnControls({
           {phase === "finished" ? "ゲーム終了" : busy ? "解決中…" : "次のターンへ進む ▶"}
         </button>
       )}
-      <button type="button" className="bc-sub" onClick={onReset}>
-        ⟲ 最初からやり直す
-      </button>
+      {onReset && (
+        <button type="button" className="bc-sub" onClick={onReset}>
+          ⟲ 最初からやり直す
+        </button>
+      )}
       {onExit && (
         <button type="button" className="bc-sub" onClick={onExit}>
           ⌂ タイトルへ戻る

@@ -15,7 +15,7 @@ import {
   getNodeDisplayName,
   getReservedExitEdge,
   getTrainOnBlock,
-} from "../mocks/resolveSampleTurn";
+} from "../../shared/engine/resolveSampleTurn";
 
 const EDGE_VERB = { advance: "進む", reversal: "引き返す", entry: "入庫", exit: "出庫" } as const;
 

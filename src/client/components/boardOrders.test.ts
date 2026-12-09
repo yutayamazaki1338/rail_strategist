@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { DepotNode } from "../../shared/types/board";
 import type { GameState } from "../../shared/types/game";
-import { getDefaultEdge, getExitOptions, getIntendedEdge, getMoveOptions } from "../mocks/resolveSampleTurn";
-import { NODE_IDS, TRAIN_IDS, createInitialSampleBoardState } from "../mocks/sampleBoardState";
+import { getDefaultEdge, getExitOptions, getIntendedEdge, getMoveOptions } from "../../shared/engine/resolveSampleTurn";
+import { NODE_IDS, TRAIN_IDS, createInitialSampleBoardState } from "../../shared/fixtures/sampleBoardState";
 import { computeWarnings, describeOrder, getExitCycle, getTrainCycle, getTrainOrder } from "./boardOrders";
 
 const depotOf = (s: GameState) => s.board.nodes[NODE_IDS.depot] as DepotNode;

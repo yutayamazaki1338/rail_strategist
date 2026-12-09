@@ -4,7 +4,7 @@
 
 import type { NodeId, StationId, TrainId } from "../../shared/types/board";
 import type { PassengerCounts } from "../../shared/types/passenger";
-import type { ResolutionStep, SampleMessage } from "../mocks/resolveSampleTurn";
+import type { ResolutionStep, SampleMessage } from "../../shared/engine/resolveSampleTurn";
 
 /** 直前に解決したターンの結果（ログに表示する）。 */
 export interface TurnLog {

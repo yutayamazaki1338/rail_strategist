@@ -1,20 +1,22 @@
 /**
  * 運行画面のターン進行（状態・操作・解決演出のタイマー）。BoardCanvas.tsx から切り出したカスタムフック。
  *
+ * - 開始状態：渡された initialState の複製。ソロはルームから受け取ったもの、協力プレイはモック（docs/12）
  * - 開始フェーズ：ソロは操作中から、協力プレイは Ready 待ちから始める
  * - ready()：Ready 待ちで準備完了を押し、全員がそろえば操作フェーズへ
- * - next()：操作を締め切り、resolveSampleTurn の結果を4ステップの演出で順に盤面へ反映する
- * - reset()：予約中のタイマーを解除して最初の状態へ戻す。アンマウント時もタイマーを解除する
+ * - next()：操作を締め切って1ターン解決し、結果を4ステップの演出で順に盤面へ反映する。
+ *   resolveTurn（ソロはサーバーの GameRoom）があれば解決を依頼し、なければローカルの resolveSampleTurn で解決する。
+ *   依頼が失敗したら commitError に理由を入れて操作フェーズへ戻す（下書きは残す）
+ * - reset()：予約中のタイマーを解除して最初の状態へ戻す（resolveTurn がないときだけ使う）。アンマウント時もタイマーを解除する
  */
 
 import { useEffect, useRef, useState } from "react";
+import type { SampleMessage, SampleTurnResolution } from "../../shared/engine/resolveSampleTurn";
+import { resolveSampleTurn } from "../../shared/engine/resolveSampleTurn";
 import type { NodeId, TrainId } from "../../shared/types/board";
 import { isExitReservable, isFacility } from "../../shared/types/board";
 import type { CompanyId, GameState } from "../../shared/types/game";
-import { createInitialSampleBoardState } from "../mocks/sampleBoardState";
-import { createCoopSampleState, markOpponentReady, pressReady } from "../mocks/mockMatchmaking";
-import type { SampleMessage } from "../mocks/resolveSampleTurn";
-import { resolveSampleTurn } from "../mocks/resolveSampleTurn";
+import { markOpponentReady, pressReady } from "../mocks/mockMatchmaking";
 import { getExitCycle, getTrainCycle, getTrainOrder } from "./boardOrders";
 import type { ResolutionFx, TurnLog } from "./resolutionFx";
 import type { BoardMode, ScreenPhase } from "./screenPhase";
@@ -23,29 +25,45 @@ import type { BoardMode, ScreenPhase } from "./screenPhase";
 const CLOSING_MS = 800;
 const STEP_MS = 1000;
 
-function createStateFor(mode: BoardMode): GameState {
-  return mode === "coop" ? createCoopSampleState() : createInitialSampleBoardState();
-}
+/** 1ターンを解決する関数。下書きの状態を受け取り、解決結果を返す。 */
+export type ResolveTurn = (draft: GameState) => Promise<SampleTurnResolution>;
+
+/** ローカルで1ターン解決する（協力プレイのモック用。サーバーにつながっていないときに使う）。 */
+const resolveLocally: ResolveTurn = (state) => Promise.resolve(resolveSampleTurn(state));
 
 function initialPhaseFor(mode: BoardMode): ScreenPhase {
   return mode === "coop" ? "ready" : "operation";
 }
 
-export function useBoardTurn(mode: BoardMode, player: CompanyId) {
-  const [state, setState] = useState<GameState>(() => createStateFor(mode));
+export function useBoardTurn(
+  mode: BoardMode,
+  player: CompanyId,
+  { initialState, resolveTurn }: { initialState: GameState; resolveTurn?: ResolveTurn },
+) {
+  const [state, setState] = useState<GameState>(() => structuredClone(initialState));
   /** 解決演出中に盤面へ表示する途中経過（なければ state を表示）。 */
   const [displayOverride, setDisplayOverride] = useState<GameState | null>(null);
   const [phase, setPhase] = useState<ScreenPhase>(() => initialPhaseFor(mode));
   const [fx, setFx] = useState<ResolutionFx | null>(null);
   const [pendingMessages, setPendingMessages] = useState<SampleMessage[]>([]);
   const [log, setLog] = useState<TurnLog | null>(null);
+  /** 操作確定に失敗したときのメッセージ。 */
+  const [commitError, setCommitError] = useState<string | null>(null);
 
   const timers = useRef<number[]>([]);
   const clearTimers = () => {
     for (const t of timers.current) window.clearTimeout(t);
     timers.current = [];
   };
-  useEffect(() => clearTimers, []);
+  /** 画面を離れたあとに解決結果が届いても、演出を始めないためのフラグ。 */
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      clearTimers();
+    };
+  }, []);
 
   const display = displayOverride ?? state;
   const busy = phase !== "operation";
@@ -77,15 +95,13 @@ export function useBoardTurn(mode: BoardMode, player: CompanyId) {
       facility.exitReservation = cycle[(index + 1) % cycle.length] ?? null;
     });
 
-  /** 操作を締め切ってターンを解決する。解決を始めたら true、操作中でなく無視したら false。 */
-  const next = (): boolean => {
-    if (busy) return false;
-    const result = resolveSampleTurn(state);
+  /** 解決結果を4段階の演出で見せてから、次のターンの状態にする。before は解決前の状態。 */
+  const playResolution = (result: SampleTurnResolution, before: GameState) => {
     const blockedTrains = new Set<TrainId>();
     const blockedFacilities = new Set<NodeId>();
     for (const e of result.log.penaltyEvents) {
       if (e.kind !== "blockedAhead" && e.kind !== "royalTrainStopped") continue;
-      const node = e.nodeId ? state.board.nodes[e.nodeId] : undefined;
+      const node = e.nodeId ? before.board.nodes[e.nodeId] : undefined;
       if (node && isFacility(node)) blockedFacilities.add(node.id);
       else if (e.trainId) blockedTrains.add(e.trainId);
     }
@@ -99,10 +115,8 @@ export function useBoardTurn(mode: BoardMode, player: CompanyId) {
       ),
     };
 
-    clearTimers();
     setFx(null);
     setPendingMessages(result.messages);
-    setPhase("closing");
     const at = (ms: number, fn: () => void) => timers.current.push(window.setTimeout(fn, ms));
     at(CLOSING_MS, () => {
       setPhase("resolving");
@@ -124,9 +138,29 @@ export function useBoardTurn(mode: BoardMode, player: CompanyId) {
       setState(mode === "coop" && !finished ? markOpponentReady(result.state) : result.state);
       setDisplayOverride(null);
       setFx({ ...base, step: "done" });
-      setLog({ turn: state.turnState.turn, messages: result.messages });
+      setLog({ turn: before.turnState.turn, messages: result.messages });
       setPhase(finished ? "finished" : mode === "coop" ? "ready" : "operation");
     });
+  };
+
+  /** 操作を締め切ってターンを解決する。解決を始めたら true、操作中でなく無視したら false。 */
+  const next = (): boolean => {
+    if (busy) return false;
+    const before = state;
+    // 結果が届くまでは「操作終了」の幕を出して操作を止める
+    clearTimers();
+    setCommitError(null);
+    setPhase("closing");
+    (resolveTurn ?? resolveLocally)(before).then(
+      (result) => {
+        if (mounted.current) playResolution(result, before);
+      },
+      (e: unknown) => {
+        if (!mounted.current) return;
+        setCommitError(e instanceof Error ? e.message : String(e));
+        setPhase("operation");
+      },
+    );
     return true;
   };
 
@@ -139,13 +173,30 @@ export function useBoardTurn(mode: BoardMode, player: CompanyId) {
 
   const reset = () => {
     clearTimers();
-    setState(createStateFor(mode));
+    setState(structuredClone(initialState));
     setDisplayOverride(null);
     setFx(null);
     setLog(null);
     setPendingMessages([]);
+    setCommitError(null);
     setPhase(initialPhaseFor(mode));
   };
 
-  return { state, display, phase, busy, fx, pendingMessages, log, cycleTrain, cycleExit, next, ready, reset };
+  return {
+    state,
+    display,
+    phase,
+    busy,
+    fx,
+    pendingMessages,
+    log,
+    commitError,
+    /** 確定状態がサーバー側にあるとき（resolveTurn あり）は、やり直しを出さない。 */
+    canReset: !resolveTurn,
+    cycleTrain,
+    cycleExit,
+    next,
+    ready,
+    reset,
+  };
 }
