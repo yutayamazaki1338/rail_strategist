@@ -4,6 +4,7 @@
  * - 協力プレイのマッチング（MATCHMAKING_ROOM・COOP_GAME_ROOM・MATCHMAKING_MESSAGE）：docs/13_matchmaking_requirements.md
  */
 
+import type { SeatReservation } from "@colyseus/sdk";
 import type { SampleTurnResolution } from "../engine/resolveSampleTurn";
 import type { EdgeId, NodeId, TrainId } from "../types/board";
 import type { CompanyId, GameState, TurnNumber, UnixTimeMs } from "../types/game";
@@ -57,7 +58,7 @@ export interface CommitTurnRejection {
 /** 待機用ルーム（相手検索）の登録名。待機用ルームは対戦ルームの枠を使わない。 */
 export const MATCHMAKING_ROOM = "matchmaking";
 
-/** 協力プレイの対戦ルームの登録名。マッチ成立時に確保したルームへ、各プレイヤーが「運行開始」で入室する。 */
+/** 協力プレイの対戦ルームの登録名。マッチ成立時に渡した席予約で、各プレイヤーが「運行開始」を押して入室する。 */
 export const COOP_GAME_ROOM = "coopGame";
 
 /**
@@ -119,27 +120,23 @@ export interface RoomsFullMessage {
   searchId: SearchId | null;
 }
 
-/** 確保済みの協力用対戦ルームへ入室するための情報。クライアントはこれをそのまま保持し、「運行開始」で使う。 */
-export interface CoopRoomEntry {
-  /** 確保済みのルーム（`client.joinById(roomId, options)` で入室する）。 */
-  roomId: string;
-  /** このプレイヤー用の一回限りの入室チケット。ルームは入室時にチケットと担当会社を照合する。 */
-  ticket: string;
-}
-
 /** `MATCHMAKING_MESSAGE.matchFound` の通知：マッチ成立（13 2章-3）。 */
 export interface MatchFoundMessage {
   searchId: SearchId;
   /** 本人の担当会社（もう一方のプレイヤーは相手の会社）。 */
   company: CompanyId;
-  /** 「運行開始」を押したときに入室する、確保済みのルーム（13 2章-4）。 */
-  entry: CoopRoomEntry;
-}
-
-/**
- * `COOP_GAME_ROOM` に `client.joinById(entry.roomId, options)` で入室するときのオプション。
- * 席の予約は一定時間（既定15秒）で失効するため使わず、「運行開始」を押すまで待てるようにチケットで照合する。
- */
-export interface CoopJoinOptions {
-  ticket: string;
+  /**
+   * 確保済みの協力用対戦ルームへの、このプレイヤー用の席予約（Colyseus 標準）。
+   * 「運行開始」を押したら、そのまま `client.consumeSeatReservation(entry)` に渡して入室する（13 2章-4）。
+   * 席予約の失効は、入室期限（entryEndsAt）まで有効になるようサーバー側で設定する。
+   */
+  entry: SeatReservation;
+  /**
+   * サーバーが決めた入室期限（サーバー時刻）。相手検索の期限（SearchAcceptedMessage.endsAt）とは別のもの。
+   * 期限までに両者が入室手続きに進まなければ、マッチは取り消される。
+   * クライアントの時計とはずれうるので、画面のカウントダウンには entryRemainingMs を使う。
+   */
+  entryEndsAt: UnixTimeMs;
+  /** 送信時点の、入室期限までの残り時間（ms）。受信時刻にこの値を足した時刻までをカウントダウンする。 */
+  entryRemainingMs: number;
 }
