@@ -1,9 +1,18 @@
 import { describe, expect, it } from "vitest";
+<<<<<<< HEAD:src/shared/engine/resolveSampleTurn.test.ts
 import type { DepotNode } from "../types/board";
 import type { GameState } from "../types/game";
 import { getTotalPassengers } from "../types/passenger";
 import type { Train } from "../types/train";
 import { NODE_IDS, STATION_IDS, TRAIN_IDS, createInitialSampleBoardState } from "../fixtures/sampleBoardState";
+=======
+import type { DepotNode, NodeId, TrainId } from "../../shared/types/board";
+import type { GameState } from "../../shared/types/game";
+import type { PassengerCounts } from "../../shared/types/passenger";
+import { getTotalPassengers } from "../../shared/types/passenger";
+import type { Train } from "../../shared/types/train";
+import { NODE_IDS, STATION_IDS, TRAIN_IDS, createInitialSampleBoardState } from "./sampleBoardState";
+>>>>>>> 919a194b74121af0baa0db2de96aeef26f3d9820:src/client/mocks/resolveSampleTurn.test.ts
 import { getExitOptions, getMoveOptions, resolveSampleTurn } from "./resolveSampleTurn";
 
 const NOW = 0;
@@ -106,16 +115,29 @@ describe("resolveSampleTurn", () => {
 
   describe("回収する色は停車したホームの路線で決まる（07 4章、TBD-09）", () => {
     /** 列車 trainId をブロック blockId に置いて停止させる。 */
+<<<<<<< HEAD:src/shared/engine/resolveSampleTurn.test.ts
     const stopAt = (s: GameState, trainId: string, blockId: string) => {
       s.trains[trainId]!.placement = { where: "block", blockId };
       s.trains[trainId]!.control = { motion: "stop", selectedEdgeId: null };
     };
     /** 列車 trainId をブロック blockId に置いて停止させ、1ターン解決した結果を返す。 */
     const collectAt = (s: GameState, trainId: string, blockId: string) => {
+=======
+    const stopAt = (s: GameState, trainId: TrainId, blockId: NodeId) => {
+      s.trains[trainId]!.placement = { where: "block", blockId };
+      s.trains[trainId]!.control = { motion: "stop", selectedEdgeId: null };
+    };
+    /** ウィスターブルヒースの待機乗客を waiting にし、列車 trainId を blockId で停止させて1ターン解決する。 */
+    const collectAt = (waiting: PassengerCounts, trainId: TrainId, blockId: NodeId, setup?: (s: GameState) => void) => {
+      const s = createInitialSampleBoardState();
+      s.board.stations[STATION_IDS.wisterbullHeath]!.waiting = waiting;
+      setup?.(s);
+>>>>>>> 919a194b74121af0baa0db2de96aeef26f3d9820:src/client/mocks/resolveSampleTurn.test.ts
       stopAt(s, trainId, blockId);
       return resolveSampleTurn(s, undefined, NOW);
     };
 
+<<<<<<< HEAD:src/shared/engine/resolveSampleTurn.test.ts
     it("緑線のホームでは青の客を回収せず、駅に残す", () => {
       const s = createInitialSampleBoardState();
       s.board.stations[STATION_IDS.wisterbullHeath]!.waiting = { green: 1, blue: 1, yellow: 0 };
@@ -128,25 +150,50 @@ describe("resolveSampleTurn", () => {
       const s = createInitialSampleBoardState();
       s.board.stations[STATION_IDS.wisterbullHeath]!.waiting = { green: 1, blue: 1, yellow: 1 };
       const { state, log } = collectAt(s, TRAIN_IDS.atStation, NODE_IDS.wisterBlue);
+=======
+    it("緑線のホームでは緑だけを回収し、青の客は回収直後の駅に残る（青の山札も引かない）", () => {
+      const { state, log, stages } = collectAt({ green: 1, blue: 1, yellow: 0 }, TRAIN_IDS.atStation, NODE_IDS.wisterGreen);
+      expect(log.collections.map((c) => c.collected)).toEqual([{ green: 1, blue: 0, yellow: 0 }]);
+      expect(stages.afterCollect.board.stations[STATION_IDS.wisterbullHeath]?.waiting).toEqual({
+        green: 0,
+        blue: 1,
+        yellow: 0,
+      });
+      expect(state.decks.A.blue.discardPile).toHaveLength(0);
+    });
+
+    it("A社の駅では、B社へ向かう青線のホームで黄色を回収する", () => {
+      const { state, log } = collectAt({ green: 1, blue: 1, yellow: 1 }, TRAIN_IDS.atStation, NODE_IDS.wisterBlue);
+>>>>>>> 919a194b74121af0baa0db2de96aeef26f3d9820:src/client/mocks/resolveSampleTurn.test.ts
       expect(log.collections.map((c) => c.collected)).toEqual([{ green: 0, blue: 1, yellow: 1 }]);
       const t2 = state.trains[TRAIN_IDS.atStation];
       expect(t2?.kind === "local" && t2.yellowPassengers).toBe(1);
     });
 
     it("A社の駅では、緑線のホームで黄色を回収しない", () => {
+<<<<<<< HEAD:src/shared/engine/resolveSampleTurn.test.ts
       const s = createInitialSampleBoardState();
       s.board.stations[STATION_IDS.wisterbullHeath]!.waiting = { green: 0, blue: 0, yellow: 1 };
       const { state, log } = collectAt(s, TRAIN_IDS.atStation, NODE_IDS.wisterGreen);
+=======
+      const { state, log } = collectAt({ green: 0, blue: 0, yellow: 1 }, TRAIN_IDS.atStation, NODE_IDS.wisterGreen);
+>>>>>>> 919a194b74121af0baa0db2de96aeef26f3d9820:src/client/mocks/resolveSampleTurn.test.ts
       expect(log.collections).toEqual([]);
       const t2 = state.trains[TRAIN_IDS.atStation];
       expect(t2?.kind === "local" && t2.yellowPassengers).toBe(0);
     });
 
     it("同じ駅の緑線と青線の列車は、それぞれ自分の路線の色を回収する", () => {
+<<<<<<< HEAD:src/shared/engine/resolveSampleTurn.test.ts
       const s = createInitialSampleBoardState();
       s.board.stations[STATION_IDS.wisterbullHeath]!.waiting = { green: 1, blue: 1, yellow: 0 };
       stopAt(s, TRAIN_IDS.running, NODE_IDS.wisterBlue);
       const { log } = collectAt(s, TRAIN_IDS.atStation, NODE_IDS.wisterGreen);
+=======
+      const { log } = collectAt({ green: 1, blue: 1, yellow: 0 }, TRAIN_IDS.atStation, NODE_IDS.wisterGreen, (s) =>
+        stopAt(s, TRAIN_IDS.running, NODE_IDS.wisterBlue),
+      );
+>>>>>>> 919a194b74121af0baa0db2de96aeef26f3d9820:src/client/mocks/resolveSampleTurn.test.ts
       const byTrain = Object.fromEntries(log.collections.map((c) => [c.trainId, c.collected]));
       expect(byTrain).toEqual({
         [TRAIN_IDS.atStation]: { green: 1, blue: 0, yellow: 0 },
