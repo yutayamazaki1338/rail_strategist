@@ -33,10 +33,10 @@ export function App() {
   const startCoop = (handoff: CoopRoomHandoff) => {
     // onStart の中で引き取らないと、マッチング画面を離れるときに接続が閉じられる
     const session = handoff.takeOver({
-      // 通知は入室したルームの接続ごとに届くので、現在のセッションかだけを見る。
+      // 現在のセッション宛て（保持中の接続で、同じルームの通知）の場合だけ扱う。
       // 引き取る前に届いた通知も、引き渡しは非同期なので coopSessionRef の登録後に届く
-      onEntryExpired: () => {
-        if (coopSessionRef.current !== session) return;
+      onEntryExpired: (message) => {
+        if (coopSessionRef.current !== session || message.roomId !== session.roomId) return;
         coopSessionRef.current = null;
         void session.leave();
         setScreen({ name: "coopExpired" });
@@ -71,7 +71,7 @@ export function App() {
           key={mode}
           mode={mode}
           initialState={initialState}
-          resolveTurn={screen.mode === "solo" ? screen.session.commitTurn : undefined}
+          resolveTurn={mode === "solo" ? session.commitTurn : undefined}
           onExit={exit}
         />
       );
