@@ -160,7 +160,9 @@ export const MATCH_ENTRY_MESSAGE = {
 
 /**
  * `MATCH_ENTRY_MESSAGE.entryExpired` の通知：入室期限（MatchFoundMessage.entryEndsAt）切れでマッチを取り消した。
- * 受け取った画面は「入室期限が切れました」と「タイトルへ戻る」を表示する。
+ * 受け取った画面は次を表示し、どちらにも「タイトルへ戻る」を出す（13 2章-5）。
+ * - 未入室の人：本人の入室期限切れとして「入室期限が切れました」
+ * - 入室済みの人：相手のタイムアウトによるマッチ終了として「相手がタイムアウトしたため、マッチは終了しました」
  */
 export interface EntryExpiredMessage {
   /**
