@@ -4,9 +4,10 @@
  * 今回は検索開始の受付だけを扱う。
  * - `MATCHMAKING_MESSAGE.startSearch` を受け付ける。全体に空きがなければ `roomsFull`（searchId: null）を返す。
  * - 空きがあれば、サーバーで検索IDと待機期限（{@link MATCH_WAIT_LIMIT_MS}）を決めて、申込者に `searchAccepted` を返す。
- *   同じ接続から重ねて要求されても、登録済みの検索をそのまま通知し直すだけで、二重登録も期限の延長もしない。
+ *   同じ接続から重ねて要求されても、二重登録も期限の延長もしない。
  * - 待機用ルームは対戦ルームの枠を使わない。検索受付の時点でも協力プレイ用ルームの枠は確保しない（空きの確認だけ）。
- * - 待機中に接続が切れたら、その接続の検索を待機対象から外す。
+ * - 待機中の検索はこのルームが持つ。検索中のプレイヤーは全員が同じ待機用ルームに入る前提とする
+ *   （maxClients は既定の上限なし。複数の待機用ルームやプロセスに分かれると、組み合わせの相手が見えなくなる）。
  *
  * サーバーへの登録（gameServer.ts）、キャンセル、2人の組み合わせ、席予約の発行、60秒満了時の Bot への切り替えは後続。
  */
@@ -38,11 +39,6 @@ export abstract class MatchmakingRoom extends Room {
     [MATCHMAKING_MESSAGE.startSearch]: (client: Client) => this.startSearch(client),
   };
 
-  /** 現在時刻。派生クラスで差し替えられる（確認用）。 */
-  protected now(): UnixTimeMs {
-    return Date.now();
-  }
-
   private startSearch(client: Client) {
     const existing = this.searches.get(client.sessionId);
     if (existing) {
@@ -51,12 +47,12 @@ export abstract class MatchmakingRoom extends Room {
       return;
     }
     if (!this.hasVacancy()) {
-      console.log(`[MatchmakingRoom ${this.roomId}] 満室のため検索を受け付けない ${client.sessionId}`);
+      // 満室の申込みは登録しないので、連続で送られてもログを増やさない
       const full: RoomsFullMessage = { searchId: null };
       client.send(MATCHMAKING_MESSAGE.roomsFull, full);
       return;
     }
-    const search: WaitingSearch = { searchId: crypto.randomUUID(), endsAt: this.now() + MATCH_WAIT_LIMIT_MS };
+    const search: WaitingSearch = { searchId: crypto.randomUUID(), endsAt: Date.now() + MATCH_WAIT_LIMIT_MS };
     this.searches.set(client.sessionId, search);
     console.log(`[MatchmakingRoom ${this.roomId}] 検索受付 ${client.sessionId}（${search.searchId}）`);
     this.sendAccepted(client, search);
@@ -77,7 +73,7 @@ export abstract class MatchmakingRoom extends Room {
     const message: SearchAcceptedMessage = {
       searchId: search.searchId,
       endsAt: search.endsAt,
-      remainingMs: Math.max(0, search.endsAt - this.now()),
+      remainingMs: Math.max(0, search.endsAt - Date.now()),
     };
     client.send(MATCHMAKING_MESSAGE.searchAccepted, message);
   }
