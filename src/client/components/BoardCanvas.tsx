@@ -1,23 +1,24 @@
 /**
- * 運行画面のモック（docs/08_operation_screen.md）。
+ * 運行画面（docs/08_operation_screen.md）。
  *
- * sampleBoardState.ts の A社チュートリアル盤面を描画し、次を確認する。
+ * 渡された初期状態（ソロはルームから受け取った盤面、協力プレイはモック）を描画し、次を確認する。
  * - 列車本体のクリックで「進行先1 → 停止 → 進行先2 → 進行先1」と指示を切り替える（08 2章）
  * - 車両基地の「出庫」ボタンで「予約なし → 出庫先1 → 出庫先2 → 予約なし」と予約を切り替える（08 3章）
  * - 「次のターンへ進む」で操作を終え、4ステップの解決演出を見て次ターンへ進む（08 4章）
- * 時間制限・ターン巻き戻し・要請の送信・サーバ通信・秘匿フィルタリングは扱わない（08 5章）。
+ * ソロはサーバーの GameRoom に1ターンの解決を依頼し、返った結果を表示する（docs/12）。
+ * 時間制限・ターン巻き戻し・要請の送信・秘匿フィルタリングは扱わない（08 5章）。
  *
  * 描画の重ね順（下から）：駅（ホーム・看板・待機スロット）→ 線路 → ブロック・拠点 → 進行先の矢印 → 列車
  * 移動の可否・候補は有向エッジのみで判定し、座標は描画にだけ使う。
- * ターン進行は useBoardTurn.ts が持ち、1ターンの解決は resolveSampleTurn.ts（画面確認用の簡易版）で行う。
+ * ターン進行（サーバーへの解決依頼を含む）は useBoardTurn.ts が持つ。
  */
 
 import { useMemo, useState } from "react";
+import { getIntendedEdge, getMoveOptions, getTrainOnBlock } from "../../shared/engine/resolveSampleTurn";
 import type { TrainId } from "../../shared/types/board";
 import { isFacility } from "../../shared/types/board";
-import type { CompanyId } from "../../shared/types/game";
+import type { CompanyId, GameState } from "../../shared/types/game";
 import { isPlayerControllable } from "../../shared/types/train";
-import { getIntendedEdge, getMoveOptions, getTrainOnBlock } from "../mocks/resolveSampleTurn";
 import { computeWarnings } from "./boardOrders";
 import { computeBoardLayout } from "./boardLayout";
 import { BlockShape, FacilityShape } from "./BoardNodes";
@@ -29,38 +30,45 @@ import { StepBar, TopBar } from "./BoardTopBar";
 import { TrainToken } from "./BoardTrains";
 import { AFTER_PENALTY } from "./resolutionFx";
 import type { BoardMode } from "./screenPhase";
+import type { ResolveTurn } from "./useBoardTurn";
 import { useBoardTurn } from "./useBoardTurn";
 import "./BoardCanvas.css";
 
 export type { BoardMode } from "./screenPhase";
 
-// ターン進行（状態・操作・解決演出のタイマー） → useBoardTurn.ts
-
-// Layer 1：駅 → BoardStations.tsx
-
-// Layer 2：線路 → BoardRails.tsx
-
-// Layer 3：ブロック・拠点 → BoardNodes.tsx
-
-// Layer 4：進行先の矢印 → BoardRouteArrows.tsx
-
-// Layer 5：列車 → BoardTrains.tsx
-
-// 上部バー・解決ステップ → BoardTopBar.tsx
-
-// 右側パネル → BoardSidePanel.tsx
-
-// ---------------------------------------------------------------------------
-// 本体
-// ---------------------------------------------------------------------------
-
 const PLAYER: CompanyId = "A";
 
-export function BoardCanvas({ mode = "solo", onExit }: { mode?: BoardMode; onExit?: () => void }) {
-  const { state, display, phase, busy, fx, pendingMessages, log, cycleTrain, cycleExit, next, ready, reset } = useBoardTurn(
-    mode,
-    PLAYER,
-  );
+export function BoardCanvas({
+  mode = "solo",
+  initialState,
+  resolveTurn,
+  onExit,
+}: {
+  mode?: BoardMode;
+  /** 初期状態（ソロはサーバーから受け取ったもの、協力プレイはモック）。「最初からやり直す」もこの状態に戻す。 */
+  initialState: GameState;
+  /**
+   * 操作を確定して1ターン解決する（ソロはサーバーの GameRoom）。省略するとローカルのモックで解決する。
+   * 渡されたときは、確定状態がサーバー側にあるため「最初からやり直す」は出さない。
+   */
+  resolveTurn?: ResolveTurn;
+  onExit?: () => void;
+}) {
+  const {
+    state,
+    display,
+    phase,
+    busy,
+    fx,
+    pendingMessages,
+    log,
+    commitError,
+    cycleTrain,
+    cycleExit,
+    next,
+    ready,
+    reset,
+  } = useBoardTurn(mode, PLAYER, { initialState, resolveTurn });
   const [hoveredTrainId, setHoveredTrainId] = useState<TrainId | null>(null);
 
   const { board } = display;
@@ -198,6 +206,7 @@ export function BoardCanvas({ mode = "solo", onExit }: { mode?: BoardMode; onExi
           requests={state.requests[PLAYER]}
           turn={state.turnState.turn}
           warnings={warnings}
+          commitError={commitError}
           log={log}
           onReady={ready}
           onNext={handleNext}

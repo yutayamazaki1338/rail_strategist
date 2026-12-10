@@ -1,0 +1,17 @@
+# ホスト（Windows）の依存やビルド結果は持ち込まず、イメージ内で作り直す
+node_modules
+dist
+coverage
+*.log
+.env
+
+# イメージに不要なもの
+.git
+.gitignore
+docs
+README.md
+LICENSE
+test.txt
+Dockerfile
+.dockerignore
+compose.yaml

@@ -6,7 +6,7 @@
 import type { EdgeId } from "../../shared/types/board";
 import { isFacility } from "../../shared/types/board";
 import type { GameState } from "../../shared/types/game";
-import { getIntendedEdge, getReservedExitEdge } from "../mocks/resolveSampleTurn";
+import { getIntendedEdge, getReservedExitEdge } from "../../shared/engine/resolveSampleTurn";
 import type { BoardLayout } from "./boardLayout";
 import { edgePath } from "./boardLayout";
 

@@ -11,7 +11,6 @@
  * - 積み込み基地からの自動出庫・貨物列車の発生（TBD-02）：未実装
  * - 目的地へ到着した貨物列車（TBD-02）：盤面から外す
  * - 王宮列車の経路（TBD-14）：既定の移動先を使う。車両基地へ入庫したら盤面から外す
- * - 山札が空のとき：捨て札をそのまま（シャッフルせず）山に戻す
  * - 減点値（TBD-03）：プリセットがないため SAMPLE_PENALTY_VALUES（すべて1点）を使う
  *
  * 入力の状態は変更せず、新しい状態を返す。
@@ -25,7 +24,7 @@ import type {
   FacilityNode,
   NodeId,
   TrainId,
-} from "../../shared/types/board";
+} from "../types/board";
 import {
   canEnterFacility,
   canExitFacility,
@@ -35,7 +34,7 @@ import {
   isBlock,
   isExitReservable,
   isFacility,
-} from "../../shared/types/board";
+} from "../types/board";
 import type {
   CompanyId,
   GameState,
@@ -46,18 +45,18 @@ import type {
   PerCompany,
   TurnLogRecord,
   UnixTimeMs,
-} from "../../shared/types/game";
+} from "../types/game";
 import {
   COMPANY_IDS,
   applyPenaltyEvent,
   createEmptyPenaltyCounts,
-} from "../../shared/types/game";
+} from "../types/game";
 import type {
   DrawRequest,
   PassengerCollection,
   PassengerSpawnResult,
   YellowHandover,
-} from "../../shared/types/passenger";
+} from "../types/passenger";
 import {
   DEFAULT_NORMAL_DRAWS_PER_TURN,
   createCollectionDrawRequests,
@@ -65,9 +64,10 @@ import {
   createHandoverDrawRequest,
   getCollectableColors,
   getTotalPassengers,
-} from "../../shared/types/passenger";
-import type { Train } from "../../shared/types/train";
-import { createDefaultControl, createStoredControl } from "../../shared/types/train";
+} from "../types/passenger";
+import type { Train } from "../types/train";
+import { createDefaultControl, createStoredControl } from "../types/train";
+import { shuffle } from "./random";
 
 /** 画面確認用の仮の減点値（すべて1点。本来は難易度プリセットから読み込む）。 */
 export const SAMPLE_PENALTY_VALUES: PenaltyValues = {
@@ -423,8 +423,11 @@ export function resolveSampleTurn(
     const deck = state.decks[request.company][request.deck];
     for (let i = 0; i < request.cards; i++) {
       if (deck.drawPile.length === 0) {
-        deck.drawPile = deck.discardPile;
+        // 山札が空になったら、捨て札をシャッフルして作り直す（07 2.1章）
+        const reshuffled = shuffle(deck.discardPile, state.rngState);
+        deck.drawPile = reshuffled.items;
         deck.discardPile = [];
+        state.rngState = reshuffled.state;
       }
       const card = deck.drawPile.shift();
       if (!card) break;

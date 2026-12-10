@@ -5,7 +5,7 @@
 
 import type { BlockNode, Board, FacilityNode } from "../../shared/types/board";
 import { getFacilityTrainCount, getNextExitTrainId, isExitReservable } from "../../shared/types/board";
-import { getNodeDisplayName, getReservedExitEdge } from "../mocks/resolveSampleTurn";
+import { getNodeDisplayName, getReservedExitEdge } from "../../shared/engine/resolveSampleTurn";
 import type { NodeLayout } from "./boardLayout";
 
 export function BlockShape({ block, node, occupied }: { block: BlockNode; node: NodeLayout; occupied: boolean }) {

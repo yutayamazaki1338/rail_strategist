@@ -6,8 +6,8 @@
 import type { CompanyId, GameState } from "../../shared/types/game";
 import type { DeckKind } from "../../shared/types/passenger";
 import { DECK_KINDS } from "../../shared/types/passenger";
-import type { ResolutionStep, SampleMessage } from "../mocks/resolveSampleTurn";
-import { RESOLUTION_STEPS } from "../mocks/resolveSampleTurn";
+import type { ResolutionStep, SampleMessage } from "../../shared/engine/resolveSampleTurn";
+import { RESOLUTION_STEPS } from "../../shared/engine/resolveSampleTurn";
 import type { ResolutionFx } from "./resolutionFx";
 import { STEP_LABEL } from "./resolutionFx";
 import type { ScreenPhase } from "./screenPhase";

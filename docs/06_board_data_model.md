@@ -10,8 +10,8 @@
 - `src/shared/types/train.ts`：列車データ構造
 - `src/shared/types/passenger.ts`：乗客・山札のデータ構造
 - `src/shared/types/game.ts`：ゲーム状態（`GameState`）・ターン・減点
-- `src/client/mocks/sampleBoardState.ts`：モックデータ
-- `src/client/mocks/resolveSampleTurn.ts`：有向エッジによる移動候補の判定と、1ターンの簡易解決（画面確認用）
+- `src/shared/fixtures/sampleBoardState.ts`：ソロと画面モックで共有する検証用盤面
+- `src/shared/engine/resolveSampleTurn.ts`：有向エッジによる移動候補の判定と、1ターンの簡易解決（画面確認用）
 
 2D描画（`src/client/components/`。各ファイルの担当は `03_file_structure.md` の「運行画面の構成」を参照）
 

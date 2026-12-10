@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
-import type { DepotNode, NodeId, TrainId } from "../../shared/types/board";
-import type { GameState } from "../../shared/types/game";
-import type { PassengerCounts } from "../../shared/types/passenger";
-import { getTotalPassengers } from "../../shared/types/passenger";
-import type { Train } from "../../shared/types/train";
-import { NODE_IDS, STATION_IDS, TRAIN_IDS, createInitialSampleBoardState } from "./sampleBoardState";
+import type { DepotNode, NodeId, TrainId } from "../types/board";
+import type { GameState } from "../types/game";
+import type { PassengerCounts } from "../types/passenger";
+import { getTotalPassengers } from "../types/passenger";
+import type { Train } from "../types/train";
+import { NODE_IDS, STATION_IDS, TRAIN_IDS, createInitialSampleBoardState } from "../fixtures/sampleBoardState";
 import { getExitOptions, getMoveOptions, resolveSampleTurn } from "./resolveSampleTurn";
 
 const NOW = 0;
@@ -22,6 +22,35 @@ describe("sampleBoardState", () => {
       expect(s.trains[id]?.control.motion).toBe("go");
     }
     expect(s.trains[TRAIN_IDS.inDepot]?.control).toEqual({ motion: "stop", selectedEdgeId: null });
+  });
+});
+
+describe("山札の作り直し（07 2.1章）", () => {
+  it("山札が空になったら、捨て札をシャッフルして作り直し、乱数の状態を進める", () => {
+    const s = createInitialSampleBoardState(NOW);
+    s.rngState = 99;
+    const normal = s.decks.A.normal;
+    normal.discardPile = normal.drawPile;
+    normal.drawPile = [];
+    const before = normal.discardPile.map((c) => c.id);
+
+    const { state } = resolveSampleTurn(s, undefined, NOW);
+    const after = state.decks.A.normal;
+    // 2枚引いたあとの残り＋捨て札で、全カードがそろっている
+    const all = [...after.drawPile, ...after.discardPile].map((c) => c.id).sort();
+    expect(all).toEqual([...before].sort());
+    expect(after.discardPile).toHaveLength(2);
+    // 捨て札の並びのまま戻すのではなく、混ぜ直している
+    expect([...after.discardPile, ...after.drawPile].map((c) => c.id)).not.toEqual(before);
+    expect(state.rngState).not.toBe(99);
+  });
+
+  it("同じ状態からは同じ結果になる（サーバーの解決結果をテストで再現できる）", () => {
+    const s = createInitialSampleBoardState(NOW);
+    s.rngState = 5;
+    s.decks.A.normal.discardPile = s.decks.A.normal.drawPile;
+    s.decks.A.normal.drawPile = [];
+    expect(resolveSampleTurn(s, undefined, NOW)).toEqual(resolveSampleTurn(s, undefined, NOW));
   });
 });
 
