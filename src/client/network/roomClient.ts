@@ -1,10 +1,10 @@
 /**
  * Colyseus 接続ラッパー（docs/03_file_structure.md、docs/12_solo_integration_design.md）。
  * 画面からは入室・初期状態の受信・操作確定・退出だけを使い、SDK の詳細を隠す。
- * 協力プレイの待機用ルーム（docs/13）も同様に包む。
+ * 協力プレイの待機用ルーム（docs/13）と、マッチ後の協力プレイ用ルームへの入室も同様に包む。
  */
 
-import { Client } from "@colyseus/sdk";
+import { Client, ErrorCode, ServerError } from "@colyseus/sdk";
 import { collectTurnActions, getSoloPlayerCompany } from "../../shared/engine/turnActions";
 import type {
   CancelSearchRequest,
@@ -120,4 +120,36 @@ export async function joinMatchmakingRoom(
       return room.leave();
     },
   };
+}
+
+/** 席予約が失効していて入室できなかった（入室期限切れ・取り下げ済み・使用済み）。画面は instanceof でほかの通信エラーと区別する。 */
+export class SeatReservationExpiredError extends Error {
+  override readonly name = "SeatReservationExpiredError";
+}
+
+/** 入室中の協力プレイ用ルーム。 */
+export interface CoopRoomSession {
+  roomId: string;
+  leave(): Promise<unknown>;
+}
+
+/**
+ * マッチ成立で受け取った席予約で、協力プレイ用ルーム（人同士・Bot 相手）に入室する。
+ * 席予約が失効していたら SeatReservationExpiredError、それ以外の失敗は画面に出せるメッセージの Error で reject する。
+ * 待機用接続（joinMatchmakingRoom）は閉じない。閉じるタイミングは呼び出し元が決める。
+ */
+export async function joinCoopRoom(
+  entry: MatchFoundMessage["entry"],
+  url: string = serverUrl(),
+): Promise<CoopRoomSession> {
+  try {
+    const room = await new Client(url).consumeSeatReservation(entry);
+    return { roomId: room.roomId, leave: () => room.leave() };
+  } catch (error) {
+    // 失効・ルーム破棄済み・使用済みの席予約は、どれもサーバーが MATCHMAKE_EXPIRED で拒否する
+    if (error instanceof ServerError && error.code === ErrorCode.MATCHMAKE_EXPIRED) {
+      throw new SeatReservationExpiredError("席の予約が無効になったため、入室できませんでした", { cause: error });
+    }
+    throw toDisplayError(error);
+  }
 }
