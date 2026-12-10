@@ -7,11 +7,14 @@
 import { Client } from "@colyseus/sdk";
 import { collectTurnActions, getSoloPlayerCompany } from "../../shared/engine/turnActions";
 import type {
+  CancelSearchRequest,
   CommitTurnRejection,
   InitialStateMessage,
   MatchFoundMessage,
   RoomsFullMessage,
   SearchAcceptedMessage,
+  SearchCancelledMessage,
+  SearchId,
   TurnActions,
   TurnResolvedMessage,
 } from "../../shared/messages/protocol";
@@ -74,6 +77,8 @@ export interface MatchmakingHandlers {
   onMatchFound(message: MatchFoundMessage): void;
   /** 対戦ルームに空きがない（検索開始時は searchId: null）。 */
   onRoomsFull(message: RoomsFullMessage): void;
+  /** 検索の取消が完了した（Bot 案内中なら案内も取り下げられた）。任意。 */
+  onSearchCancelled?(message: SearchCancelledMessage): void;
   /** leave() を呼んでいないのに待機接続が切れた（サーバー停止・回線断など）。任意。 */
   onDisconnected?(code: number): void;
 }
@@ -82,6 +87,8 @@ export interface MatchmakingHandlers {
 export interface MatchmakingSession {
   /** 相手検索を始める。 */
   startSearch(): void;
+  /** 検索を取り消す（Bot 案内中も可）。送るだけなので、取消通知を待たずに leave() してよい。 */
+  cancelSearch(searchId: SearchId): void;
   /** 待機接続を終える。 */
   leave(): Promise<unknown>;
 }
@@ -98,6 +105,7 @@ export async function joinMatchmakingRoom(
   room.onMessage<SearchAcceptedMessage>(MATCHMAKING_MESSAGE.searchAccepted, (m) => handlers.onSearchAccepted(m));
   room.onMessage<MatchFoundMessage>(MATCHMAKING_MESSAGE.matchFound, (m) => handlers.onMatchFound(m));
   room.onMessage<RoomsFullMessage>(MATCHMAKING_MESSAGE.roomsFull, (m) => handlers.onRoomsFull(m));
+  room.onMessage<SearchCancelledMessage>(MATCHMAKING_MESSAGE.searchCancelled, (m) => handlers.onSearchCancelled?.(m));
 
   // 自分の leave() かを自前で記録する。サーバー停止時の切断も既定では CONSENTED（4000）で届くため、close code では区別できない
   let leaving = false;
@@ -106,6 +114,7 @@ export async function joinMatchmakingRoom(
   });
   return {
     startSearch: () => room.send(MATCHMAKING_MESSAGE.startSearch),
+    cancelSearch: (searchId) => room.send(MATCHMAKING_MESSAGE.cancelSearch, { searchId } satisfies CancelSearchRequest),
     leave: () => {
       leaving = true;
       return room.leave();
