@@ -10,7 +10,8 @@
  * - 入室期限（MatchFoundMessage.entryEndsAt）の判定は {@link CoopGameRoom.checkEntryDeadline} で行う。
  *   継続に必要な人間の人数は {@link CoopGameRoom.requiredHumans}。
  *
- * Bot 相手のルームの登録、Ready・操作確定・ターン解決は後続。
+ * Bot 相手のルーム（COOP_BOT_GAME_ROOM）は gameServer.ts の派生クラスで登録する（slotKind "bot"・requiredHumans 1）。
+ * Ready・操作確定・ターン解決は後続。
  */
 
 import { type Client, ErrorCode, Room, ServerError } from "@colyseus/core";
@@ -58,7 +59,7 @@ export abstract class CoopGameRoom extends Room {
   /** このサーバーの対戦ルームで共有する枠管理（gameServer.ts の派生クラスが渡す）。 */
   protected abstract readonly roomCapacity: RoomCapacity;
 
-  /** 確保する枠の種類（2人で1室分）。Bot 相手のルームは派生クラスで "bot" にする（後続）。 */
+  /** 確保する枠の種類（1室分）。Bot 相手のルームは派生クラスで "bot" にする。 */
   protected readonly slotKind: RoomSlotKind = "standard";
 
   /**

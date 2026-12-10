@@ -372,11 +372,11 @@ export abstract class MatchmakingRoom extends Room {
     const search = this.endSearch(sessionId);
     if (search?.state !== "botOffered" || !search.botRoomId || !search.botSeatSessionId) return;
     const roomId = search.botRoomId;
-    const close = matchMaker.getLocalRoomById(roomId)?.hasReservedSeat(search.botSeatSessionId) ?? false;
+    const room = matchMaker.getLocalRoomById(roomId);
+    const close = room?.hasReservedSeat(search.botSeatSessionId) ?? false;
     if (close) void this.disposeRoom(roomId);
-    console.log(
-      `[MatchmakingRoom ${this.roomId}] Bot 案内を取り下げ ${sessionId}（${search.searchId}）→ ルーム ${roomId} ${close ? "を閉じる" : "は入室手続き済みのため残す"}`,
-    );
+    const outcome = !room ? "はすでに破棄済み" : close ? "を閉じる" : "は入室手続き済みのため残す";
+    console.log(`[MatchmakingRoom ${this.roomId}] Bot 案内を取り下げ ${sessionId}（${search.searchId}）→ ルーム ${roomId} ${outcome}`);
   }
 
   /**

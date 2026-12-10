@@ -9,6 +9,7 @@ import { collectTurnActions, getSoloPlayerCompany } from "../../shared/engine/tu
 import type {
   CancelSearchRequest,
   CommitTurnRejection,
+  EntryExpiredMessage,
   InitialStateMessage,
   MatchFoundMessage,
   RoomsFullMessage,
@@ -18,7 +19,13 @@ import type {
   TurnActions,
   TurnResolvedMessage,
 } from "../../shared/messages/protocol";
-import { GAME_ROOM, MATCHMAKING_MESSAGE, MATCHMAKING_ROOM, MESSAGE } from "../../shared/messages/protocol";
+import {
+  GAME_ROOM,
+  MATCH_ENTRY_MESSAGE,
+  MATCHMAKING_MESSAGE,
+  MATCHMAKING_ROOM,
+  MESSAGE,
+} from "../../shared/messages/protocol";
 import type { GameState } from "../../shared/types/game";
 
 /** 入室中の対戦。退出には leave を呼ぶ。 */
@@ -79,6 +86,8 @@ export interface MatchmakingHandlers {
   onRoomsFull(message: RoomsFullMessage): void;
   /** 検索の取消が完了した（Bot 案内中なら案内も取り下げられた）。任意。 */
   onSearchCancelled?(message: SearchCancelledMessage): void;
+  /** マッチ後、入室しないまま入室期限が切れた（roomId の照合は呼び出し元が行う）。任意。 */
+  onEntryExpired?(message: EntryExpiredMessage): void;
   /** leave() を呼んでいないのに待機接続が切れた（サーバー停止・回線断など）。任意。 */
   onDisconnected?(code: number): void;
 }
@@ -106,6 +115,7 @@ export async function joinMatchmakingRoom(
   room.onMessage<MatchFoundMessage>(MATCHMAKING_MESSAGE.matchFound, (m) => handlers.onMatchFound(m));
   room.onMessage<RoomsFullMessage>(MATCHMAKING_MESSAGE.roomsFull, (m) => handlers.onRoomsFull(m));
   room.onMessage<SearchCancelledMessage>(MATCHMAKING_MESSAGE.searchCancelled, (m) => handlers.onSearchCancelled?.(m));
+  room.onMessage<EntryExpiredMessage>(MATCH_ENTRY_MESSAGE.entryExpired, (m) => handlers.onEntryExpired?.(m));
 
   // 自分の leave() かを自前で記録する。サーバー停止時の切断も既定では CONSENTED（4000）で届くため、close code では区別できない
   let leaving = false;
@@ -133,17 +143,26 @@ export interface CoopRoomSession {
   leave(): Promise<unknown>;
 }
 
+/** 協力プレイ用ルームからの通知を受け取る処理（画面が渡す）。 */
+export interface CoopRoomHandlers {
+  /** 入室後、相手がそろわないまま入室期限が切れた（ルームはこのあとサーバーが閉じる）。任意。 */
+  onEntryExpired?(message: EntryExpiredMessage): void;
+}
+
 /**
  * マッチ成立で受け取った席予約で、協力プレイ用ルーム（人同士・Bot 相手）に入室する。
+ * 通知の受信処理は、入室直後・セッションを返す前に登録する。
  * 席予約が失効していたら SeatReservationExpiredError、それ以外の失敗は画面に出せるメッセージの Error で reject する。
  * 待機用接続（joinMatchmakingRoom）は閉じない。閉じるタイミングは呼び出し元が決める。
  */
 export async function joinCoopRoom(
   entry: MatchFoundMessage["entry"],
+  handlers: CoopRoomHandlers = {},
   url: string = serverUrl(),
 ): Promise<CoopRoomSession> {
   try {
     const room = await new Client(url).consumeSeatReservation(entry);
+    room.onMessage<EntryExpiredMessage>(MATCH_ENTRY_MESSAGE.entryExpired, (m) => handlers.onEntryExpired?.(m));
     return { roomId: room.roomId, leave: () => room.leave() };
   } catch (error) {
     // 失効・ルーム破棄済み・使用済みの席予約は、どれもサーバーが MATCHMAKE_EXPIRED で拒否する
