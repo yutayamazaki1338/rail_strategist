@@ -1,19 +1,27 @@
 /**
  * 協力プレイの待機用ルーム（相手検索。docs/13_matchmaking_requirements.md 2章・4章、docs/03 工程2）。
  *
- * 今回は検索開始の受付だけを扱う。
+ * 検索開始の受付とキャンセルを扱う。
  * - `MATCHMAKING_MESSAGE.startSearch` を受け付ける。全体に空きがなければ `roomsFull`（searchId: null）を返す。
  * - 空きがあれば、サーバーで検索IDと待機期限（{@link MATCH_WAIT_LIMIT_MS}）を決めて、申込者に `searchAccepted` を返す。
  *   同じ接続から重ねて要求されても、二重登録も期限の延長もしない。
+ * - `MATCHMAKING_MESSAGE.cancelSearch` は、送信者の現在の検索と searchId が一致したときだけ取り消し、
+ *   `searchCancelled` を返す（13 2章-2）。取消後の startSearch は、新しい検索IDと期限で受け付ける。
  * - 待機用ルームは対戦ルームの枠を使わない。検索受付の時点でも協力プレイ用ルームの枠は確保しない（空きの確認だけ）。
  * - 待機中の検索はこのルームが持つ。検索中のプレイヤーは全員が同じ待機用ルームに入る前提とする
  *   （maxClients は既定の上限なし。複数の待機用ルームやプロセスに分かれると、組み合わせの相手が見えなくなる）。
  *
- * サーバーへの登録（gameServer.ts）、キャンセル、2人の組み合わせ、席予約の発行、60秒満了時の Bot への切り替えは後続。
+ * 2人の組み合わせ、席予約の発行、60秒満了時の Bot への切り替えは後続。
  */
 
 import { type Client, Room } from "@colyseus/core";
-import type { RoomsFullMessage, SearchAcceptedMessage, SearchId } from "../../shared/messages/protocol";
+import type {
+  CancelSearchRequest,
+  RoomsFullMessage,
+  SearchAcceptedMessage,
+  SearchCancelledMessage,
+  SearchId,
+} from "../../shared/messages/protocol";
 import { MATCHMAKING_MESSAGE } from "../../shared/messages/protocol";
 import type { UnixTimeMs } from "../../shared/types/game";
 import type { RoomCapacity } from "./roomCapacity";
@@ -37,6 +45,8 @@ export abstract class MatchmakingRoom extends Room {
 
   messages = {
     [MATCHMAKING_MESSAGE.startSearch]: (client: Client) => this.startSearch(client),
+    [MATCHMAKING_MESSAGE.cancelSearch]: (client: Client, request: CancelSearchRequest | undefined) =>
+      this.cancelSearch(client, request),
   };
 
   private startSearch(client: Client) {
@@ -56,6 +66,29 @@ export abstract class MatchmakingRoom extends Room {
     this.searches.set(client.sessionId, search);
     console.log(`[MatchmakingRoom ${this.roomId}] 検索受付 ${client.sessionId}（${search.searchId}）`);
     this.sendAccepted(client, search);
+  }
+
+  /**
+   * 検索は接続ごとに持つので、古い searchId や別の接続の searchId では取り消せない。
+   * 一致しない要求には何も返さず、ログも出さない（連続で送られてもログを増やさない）。
+   */
+  private cancelSearch(client: Client, request: CancelSearchRequest | undefined) {
+    const current = this.searches.get(client.sessionId);
+    if (!current || current.searchId !== request?.searchId) return;
+    this.endSearch(client.sessionId);
+    console.log(`[MatchmakingRoom ${this.roomId}] 検索取消 ${client.sessionId}（${current.searchId}）`);
+    const message: SearchCancelledMessage = { searchId: current.searchId };
+    client.send(MATCHMAKING_MESSAGE.searchCancelled, message);
+  }
+
+  /**
+   * 検索を待機対象から外す（取消・切断。後続の組み合わせ・期限切れもここを通す）。
+   * 検索に付く後始末（期限のタイマーや確保した枠の解放など）は、後続でここにまとめる。通知は呼び出し側で行う。
+   */
+  private endSearch(sessionId: string): WaitingSearch | undefined {
+    const search = this.searches.get(sessionId);
+    this.searches.delete(sessionId);
+    return search;
   }
 
   /**
@@ -84,7 +117,7 @@ export abstract class MatchmakingRoom extends Room {
 
   onLeave(client: Client, code?: number) {
     // 待機中に接続が切れたら、その接続の検索を待機対象から外す
-    this.searches.delete(client.sessionId);
+    this.endSearch(client.sessionId);
     console.log(`[MatchmakingRoom ${this.roomId}] 退出 ${client.sessionId} (code ${code})`);
   }
 }
