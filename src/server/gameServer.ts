@@ -3,12 +3,14 @@
  * 起動（index.ts）とテストで共有する。
  *
  * 対戦ルームの枠管理（rooms/roomCapacity.ts）は、サーバーを作るたびに1つ作り、同じサーバーの対戦ルームで共有する。
+ * 協力プレイ用ルームはマッチング処理がサーバー内部から作成・席予約するもので、ブラウザからの作成・入室要求は拒否する。
  */
 
 import type { Server as HttpServer } from "node:http";
-import { defineRoom, defineServer } from "@colyseus/core";
+import { defineRoom, defineServer, ErrorCode, ServerError } from "@colyseus/core";
 import { WebSocketTransport } from "@colyseus/ws-transport";
-import { GAME_ROOM } from "../shared/messages/protocol";
+import { COOP_GAME_ROOM, GAME_ROOM } from "../shared/messages/protocol";
+import { CoopGameRoom } from "./rooms/CoopGameRoom";
 import { GameRoom } from "./rooms/GameRoom";
 import { createRoomCapacity } from "./rooms/roomCapacity";
 
@@ -23,9 +25,24 @@ export function createGameServer(httpServer: HttpServer) {
     protected readonly roomCapacity = roomCapacity;
   }
 
+  /**
+   * このサーバーの枠管理を持つ協力プレイ用ルーム。ブラウザからの作成・入室は static onAuth で、ルームを作る前に拒否する
+   * （サーバー内部の matchMaker.createRoom・reserveSeatFor は onAuth を通らない）。
+   */
+  class ServerCoopGameRoom extends CoopGameRoom {
+    protected readonly roomCapacity = roomCapacity;
+
+    static async onAuth(): Promise<never> {
+      throw new ServerError(ErrorCode.AUTH_FAILED, "協力プレイのルームには、マッチングで割り当てられた席からのみ入室できます");
+    }
+  }
+
   return defineServer({
     transport: new WebSocketTransport({ server: httpServer }),
-    rooms: { [GAME_ROOM]: defineRoom(ServerGameRoom) },
+    rooms: {
+      [GAME_ROOM]: defineRoom(ServerGameRoom),
+      [COOP_GAME_ROOM]: defineRoom(ServerCoopGameRoom),
+    },
     greet: false,
   });
 }
