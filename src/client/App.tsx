@@ -91,7 +91,7 @@ function CoopExpiredScreen({ onExit }: { onExit: () => void }) {
           <h1 className="sc-board__title sc-board__title--small">RAIL STRATEGIST</h1>
         </header>
         <section className="sc-search" aria-live="polite">
-          <p className="sc-search__label">入室期限が切れました</p>
+          <p className="sc-search__label">相手がタイムアウトしたため、マッチは終了しました</p>
           <button type="button" className="sc-secondary" onClick={onExit}>
             タイトルへ戻る
           </button>
