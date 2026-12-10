@@ -1,7 +1,7 @@
 /**
  * クライアント〜サーバ間のルーム名・メッセージ名と payload の型。
  * - ソロの対戦ルーム（GAME_ROOM・MESSAGE）：docs/12_solo_integration_design.md
- * - 協力プレイのマッチング（MATCHMAKING_ROOM・COOP_GAME_ROOM・MATCHMAKING_MESSAGE）：docs/13_matchmaking_requirements.md
+ * - 協力プレイのマッチング（MATCHMAKING_ROOM・COOP_GAME_ROOM・MATCHMAKING_MESSAGE・MATCH_ENTRY_MESSAGE）：docs/13_matchmaking_requirements.md
  */
 
 import type { SeatReservation } from "@colyseus/sdk";
@@ -133,10 +133,33 @@ export interface MatchFoundMessage {
   entry: SeatReservation;
   /**
    * サーバーが決めた入室期限（サーバー時刻）。相手検索の期限（SearchAcceptedMessage.endsAt）とは別のもの。
-   * 期限までに両者が入室手続きに進まなければ、マッチは取り消される。
+   * 期限までに両者が入室手続きに進まなければ、マッチは取り消される（`MATCH_ENTRY_MESSAGE.entryExpired` で通知）。
    * クライアントの時計とはずれうるので、画面のカウントダウンには entryRemainingMs を使う。
    */
   entryEndsAt: UnixTimeMs;
   /** 送信時点の、入室期限までの残り時間（ms）。受信時刻にこの値を足した時刻までをカウントダウンする。 */
   entryRemainingMs: number;
+}
+
+/**
+ * マッチ成立後の入室に関する通知名。送り元は2通りあり、名前とデータ型は同じ。
+ * - 待機用ルーム（MATCHMAKING_ROOM）から：まだ入室していない人へ
+ * - 協力プレイ用ルーム（COOP_GAME_ROOM）から：すでに入室した人へ
+ */
+export const MATCH_ENTRY_MESSAGE = {
+  /** サーバー → クライアント：入室期限切れでマッチを取り消した（{@link EntryExpiredMessage}）。 */
+  entryExpired: "entryExpired",
+} as const;
+
+/**
+ * `MATCH_ENTRY_MESSAGE.entryExpired` の通知：入室期限（MatchFoundMessage.entryEndsAt）切れでマッチを取り消した。
+ * 受け取った画面は「入室期限が切れました」と「タイトルへ戻る」を表示する。
+ */
+export interface EntryExpiredMessage {
+  /**
+   * 期限が切れた協力プレイ用ルーム。受け取った側は、自分の現在のマッチの roomId
+   * （待機画面では MatchFoundMessage.entry.roomId、入室後は入室したルームの roomId）と一致するときだけ
+   * 期限切れとして扱い、一致しなければ（以前のマッチ宛ての通知なので）無視する。
+   */
+  roomId: SeatReservation["roomId"];
 }
