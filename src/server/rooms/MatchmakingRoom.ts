@@ -12,27 +12,31 @@
  *   入室期限は席予約の有効時間（COOP_SEAT_RESERVATION_SEC）で、相手検索の待機期限とは別に扱う。
  *   通知の直前に両者の検索IDと期限を確かめ、途中で取消・切断・期限切れがあれば通知せず、作ったルームを破棄して枠を戻す。
  *   組み合わせ時に満室なら、各自の検索IDを付けて `roomsFull` を返す（13 4章）。
+ * - 入室期限（entryEndsAt）に達したら協力プレイ用ルームの checkEntryDeadline を呼び、期限切れなら、まだ入室していない
+ *   会社の人のうち待機用ルームに接続中の人へ `entryExpired` を送る（入室済みの人へは協力プレイ用ルームが送る）。
+ *   判定はマッチごとに一度だけ行い、待機側の接続が切れても（待機用ルームが破棄されても）行う。
  * - 待機用ルームは対戦ルームの枠を使わない。検索受付の時点でも協力プレイ用ルームの枠は確保しない（空きの確認だけ）。
  * - 待機中の検索はこのルームが持つ。組み合わせの相手が見えるよう、待機用ルームは1サーバーに同時に1室だけにする。
  *   joinOrCreate は既存の1室に集まり（maxClients は既定の上限なし）、2室目の作成（create）は onCreate で拒否する。
  *   破棄されたら、次の作成を受け付ける。複数プロセスに分ける構成は対象外。
  *
- * 入室期限切れの通知、60秒満了時の Bot への切り替えは後続。
+ * 60秒満了時の Bot への切り替えは後続。
  */
 
 import { type Client, ErrorCode, matchMaker, Room, ServerError } from "@colyseus/core";
 import type {
   CancelSearchRequest,
+  EntryExpiredMessage,
   MatchFoundMessage,
   RoomsFullMessage,
   SearchAcceptedMessage,
   SearchCancelledMessage,
   SearchId,
 } from "../../shared/messages/protocol";
-import { COOP_GAME_ROOM, MATCHMAKING_MESSAGE } from "../../shared/messages/protocol";
-import type { UnixTimeMs } from "../../shared/types/game";
+import { COOP_GAME_ROOM, MATCH_ENTRY_MESSAGE, MATCHMAKING_MESSAGE } from "../../shared/messages/protocol";
+import type { CompanyId, UnixTimeMs } from "../../shared/types/game";
 import { COMPANY_IDS, getOtherCompany } from "../../shared/types/game";
-import type { CoopSeatAuth } from "./CoopGameRoom";
+import type { CoopGameRoom, CoopSeatAuth, EntryDeadlineResult } from "./CoopGameRoom";
 import { COOP_SEAT_RESERVATION_SEC } from "./CoopGameRoom";
 import type { RoomCapacity } from "./roomCapacity";
 
@@ -61,6 +65,18 @@ interface PairMember {
   sessionId: string;
   search: WaitingSearch;
 }
+
+/** 成立したマッチの、入室期限の確認予定（マッチごとに1件。タイマーが1本だけ持つので、確認は一度だけ）。 */
+interface PendingEntryCheck {
+  roomId: string;
+  /** matchFound で通知した入室期限。 */
+  entryEndsAt: UnixTimeMs;
+  /** 待機用ルームでの接続と、割り当てた会社。 */
+  members: { sessionId: string; company: CompanyId }[];
+}
+
+/** 期限前（pending）だったときに確認し直すまでの最短の間隔（ms）。 */
+const ENTRY_RECHECK_MIN_MS = 10;
 
 /**
  * サーバーごとに、稼働中の待機用ルームの roomId。1サーバー1室に保つために使う。
@@ -217,6 +233,11 @@ export abstract class MatchmakingRoom extends Room {
       console.log(
         `[MatchmakingRoom ${this.roomId}] マッチ成立 ルーム ${roomId}（${pair[0].sessionId}:${companies[0]}社, ${pair[1].sessionId}:${companies[1]}社）`,
       );
+      this.scheduleEntryCheck({
+        roomId,
+        entryEndsAt,
+        members: pair.map((member, i) => ({ sessionId: member.sessionId, company: companies[i]! })),
+      });
     } catch (e) {
       // 想定外のエラー：同じ組で作り直しを繰り返さないよう、この組は「空きがありません」で終える
       console.error(`[MatchmakingRoom ${this.roomId}] 組み合わせを中断（想定外のエラー）`, e);
@@ -226,6 +247,56 @@ export abstract class MatchmakingRoom extends Room {
         if (roomId) await this.disposeRoom(roomId);
         this.releasePair(pair);
       }
+    }
+  }
+
+  /**
+   * 入室期限に達したら checkEntry を呼ぶ。this.clock ではなく Node のタイマーを使う（unref でプロセスの終了は妨げない）。
+   * 待機用ルームが破棄された後も動き、通知先はいなくても、協力プレイ用ルームの判定（閉じる処理と入室済みの人への通知）は行われる。
+   */
+  private scheduleEntryCheck(check: PendingEntryCheck, minDelayMs = 0) {
+    const delay = Math.max(check.entryEndsAt - Date.now(), minDelayMs);
+    setTimeout(() => void this.checkEntry(check), delay).unref();
+  }
+
+  /** 判定し、期限切れなら未入室の会社の人のうち待機用ルームに接続中の人へ entryExpired を送る（このファイル冒頭の説明を参照）。 */
+  private async checkEntry(check: PendingEntryCheck) {
+    const { roomId } = check;
+    const result = await this.queryEntryDeadline(roomId, check.entryEndsAt);
+    if (result?.status === "pending") {
+      // タイマーが期限よりわずかに早かった：確認し直す
+      this.scheduleEntryCheck(check, ENTRY_RECHECK_MIN_MS);
+      return;
+    }
+    if (result?.status !== "expired") return;
+
+    const entered = new Set(result.entered);
+    const message: EntryExpiredMessage = { roomId };
+    const targets = check.members
+      .filter((member) => !entered.has(member.company))
+      .flatMap((member) => this.clients.getById(member.sessionId) ?? []);
+    for (const client of targets) client.send(MATCH_ENTRY_MESSAGE.entryExpired, message);
+    console.log(
+      `[MatchmakingRoom ${this.roomId}] 入室期限切れ ルーム ${roomId}（入室 ${[...entered].join("・") || "なし"}）→ 待機用ルームから ${targets.length}人に通知`,
+    );
+  }
+
+  /**
+   * 協力プレイ用ルームの checkEntryDeadline を呼ぶ。想定外の失敗は記録して undefined を返す。
+   * 対象のルームがもうなければ、全員未入室の期限切れとみなす。だれも入室しないまま席予約が失効すると、
+   * Colyseus がルームを先に破棄しているため。ただし、2人とも入室して期限前に退出した場合もルームはなくなるので、
+   * その場合は期限切れと誤って扱う（後続で協力プレイ用ルームが判定までルームを残すようにすれば解消する）。
+   * 破棄済みのルームを呼ぶと応答待ちの時間切れ（既定2秒）まで待たされるので、先に存在を確かめる。
+   */
+  private async queryEntryDeadline(roomId: string, entryEndsAt: UnixTimeMs): Promise<EntryDeadlineResult | undefined> {
+    const vanished: EntryDeadlineResult = { status: "expired", entered: [] };
+    if (!(await matchMaker.getRoomById(roomId))) return vanished;
+    try {
+      return await matchMaker.remoteRoomCall<CoopGameRoom, "checkEntryDeadline">(roomId, "checkEntryDeadline", [entryEndsAt]);
+    } catch (e) {
+      if (!(await matchMaker.getRoomById(roomId))) return vanished;
+      console.error(`[MatchmakingRoom ${this.roomId}] 入室期限の判定に失敗 ルーム ${roomId}`, e);
+      return undefined;
     }
   }
 
