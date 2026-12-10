@@ -8,8 +8,9 @@
  *   3. 返った席予約を `MatchFoundMessage.entry` で各自に送り、クライアントは「運行開始」で `consumeSeatReservation` する。
  * - 作成時にサーバーの枠管理（roomCapacity.ts）から1室分の枠を確保する。満室なら作成を拒否し、破棄時に解放する。
  * - 入室期限（MatchFoundMessage.entryEndsAt）の判定は {@link CoopGameRoom.checkEntryDeadline} で行う。
+ *   継続に必要な人間の人数は {@link CoopGameRoom.requiredHumans}。
  *
- * 期限時に待機用ルームから判定を呼ぶこと・未入室の人への通知、Ready・操作確定・ターン解決は後続。
+ * Bot 相手のルームの登録、Ready・操作確定・ターン解決は後続。
  */
 
 import { type Client, ErrorCode, Room, ServerError } from "@colyseus/core";
@@ -60,6 +61,12 @@ export abstract class CoopGameRoom extends Room {
   /** 確保する枠の種類（2人で1室分）。Bot 相手のルームは派生クラスで "bot" にする（後続）。 */
   protected readonly slotKind: RoomSlotKind = "standard";
 
+  /**
+   * 入室期限までにそろう必要がある人間の人数（入室した担当会社の数）。人同士は2人、Bot 相手のルームは派生クラスで1。
+   * 作成オプションから設定できるようにはしない（クライアントが変えられてしまうため）。
+   */
+  protected readonly requiredHumans: 1 | 2 = 2;
+
   /** このルームが確保した枠。release() は何度呼んでも1回分しか戻さない（RoomSlot の保証）。 */
   private slot?: RoomSlot;
 
@@ -103,7 +110,8 @@ export abstract class CoopGameRoom extends Room {
   }
 
   /**
-   * 入室期限 entryEndsAt（MatchFoundMessage.entryEndsAt と同じ値）を過ぎていて A社・B社がそろっていなければ、
+   * 入室期限 entryEndsAt（MatchFoundMessage.entryEndsAt と同じ値）を過ぎていて、入室した人間が必要な人数
+   * （requiredHumans）に満たなければ、
    * 入室済みの人に entryExpired（このルームの roomId）を送ってからルームを閉じる（枠は onDispose で戻る）。
    * 通知と閉じる処理は一度だけ行い、重なった判定は closed を返す。
    *
@@ -118,12 +126,15 @@ export abstract class CoopGameRoom extends Room {
     if (this.entryExpired) return { status: "closed" };
     if (Date.now() < entryEndsAt) return { status: "pending" };
     const entered = new Set(this.clients.map(companyOf).filter(isCompanyId));
-    if (COMPANY_IDS.every((company) => entered.has(company))) return { status: "continued" };
+    // 同じ会社の2人目は onJoin で拒否するので、会社の数＝入室した人間の数
+    if (entered.size >= this.requiredHumans) return { status: "continued" };
 
     this.entryExpired = true;
     const message: EntryExpiredMessage = { roomId: this.roomId };
     this.broadcast(MATCH_ENTRY_MESSAGE.entryExpired, message);
-    console.log(`[CoopGameRoom ${this.roomId}] 入室期限切れ（入室 ${entered.size}人）でルームを閉じる`);
+    console.log(
+      `[CoopGameRoom ${this.roomId}] 入室期限切れ（入室 ${entered.size}人／必要 ${this.requiredHumans}人）でルームを閉じる`,
+    );
     // 破棄の完了（残っている席予約の失効を含む）は待たずに結果を返す。別プロセスからの呼び出しの待ち時間を超えないため
     this.disconnect().catch((e) => console.error(`[CoopGameRoom ${this.roomId}] ルームを閉じられない`, e));
     return { status: "expired", entered: [...entered] };
