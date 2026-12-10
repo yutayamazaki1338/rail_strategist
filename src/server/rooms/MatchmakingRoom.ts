@@ -1,0 +1,94 @@
+/**
+ * 協力プレイの待機用ルーム（相手検索。docs/13_matchmaking_requirements.md 2章・4章、docs/03 工程2）。
+ *
+ * 今回は検索開始の受付だけを扱う。
+ * - `MATCHMAKING_MESSAGE.startSearch` を受け付ける。全体に空きがなければ `roomsFull`（searchId: null）を返す。
+ * - 空きがあれば、サーバーで検索IDと待機期限（{@link MATCH_WAIT_LIMIT_MS}）を決めて、申込者に `searchAccepted` を返す。
+ *   同じ接続から重ねて要求されても、登録済みの検索をそのまま通知し直すだけで、二重登録も期限の延長もしない。
+ * - 待機用ルームは対戦ルームの枠を使わない。検索受付の時点でも協力プレイ用ルームの枠は確保しない（空きの確認だけ）。
+ * - 待機中に接続が切れたら、その接続の検索を待機対象から外す。
+ *
+ * サーバーへの登録（gameServer.ts）、キャンセル、2人の組み合わせ、席予約の発行、60秒満了時の Bot への切り替えは後続。
+ */
+
+import { type Client, Room } from "@colyseus/core";
+import type { RoomsFullMessage, SearchAcceptedMessage, SearchId } from "../../shared/messages/protocol";
+import { MATCHMAKING_MESSAGE } from "../../shared/messages/protocol";
+import type { UnixTimeMs } from "../../shared/types/game";
+import type { RoomCapacity } from "./roomCapacity";
+
+/** 相手検索の待機時間（ms。FR-03、13 2章-1）。 */
+export const MATCH_WAIT_LIMIT_MS = 60_000;
+
+/** 待機中の検索（1接続につき1件）。 */
+interface WaitingSearch {
+  searchId: SearchId;
+  /** 待機期限（サーバー時刻）。重複要求でも変えない。 */
+  endsAt: UnixTimeMs;
+}
+
+export abstract class MatchmakingRoom extends Room {
+  /** このサーバーの対戦ルームで共有する枠管理（gameServer.ts の派生クラスが渡す）。空きの確認だけに使う。 */
+  protected abstract readonly roomCapacity: RoomCapacity;
+
+  /** 待機中の検索（sessionId → 検索）。 */
+  private readonly searches = new Map<string, WaitingSearch>();
+
+  messages = {
+    [MATCHMAKING_MESSAGE.startSearch]: (client: Client) => this.startSearch(client),
+  };
+
+  /** 現在時刻。派生クラスで差し替えられる（確認用）。 */
+  protected now(): UnixTimeMs {
+    return Date.now();
+  }
+
+  private startSearch(client: Client) {
+    const existing = this.searches.get(client.sessionId);
+    if (existing) {
+      // 同じ接続の重複要求：登録済みの検索をそのまま通知し直す（二重登録・期限の延長はしない）
+      this.sendAccepted(client, existing);
+      return;
+    }
+    if (!this.hasVacancy()) {
+      console.log(`[MatchmakingRoom ${this.roomId}] 満室のため検索を受け付けない ${client.sessionId}`);
+      const full: RoomsFullMessage = { searchId: null };
+      client.send(MATCHMAKING_MESSAGE.roomsFull, full);
+      return;
+    }
+    const search: WaitingSearch = { searchId: crypto.randomUUID(), endsAt: this.now() + MATCH_WAIT_LIMIT_MS };
+    this.searches.set(client.sessionId, search);
+    console.log(`[MatchmakingRoom ${this.roomId}] 検索受付 ${client.sessionId}（${search.searchId}）`);
+    this.sendAccepted(client, search);
+  }
+
+  /**
+   * 全体に1室分の空きがあるか。RoomCapacity は上限値を公開しないので、確保してすぐに解放して確かめる。
+   * 同期処理の中で確保と解放を済ませるので、ほかの申込みと競合せず、枠の計上も残らない（受付時点では確保しない）。
+   */
+  private hasVacancy(): boolean {
+    const probe = this.roomCapacity.tryReserve("standard");
+    if (!probe.ok) return false;
+    probe.slot.release();
+    return true;
+  }
+
+  private sendAccepted(client: Client, search: WaitingSearch) {
+    const message: SearchAcceptedMessage = {
+      searchId: search.searchId,
+      endsAt: search.endsAt,
+      remainingMs: Math.max(0, search.endsAt - this.now()),
+    };
+    client.send(MATCHMAKING_MESSAGE.searchAccepted, message);
+  }
+
+  onJoin(client: Client) {
+    console.log(`[MatchmakingRoom ${this.roomId}] 入室 ${client.sessionId}`);
+  }
+
+  onLeave(client: Client, code?: number) {
+    // 待機中に接続が切れたら、その接続の検索を待機対象から外す
+    this.searches.delete(client.sessionId);
+    console.log(`[MatchmakingRoom ${this.roomId}] 退出 ${client.sessionId} (code ${code})`);
+  }
+}
