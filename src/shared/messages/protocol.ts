@@ -1,13 +1,14 @@
 /**
  * クライアント〜サーバ間のルーム名・メッセージ名と payload の型。
  * - ソロの対戦ルーム（GAME_ROOM・MESSAGE）：docs/12_solo_integration_design.md
- * - 協力プレイのマッチング（MATCHMAKING_ROOM・COOP_GAME_ROOM・MATCHMAKING_MESSAGE・MATCH_ENTRY_MESSAGE）：docs/13_matchmaking_requirements.md
+ * - 協力プレイのマッチング（MATCHMAKING_ROOM・COOP_GAME_ROOM・COOP_BOT_GAME_ROOM・MATCHMAKING_MESSAGE・MATCH_ENTRY_MESSAGE）：
+ *   docs/13_matchmaking_requirements.md
  */
 
 import type { SeatReservation } from "@colyseus/sdk";
 import type { SampleTurnResolution } from "../engine/resolveSampleTurn";
 import type { EdgeId, NodeId, TrainId } from "../types/board";
-import type { CompanyId, GameState, TurnNumber, UnixTimeMs } from "../types/game";
+import type { CompanyId, GameState, ParticipantKind, TurnNumber, UnixTimeMs } from "../types/game";
 import type { TrainControl } from "../types/train";
 
 /** 対戦ルームの登録名。 */
@@ -58,8 +59,11 @@ export interface CommitTurnRejection {
 /** 待機用ルーム（相手検索）の登録名。待機用ルームは対戦ルームの枠を使わない。 */
 export const MATCHMAKING_ROOM = "matchmaking";
 
-/** 協力プレイの対戦ルームの登録名。マッチ成立時に渡した席予約で、各プレイヤーが「運行開始」を押して入室する。 */
+/** 人同士の協力プレイの対戦ルームの登録名。マッチ成立時に渡した席予約で、各プレイヤーが「運行開始」を押して入室する。 */
 export const COOP_GAME_ROOM = "coopGame";
+
+/** Bot 相手の協力プレイの対戦ルームの登録名。60秒で人の相手が見つからなかったとき、サーバーが確保して案内する（13 3章）。 */
+export const COOP_BOT_GAME_ROOM = "coopBotGame";
 
 /**
  * 待機用ルームのメッセージ名。検索の結果はサーバーからの通知（`room.send` / `onMessage`）で届く。
@@ -76,7 +80,7 @@ export const MATCHMAKING_MESSAGE = {
   searchCancelled: "searchCancelled",
   /** サーバー → クライアント：対戦ルームに空きがない（{@link RoomsFullMessage}）。 */
   roomsFull: "roomsFull",
-  /** サーバー → クライアント：マッチ成立（{@link MatchFoundMessage}）。 */
+  /** サーバー → クライアント：マッチ成立（人同士、または Bot 相手。{@link MatchFoundMessage}）。 */
   matchFound: "matchFound",
 } as const;
 
@@ -123,17 +127,20 @@ export interface RoomsFullMessage {
 /** `MATCHMAKING_MESSAGE.matchFound` の通知：マッチ成立（13 2章-3）。 */
 export interface MatchFoundMessage {
   searchId: SearchId;
-  /** 本人の担当会社（もう一方のプレイヤーは相手の会社）。 */
+  /** 相手の種類。省略時は人同士（"human"）。Bot 相手の案内では "bot"（13 3章）。 */
+  opponent?: ParticipantKind;
+  /** 本人の担当会社。相手（opponent）は他方の会社を担当する。 */
   company: CompanyId;
   /**
-   * 確保済みの協力用対戦ルームへの、このプレイヤー用の席予約（Colyseus 標準）。
+   * 確保済みの協力プレイ用ルームへの、このプレイヤー用の席予約（Colyseus 標準）。
    * 「運行開始」を押したら、そのまま `client.consumeSeatReservation(entry)` に渡して入室する（13 2章-4）。
    * 席予約の失効は、入室期限（entryEndsAt）まで有効になるようサーバー側で設定する。
    */
   entry: SeatReservation;
   /**
    * サーバーが決めた入室期限（サーバー時刻）。相手検索の期限（SearchAcceptedMessage.endsAt）とは別のもの。
-   * 期限までに両者が入室手続きに進まなければ、マッチは取り消される（`MATCH_ENTRY_MESSAGE.entryExpired` で通知）。
+   * 期限までに、このマッチで必要な人間（人同士なら2人、Bot 相手なら本人1人）が入室手続きに進まなければ、
+   * マッチは取り消される（`MATCH_ENTRY_MESSAGE.entryExpired` で通知）。
    * クライアントの時計とはずれうるので、画面のカウントダウンには entryRemainingMs を使う。
    */
   entryEndsAt: UnixTimeMs;
@@ -144,7 +151,7 @@ export interface MatchFoundMessage {
 /**
  * マッチ成立後の入室に関する通知名。送り元は2通りあり、名前とデータ型は同じ。
  * - 待機用ルーム（MATCHMAKING_ROOM）から：まだ入室していない人へ
- * - 協力プレイ用ルーム（COOP_GAME_ROOM）から：すでに入室した人へ
+ * - 協力プレイ用ルーム（COOP_GAME_ROOM・COOP_BOT_GAME_ROOM）から：すでに入室した人へ
  */
 export const MATCH_ENTRY_MESSAGE = {
   /** サーバー → クライアント：入室期限切れでマッチを取り消した（{@link EntryExpiredMessage}）。 */
@@ -153,7 +160,9 @@ export const MATCH_ENTRY_MESSAGE = {
 
 /**
  * `MATCH_ENTRY_MESSAGE.entryExpired` の通知：入室期限（MatchFoundMessage.entryEndsAt）切れでマッチを取り消した。
- * 受け取った画面は「入室期限が切れました」と「タイトルへ戻る」を表示する。
+ * 受け取った画面は次を表示し、どちらにも「タイトルへ戻る」を出す（13 2章-5）。
+ * - 未入室の人：本人の入室期限切れとして「入室期限が切れました」
+ * - 入室済みの人：相手のタイムアウトによるマッチ終了として「相手がタイムアウトしたため、マッチは終了しました」
  */
 export interface EntryExpiredMessage {
   /**

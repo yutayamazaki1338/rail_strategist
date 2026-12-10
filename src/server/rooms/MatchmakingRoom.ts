@@ -19,11 +19,15 @@
  * - 待機中の検索はこのルームが持つ。組み合わせの相手が見えるよう、待機用ルームは1サーバーに同時に1室だけにする。
  *   joinOrCreate は既存の1室に集まり（maxClients は既定の上限なし）、2室目の作成（create）は onCreate で拒否する。
  *   破棄されたら、次の作成を受け付ける。複数プロセスに分ける構成は対象外。
- *
- * 60秒満了時の Bot への切り替えは後続。
+ * - 待機期限（60秒）までに人同士で成立しなかった検索は、Bot 相手のルーム（COOP_BOT_GAME_ROOM）に切り替え、
+ *   `matchFound`（opponent: "bot"）で通知する（13 3章）。全体または Bot 枠が満杯なら、その検索IDを付けて `roomsFull` を返す。
+ * - Bot 案内を送った検索は「Bot 案内中」（roomId 付き）として入室期限の判定まで保持する。
+ *   案内中に現在の searchId で cancelSearch が届くか、待機側の接続が切れたら案内を取り下げる。まだ入室手続きに進んでいなければ
+ *   Bot 相手のルームを閉じ（枠はそのルームの onDispose で戻る）、入室済み・入室手続きの受理済みならルームは残す。
+ *   取り下げた案内には、入室期限切れの通知を送らない。
  */
 
-import { type Client, ErrorCode, matchMaker, Room, ServerError } from "@colyseus/core";
+import { type Client, type Delayed, ErrorCode, matchMaker, Room, ServerError } from "@colyseus/core";
 import type {
   CancelSearchRequest,
   EntryExpiredMessage,
@@ -33,12 +37,12 @@ import type {
   SearchCancelledMessage,
   SearchId,
 } from "../../shared/messages/protocol";
-import { COOP_GAME_ROOM, MATCH_ENTRY_MESSAGE, MATCHMAKING_MESSAGE } from "../../shared/messages/protocol";
+import { COOP_BOT_GAME_ROOM, COOP_GAME_ROOM, MATCH_ENTRY_MESSAGE, MATCHMAKING_MESSAGE } from "../../shared/messages/protocol";
 import type { CompanyId, UnixTimeMs } from "../../shared/types/game";
 import { COMPANY_IDS, getOtherCompany } from "../../shared/types/game";
 import type { CoopGameRoom, CoopSeatAuth, EntryDeadlineResult } from "./CoopGameRoom";
 import { COOP_SEAT_RESERVATION_SEC } from "./CoopGameRoom";
-import type { RoomCapacity } from "./roomCapacity";
+import type { RoomCapacity, RoomSlotKind } from "./roomCapacity";
 
 /** 相手検索の待機時間（ms。FR-03、13 2章-1）。 */
 export const MATCH_WAIT_LIMIT_MS = 60_000;
@@ -49,15 +53,28 @@ interface WaitingSearch {
   /** 待機期限（サーバー時刻）。重複要求でも変えない。 */
   endsAt: UnixTimeMs;
   /**
-   * searching：相手を待っている。pairing：組み合わせ処理中（ルーム作成・席予約を待っている）で、別の組に使わない。
-   * 後続の Bot 案内も、ここに状態を足して扱う。
+   * 組み合わせの候補になるのは searching だけ。
+   * - pairing：人同士のルーム作成・席予約中
+   * - botMatching：待機期限を過ぎ、Bot 相手のルーム作成・席予約中
+   * - botOffered：Bot 案内を送った後（botRoomId に確保したルーム）
    */
-  state: "searching" | "pairing";
+  state: "searching" | "pairing" | "botMatching" | "botOffered";
+  /** Bot 案内で確保したルームの roomId（botOffered のときだけ）。案内の取り下げに使う。 */
+  botRoomId?: string;
+  /** Bot 案内で発行した席予約の sessionId（botOffered のときだけ）。取り下げ時に、入室手続きに進んだかを判定する。 */
+  botSeatSessionId?: string;
+  /** 待機期限のタイマー。endSearch で止める。 */
+  expiry?: Delayed;
 }
 
 /** 期限までの残り時間（ms。送信時点）。 */
 function remainingMs(endsAt: UnixTimeMs): number {
   return Math.max(0, endsAt - Date.now());
+}
+
+/** 担当会社を無作為に1つ選ぶ（席の割り当て用。ゲーム進行の乱数とは別）。 */
+function randomCompany(): CompanyId {
+  return COMPANY_IDS[Math.random() < 0.5 ? 0 : 1]!;
 }
 
 /** 組み合わせた1人分。 */
@@ -73,6 +90,8 @@ interface PendingEntryCheck {
   entryEndsAt: UnixTimeMs;
   /** 待機用ルームでの接続と、割り当てた会社。 */
   members: { sessionId: string; company: CompanyId }[];
+  /** Bot 相手のマッチか。Bot 案内は、取り下げ済みなら入室期限切れを通知しない。 */
+  bot: boolean;
 }
 
 /** 期限前（pending）だったときに確認し直すまでの最短の間隔（ms）。 */
@@ -130,29 +149,49 @@ export abstract class MatchmakingRoom extends Room {
     this.searches.set(client.sessionId, search);
     console.log(`[MatchmakingRoom ${this.roomId}] 検索受付 ${client.sessionId}（${search.searchId}）`);
     this.sendAccepted(client, search);
+    this.scheduleSearchExpiry(client.sessionId, search, MATCH_WAIT_LIMIT_MS);
     this.tryPairing();
+  }
+
+  /** 待機期限に onSearchExpired を呼ぶ（張り直すと前のタイマーは止める）。room clock なので、待機用ルームの破棄でも止まる。 */
+  private scheduleSearchExpiry(sessionId: string, search: WaitingSearch, delayMs: number) {
+    search.expiry?.clear();
+    search.expiry = this.clock.setTimeout(() => this.onSearchExpired(sessionId, search), delayMs);
+  }
+
+  /**
+   * 待機期限を過ぎた searching の検索を Bot に切り替える、唯一の入口（タイマーと releasePair から呼ぶ）。
+   * 期限前なら残り時間でタイマーを張り直す。pairing 中は何もせず、その組が成立しなかったときに releasePair がここを呼ぶので、
+   * 同じ検索が人同士と Bot の両方で成立することはない。
+   */
+  private onSearchExpired(sessionId: string, search: WaitingSearch) {
+    if (this.searches.get(sessionId) !== search) return;
+    const rest = search.endsAt - Date.now();
+    if (rest > 0) {
+      this.scheduleSearchExpiry(sessionId, search, rest);
+      return;
+    }
+    if (search.state === "searching") void this.matchBot({ sessionId, search });
   }
 
   /**
    * 検索は接続ごとに持つので、古い searchId や別の接続の searchId では取り消せない。
    * 一致しない要求には何も返さず、ログも出さない（連続で送られてもログを増やさない）。
-   * 組み合わせ処理中の検索も取り消せる（その組は成立させない）。
+   * 組み合わせ処理中の検索も取り消せる（その組は成立させない）。Bot 案内中なら案内を取り下げる。
    */
   private cancelSearch(client: Client, request: CancelSearchRequest | undefined) {
     const current = this.searches.get(client.sessionId);
     if (!current || current.searchId !== request?.searchId) return;
-    this.endSearch(client.sessionId);
+    this.abandonSearch(client.sessionId);
     console.log(`[MatchmakingRoom ${this.roomId}] 検索取消 ${client.sessionId}（${current.searchId}）`);
     const message: SearchCancelledMessage = { searchId: current.searchId };
     client.send(MATCHMAKING_MESSAGE.searchCancelled, message);
   }
 
-  /**
-   * 検索を待機対象から外す（取消・切断・成立・組み合わせ時の満室。後続の期限切れもここを通す）。
-   * 検索に付く後始末（期限のタイマーや確保した枠の解放など）は、後続でここにまとめる。通知は呼び出し側で行う。
-   */
+  /** 検索を待機対象から外し、期限のタイマーを止める（取消・切断・成立・満室・Bot 案内の入室期限の判定後）。通知は呼び出し側で行う。 */
   private endSearch(sessionId: string): WaitingSearch | undefined {
     const search = this.searches.get(sessionId);
+    search?.expiry?.clear();
     this.searches.delete(sessionId);
     return search;
   }
@@ -174,7 +213,7 @@ export abstract class MatchmakingRoom extends Room {
       if (!a || !b) return;
       if (!this.hasVacancy()) {
         // 割り当て時点で満室（13 4章）：2人とも「空きがありません」にする
-        this.endPairAsFull([a, b]);
+        this.endAsFull([a, b]);
         continue;
       }
       a.search.state = "pairing";
@@ -191,24 +230,15 @@ export abstract class MatchmakingRoom extends Room {
     let roomId: string | undefined;
     let matched = false;
     try {
-      // 枠は CoopGameRoom の作成時に確保される（満室なら作成が拒否される）
-      const room = await matchMaker.createRoom(COOP_GAME_ROOM, {}).catch((e: unknown) => {
-        const reason = e instanceof Error ? e.message : String(e);
-        if (this.hasVacancy()) {
-          console.error(`[MatchmakingRoom ${this.roomId}] 組み合わせを中断（空きがあるのにルームを作成できない：${reason}）`);
-        } else {
-          console.log(`[MatchmakingRoom ${this.roomId}] 組み合わせを中断（満室：${reason}）`);
-        }
-        return undefined;
-      });
+      const room = await this.createCoopRoom(COOP_GAME_ROOM, "standard", "組み合わせ");
       if (!room) {
-        this.endPairAsFull(pair.filter((m) => this.isStillPairing(m)));
+        this.endAsFull(pair.filter((m) => this.isStillPairing(m)));
         return;
       }
       roomId = room.roomId;
       if (!this.isPairStillValid(pair)) return;
 
-      const first = COMPANY_IDS[Math.random() < 0.5 ? 0 : 1]!;
+      const first = randomCompany();
       const companies = [first, getOtherCompany(first)] as const;
       const reservedAt = Date.now();
       const reservations = await Promise.all(
@@ -237,17 +267,116 @@ export abstract class MatchmakingRoom extends Room {
         roomId,
         entryEndsAt,
         members: pair.map((member, i) => ({ sessionId: member.sessionId, company: companies[i]! })),
+        bot: false,
       });
     } catch (e) {
       // 想定外のエラー：同じ組で作り直しを繰り返さないよう、この組は「空きがありません」で終える
       console.error(`[MatchmakingRoom ${this.roomId}] 組み合わせを中断（想定外のエラー）`, e);
-      this.endPairAsFull(pair.filter((m) => this.isStillPairing(m)));
+      this.endAsFull(pair.filter((m) => this.isStillPairing(m)));
     } finally {
       if (!matched) {
         if (roomId) await this.disposeRoom(roomId);
         this.releasePair(pair);
       }
     }
+  }
+
+  /**
+   * 待機期限を過ぎた検索に、Bot 相手の協力プレイ用ルームを作って席を予約し、matchFound（opponent: "bot"）を通知する。
+   * 最初に同期処理の中で botMatching にするので、人同士の組み合わせ候補には入らない。
+   * 通知しなかったときの後始末（まだ有効な検索への roomsFull・作ったルームの破棄）は finally の1か所で行う。
+   */
+  private async matchBot(member: PairMember) {
+    member.search.state = "botMatching";
+    console.log(`[MatchmakingRoom ${this.roomId}] 待機期限 ${member.sessionId}（${member.search.searchId}）→ Bot に切り替え`);
+    let roomId: string | undefined;
+    let offered = false;
+    try {
+      const room = await this.createCoopRoom(COOP_BOT_GAME_ROOM, "bot", "Bot 切り替え");
+      if (!room) return;
+      roomId = room.roomId;
+      const stillValid = () => this.isStillValid([member], (m) => this.isCurrent(m), "Bot 切り替え", "取消・切断");
+      if (!stillValid()) return;
+
+      const company = randomCompany();
+      const reservedAt = Date.now();
+      const entry = await matchMaker.reserveSeatFor(room, {}, { company } satisfies CoopSeatAuth);
+      // 通知の直前に、検索IDと接続を確かめる
+      if (!stillValid()) return;
+
+      const entryEndsAt = reservedAt + COOP_SEAT_RESERVATION_SEC * 1000;
+      member.search.state = "botOffered";
+      member.search.botRoomId = roomId;
+      member.search.botSeatSessionId = entry.sessionId;
+      const message: MatchFoundMessage = {
+        searchId: member.search.searchId,
+        opponent: "bot",
+        company,
+        entry,
+        entryEndsAt,
+        entryRemainingMs: remainingMs(entryEndsAt),
+      };
+      this.clients.getById(member.sessionId)?.send(MATCHMAKING_MESSAGE.matchFound, message);
+      offered = true;
+      console.log(`[MatchmakingRoom ${this.roomId}] Bot 案内 ルーム ${roomId}（${member.sessionId}:${company}社）`);
+      this.scheduleEntryCheck({ roomId, entryEndsAt, members: [{ sessionId: member.sessionId, company }], bot: true });
+    } catch (e) {
+      // 想定外のエラー：この検索は「空きがありません」で終える（finally）
+      console.error(`[MatchmakingRoom ${this.roomId}] Bot 切り替えを中断（想定外のエラー）`, e);
+    } finally {
+      if (!offered) {
+        // 満室・想定外のエラーで終わった検索は「空きがありません」。取消・切断済みなら isCurrent が false で何もしない
+        if (this.isCurrent(member)) this.endAsFull([member]);
+        if (roomId) await this.disposeRoom(roomId);
+      }
+    }
+  }
+
+  /**
+   * 協力プレイ用ルームを作る（枠は作成時に、kind に応じて確保される。満室なら作成が拒否される）。
+   * 拒否されたら、満室か想定外かを記録して undefined を返す。
+   */
+  private async createCoopRoom(roomName: string, kind: RoomSlotKind, label: string) {
+    try {
+      return await matchMaker.createRoom(roomName, {});
+    } catch (e) {
+      const reason = e instanceof Error ? e.message : String(e);
+      if (this.hasVacancy(kind)) {
+        console.error(`[MatchmakingRoom ${this.roomId}] ${label}を中断（空きがあるのにルームを作成できない：${reason}）`);
+      } else {
+        console.log(`[MatchmakingRoom ${this.roomId}] ${label}を中断（満室：${reason}）`);
+      }
+      return undefined;
+    }
+  }
+
+  /**
+   * 入室期限の判定が済んだ Bot 案内を「Bot 案内中」の保持から外し（次の検索を受け付けられるようにする）、外した人を返す。
+   * 取り下げ済みの案内はすでに保持にないので、返り値に入らない（＝入室期限切れを通知しない）。
+   */
+  private endBotOffer(check: PendingEntryCheck): PendingEntryCheck["members"] {
+    return check.members.filter((member) => {
+      const search = this.searches.get(member.sessionId);
+      if (search?.state !== "botOffered" || search.botRoomId !== check.roomId) return false;
+      this.endSearch(member.sessionId);
+      return true;
+    });
+  }
+
+  /**
+   * 利用者が検索をやめた（cancelSearch・切断）ときに検索を終える。Bot 案内中なら案内を取り下げ、
+   * 席予約がまだ消費されていなければ Bot 相手のルームを閉じる（枠はそのルームの onDispose で戻る）。入室手続き済みならルームは残す。
+   * 判定（hasReservedSeat）から disconnect() までは同期処理の中で行うので、その間に入室手続きが割り込むことはない。
+   */
+  private abandonSearch(sessionId: string) {
+    const search = this.endSearch(sessionId);
+    if (search?.state !== "botOffered" || !search.botRoomId || !search.botSeatSessionId) return;
+    const roomId = search.botRoomId;
+    const room = matchMaker.getLocalRoomById(roomId);
+    const close = room?.hasReservedSeat(search.botSeatSessionId) ?? false;
+    if (close) void this.disposeRoom(roomId);
+    const outcome = !room ? "はすでに破棄済み" : close ? "を閉じる" : "は入室手続き済みのため残す";
+    console.log(`[MatchmakingRoom ${this.roomId}] Bot 案内を取り下げ ${sessionId}（${search.searchId}）→ ルーム ${roomId} ${outcome}`);
   }
 
   /**
@@ -268,11 +397,12 @@ export abstract class MatchmakingRoom extends Room {
       this.scheduleEntryCheck(check, ENTRY_RECHECK_MIN_MS);
       return;
     }
+    const notifiable = check.bot ? this.endBotOffer(check) : check.members;
     if (result?.status !== "expired") return;
 
     const entered = new Set(result.entered);
     const message: EntryExpiredMessage = { roomId };
-    const targets = check.members
+    const targets = notifiable
       .filter((member) => !entered.has(member.company))
       .flatMap((member) => this.clients.getById(member.sessionId) ?? []);
     for (const client of targets) client.send(MATCH_ENTRY_MESSAGE.entryExpired, message);
@@ -300,27 +430,33 @@ export abstract class MatchmakingRoom extends Room {
     }
   }
 
-  /** 組の両方が有効か。どちらかが無効になっていたら記録する（後始末は呼び出し側の finally）。 */
-  private isPairStillValid(pair: PairMember[]): boolean {
-    if (pair.every((m) => this.isStillPairing(m))) return true;
-    console.log(`[MatchmakingRoom ${this.roomId}] 組み合わせを中断（取消・切断・期限切れ）`);
+  /** 全員が check を満たすか。満たさなければ記録する（後始末は呼び出し側の finally）。 */
+  private isStillValid(members: PairMember[], check: (m: PairMember) => boolean, label: string, reason: string): boolean {
+    if (members.every(check)) return true;
+    console.log(`[MatchmakingRoom ${this.roomId}] ${label}を中断（${reason}）`);
     return false;
   }
 
-  /**
-   * 組み合わせ処理を始めたときの検索のまま（取消・切断・再検索・期限切れがない）か。
-   * 同じオブジェクトが残っていれば、pairing 状態は releasePair まで変わらない。
-   */
-  private isStillPairing(member: PairMember): boolean {
-    return (
-      this.searches.get(member.sessionId) === member.search &&
-      Date.now() < member.search.endsAt &&
-      this.clients.getById(member.sessionId) !== undefined
-    );
+  /** 組の両方が有効か（取消・切断・期限切れがない）。 */
+  private isPairStillValid(pair: PairMember[]): boolean {
+    return this.isStillValid(pair, (m) => this.isStillPairing(m), "組み合わせ", "取消・切断・期限切れ");
   }
 
-  /** 組み合わせ時に満室だった検索を待機対象から外し、各自の検索IDを付けて roomsFull を送る。 */
-  private endPairAsFull(members: PairMember[]) {
+  /**
+   * 処理を始めたときの検索のまま（取消・切断・再検索がない）か。
+   * 同じオブジェクトが残っていれば、処理中の状態（pairing・botMatching）はその処理が変えるまで変わらない。
+   */
+  private isCurrent(member: PairMember): boolean {
+    return this.searches.get(member.sessionId) === member.search && this.clients.getById(member.sessionId) !== undefined;
+  }
+
+  /** 組み合わせ処理を始めたときの検索のまま、待機期限内か。 */
+  private isStillPairing(member: PairMember): boolean {
+    return this.isCurrent(member) && Date.now() < member.search.endsAt;
+  }
+
+  /** 組み合わせ時・Bot 切り替え時に満室だった検索を待機対象から外し、各自の検索IDを付けて roomsFull を送る。 */
+  private endAsFull(members: PairMember[]) {
     for (const member of members) {
       this.endSearch(member.sessionId);
       const full: RoomsFullMessage = { searchId: member.search.searchId };
@@ -328,10 +464,12 @@ export abstract class MatchmakingRoom extends Room {
     }
   }
 
-  /** 成立しなかった組の、まだ有効な検索を待機に戻し、次の相手を探す。 */
+  /** 成立しなかった組の、まだ有効な検索を待機に戻し（期限を過ぎていれば onSearchExpired が Bot に回す）、次の相手を探す。 */
   private releasePair(pair: PairMember[]) {
     for (const member of pair) {
-      if (this.searches.get(member.sessionId) === member.search) member.search.state = "searching";
+      if (this.searches.get(member.sessionId) !== member.search) continue;
+      member.search.state = "searching";
+      this.onSearchExpired(member.sessionId, member.search);
     }
     this.tryPairing();
   }
@@ -346,11 +484,12 @@ export abstract class MatchmakingRoom extends Room {
   }
 
   /**
-   * 全体に1室分の空きがあるか。RoomCapacity は上限値を公開しないので、確保してすぐに解放して確かめる。
-   * 同期処理の中で確保と解放を済ませるので、ほかの申込みと競合せず、枠の計上も残らない（受付時点では確保しない）。
+   * 1室分の空きがあるか（"standard" は全体、"bot" は全体と Bot 枠の両方）。RoomCapacity は上限値を公開しないので、
+   * 確保してすぐに解放して確かめる。同期処理の中で確保と解放を済ませるので、ほかの申込みと競合せず、枠の計上も残らない
+   * （受付時点では確保しない）。
    */
-  private hasVacancy(): boolean {
-    const probe = this.roomCapacity.tryReserve("standard");
+  private hasVacancy(kind: RoomSlotKind = "standard"): boolean {
+    const probe = this.roomCapacity.tryReserve(kind);
     if (!probe.ok) return false;
     probe.slot.release();
     return true;
@@ -370,8 +509,9 @@ export abstract class MatchmakingRoom extends Room {
   }
 
   onLeave(client: Client, code?: number) {
-    // 待機中に接続が切れたら、その接続の検索を待機対象から外す（組み合わせ処理中なら、その組は成立させない）
-    this.endSearch(client.sessionId);
+    // 待機中に接続が切れたら、その接続の検索を待機対象から外す（組み合わせ処理中なら、その組は成立させない）。
+    // Bot 案内中なら案内を取り下げる（入室に成功した後の切断なら、入室先のルームは残る）
+    this.abandonSearch(client.sessionId);
     console.log(`[MatchmakingRoom ${this.roomId}] 退出 ${client.sessionId} (code ${code})`);
   }
 
