@@ -8,13 +8,14 @@
  * - `MATCHMAKING_MESSAGE.cancelSearch` は、送信者の現在の検索と searchId が一致したときだけ取り消し、
  *   `searchCancelled` を返す（13 2章-2）。取消後の startSearch は、新しい検索IDと期限で受け付ける。
  * - 待機用ルームは対戦ルームの枠を使わない。検索受付の時点でも協力プレイ用ルームの枠は確保しない（空きの確認だけ）。
- * - 待機中の検索はこのルームが持つ。検索中のプレイヤーは全員が同じ待機用ルームに入る前提とする
- *   （maxClients は既定の上限なし。複数の待機用ルームやプロセスに分かれると、組み合わせの相手が見えなくなる）。
+ * - 待機中の検索はこのルームが持つ。組み合わせの相手が見えるよう、待機用ルームは1サーバーに同時に1室だけにする。
+ *   joinOrCreate は既存の1室に集まり（maxClients は既定の上限なし）、2室目の作成（create）は onCreate で拒否する。
+ *   破棄されたら、次の作成を受け付ける。複数プロセスに分ける構成は対象外。
  *
  * 2人の組み合わせ、席予約の発行、60秒満了時の Bot への切り替えは後続。
  */
 
-import { type Client, Room } from "@colyseus/core";
+import { type Client, ErrorCode, Room, ServerError } from "@colyseus/core";
 import type {
   CancelSearchRequest,
   RoomsFullMessage,
@@ -36,6 +37,13 @@ interface WaitingSearch {
   endsAt: UnixTimeMs;
 }
 
+/**
+ * サーバーごとに、稼働中の待機用ルームの roomId。1サーバー1室に保つために使う。
+ * サーバーの識別には、createGameServer ごとに1つ作られ同じサーバーのルームで共有される roomCapacity を使う
+ * （キーとして使うだけで、枠は確保しないので対戦ルームの枠数には計上しない）。
+ */
+const activeMatchmakingRoomIds = new WeakMap<RoomCapacity, string>();
+
 export abstract class MatchmakingRoom extends Room {
   /** このサーバーの対戦ルームで共有する枠管理（gameServer.ts の派生クラスが渡す）。空きの確認だけに使う。 */
   protected abstract readonly roomCapacity: RoomCapacity;
@@ -48,6 +56,17 @@ export abstract class MatchmakingRoom extends Room {
     [MATCHMAKING_MESSAGE.cancelSearch]: (client: Client, request: CancelSearchRequest | undefined) =>
       this.cancelSearch(client, request),
   };
+
+  /** 同じサーバーで待機用ルームが稼働中なら、2室目の作成を拒否する（確認と登録は同期処理の中で一度に行う）。 */
+  onCreate() {
+    const existing = activeMatchmakingRoomIds.get(this.roomCapacity);
+    if (existing !== undefined) {
+      console.log(`[MatchmakingRoom ${this.roomId}] 待機用ルーム ${existing} が稼働中のため作成を拒否`);
+      throw new ServerError(ErrorCode.MATCHMAKE_UNHANDLED, "待機用ルームはすでにあります");
+    }
+    activeMatchmakingRoomIds.set(this.roomCapacity, this.roomId);
+    console.log(`[MatchmakingRoom ${this.roomId}] 作成`);
+  }
 
   private startSearch(client: Client) {
     const existing = this.searches.get(client.sessionId);
@@ -119,5 +138,14 @@ export abstract class MatchmakingRoom extends Room {
     // 待機中に接続が切れたら、その接続の検索を待機対象から外す
     this.endSearch(client.sessionId);
     console.log(`[MatchmakingRoom ${this.roomId}] 退出 ${client.sessionId} (code ${code})`);
+  }
+
+  onDispose() {
+    // 自分が登録したルームのときだけ解除する（作成を拒否されたルームの onDispose では、既存ルームの登録を消さない）。
+    // 拒否されたルームは動き出していないので、破棄のログも出さない（作成の連打でログを増やさない）
+    if (activeMatchmakingRoomIds.get(this.roomCapacity) === this.roomId) {
+      activeMatchmakingRoomIds.delete(this.roomCapacity);
+      console.log(`[MatchmakingRoom ${this.roomId}] 破棄`);
+    }
   }
 }
