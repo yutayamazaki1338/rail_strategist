@@ -4,14 +4,16 @@
  *
  * 対戦ルームの枠管理（rooms/roomCapacity.ts）は、サーバーを作るたびに1つ作り、同じサーバーの対戦ルームで共有する。
  * 協力プレイ用ルームはマッチング処理がサーバー内部から作成・席予約するもので、ブラウザからの作成・入室要求は拒否する。
+ * 待機用ルーム（相手検索）は枠管理を空きの確認だけに使い、入室では枠を消費しない。
  */
 
 import type { Server as HttpServer } from "node:http";
 import { defineRoom, defineServer, ErrorCode, ServerError } from "@colyseus/core";
 import { WebSocketTransport } from "@colyseus/ws-transport";
-import { COOP_GAME_ROOM, GAME_ROOM } from "../shared/messages/protocol";
+import { COOP_GAME_ROOM, GAME_ROOM, MATCHMAKING_ROOM } from "../shared/messages/protocol";
 import { CoopGameRoom } from "./rooms/CoopGameRoom";
 import { GameRoom } from "./rooms/GameRoom";
+import { MatchmakingRoom } from "./rooms/MatchmakingRoom";
 import { createRoomCapacity } from "./rooms/roomCapacity";
 
 export function createGameServer(httpServer: HttpServer) {
@@ -37,11 +39,17 @@ export function createGameServer(httpServer: HttpServer) {
     }
   }
 
+  /** このサーバーの枠管理を持つ待機用ルーム。 */
+  class ServerMatchmakingRoom extends MatchmakingRoom {
+    protected readonly roomCapacity = roomCapacity;
+  }
+
   return defineServer({
     transport: new WebSocketTransport({ server: httpServer }),
     rooms: {
       [GAME_ROOM]: defineRoom(ServerGameRoom),
       [COOP_GAME_ROOM]: defineRoom(ServerCoopGameRoom),
+      [MATCHMAKING_ROOM]: defineRoom(ServerMatchmakingRoom),
     },
     greet: false,
   });
