@@ -1,6 +1,7 @@
 /**
  * Colyseus 接続ラッパー（docs/03_file_structure.md、docs/12_solo_integration_design.md）。
  * 画面からは入室・初期状態の受信・操作確定・退出だけを使い、SDK の詳細を隠す。
+ * 協力プレイの待機用ルーム（docs/13）も同様に包む。
  */
 
 import { Client } from "@colyseus/sdk";
@@ -8,10 +9,13 @@ import { collectTurnActions, getSoloPlayerCompany } from "../../shared/engine/tu
 import type {
   CommitTurnRejection,
   InitialStateMessage,
+  MatchFoundMessage,
+  RoomsFullMessage,
+  SearchAcceptedMessage,
   TurnActions,
   TurnResolvedMessage,
 } from "../../shared/messages/protocol";
-import { GAME_ROOM, MESSAGE } from "../../shared/messages/protocol";
+import { GAME_ROOM, MATCHMAKING_MESSAGE, MATCHMAKING_ROOM, MESSAGE } from "../../shared/messages/protocol";
 import type { GameState } from "../../shared/types/game";
 
 /** 入室中の対戦。退出には leave を呼ぶ。 */
@@ -60,4 +64,51 @@ export async function joinSoloRoom(url: string = serverUrl()): Promise<RoomSessi
     await room.leave().catch(() => {});
     throw error;
   }
+}
+
+/** 待機用ルームからの通知を受け取る処理（画面が渡す）。 */
+export interface MatchmakingHandlers {
+  /** 検索を受け付けた（検索ID・待機期限）。 */
+  onSearchAccepted(message: SearchAcceptedMessage): void;
+  /** マッチ成立（人同士、または opponent: "bot" の Bot 案内）。 */
+  onMatchFound(message: MatchFoundMessage): void;
+  /** 対戦ルームに空きがない（検索開始時は searchId: null）。 */
+  onRoomsFull(message: RoomsFullMessage): void;
+  /** leave() を呼んでいないのに待機接続が切れた（サーバー停止・回線断など）。任意。 */
+  onDisconnected?(code: number): void;
+}
+
+/** 待機用ルームへの接続。 */
+export interface MatchmakingSession {
+  /** 相手検索を始める。 */
+  startSearch(): void;
+  /** 待機接続を終える。 */
+  leave(): Promise<unknown>;
+}
+
+/**
+ * 協力プレイの待機用ルームに接続する（同じサーバーの待機用ルームは1室なので joinOrCreate で集まる）。
+ * 通知の受信処理は、このセッションを返す前（＝startSearch を送れるようになる前）に登録する。
+ */
+export async function joinMatchmakingRoom(
+  handlers: MatchmakingHandlers,
+  url: string = serverUrl(),
+): Promise<MatchmakingSession> {
+  const room = await new Client(url).joinOrCreate(MATCHMAKING_ROOM);
+  room.onMessage<SearchAcceptedMessage>(MATCHMAKING_MESSAGE.searchAccepted, (m) => handlers.onSearchAccepted(m));
+  room.onMessage<MatchFoundMessage>(MATCHMAKING_MESSAGE.matchFound, (m) => handlers.onMatchFound(m));
+  room.onMessage<RoomsFullMessage>(MATCHMAKING_MESSAGE.roomsFull, (m) => handlers.onRoomsFull(m));
+
+  // 自分の leave() かを自前で記録する。サーバー停止時の切断も既定では CONSENTED（4000）で届くため、close code では区別できない
+  let leaving = false;
+  room.onLeave((code) => {
+    if (!leaving) handlers.onDisconnected?.(code);
+  });
+  return {
+    startSearch: () => room.send(MATCHMAKING_MESSAGE.startSearch),
+    leave: () => {
+      leaving = true;
+      return room.leave();
+    },
+  };
 }
