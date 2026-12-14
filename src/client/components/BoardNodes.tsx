@@ -3,8 +3,8 @@
  * BoardCanvas.tsx から切り出した。スタイルは BoardCanvas.css のクラスを使う。
  */
 
-import type { BlockNode, Board, FacilityNode } from "../../shared/types/board";
-import { getFacilityTrainCount, getNextExitTrainId, isExitReservable } from "../../shared/types/board";
+import type { BlockNode, Board, FacilityNode, NodeId } from "../../shared/types/board";
+import { getFacilityTrainCount, getNextExitTrainId, isBlock, isExitReservable } from "../../shared/types/board";
 import { getNodeDisplayName, getReservedExitEdge } from "../../shared/engine/resolveSampleTurn";
 import type { NodeLayout } from "./boardLayout";
 
@@ -35,10 +35,31 @@ export function BlockShape({ block, node, occupied }: { block: BlockNode; node: 
       <text x={x + 10} y={node.cy + 4} className="bc-block__label bc-block__label--inside">
         {label}
       </text>
+      {/* 直通境界は、列車を送り出す側と受け取る側の会社を示す（04 6.3章） */}
+      {block.location === "border" && (
+        <title>{`会社間境界 ${block.line === "green" ? "緑線" : "青線"} ${block.fromCompany}社 → ${block.toCompany}社`}</title>
+      )}
     </g>
   );
 }
 
+const CYCLE_HINT = "クリックで切り替え：予約なし → 出庫先1 → 出庫先2 → 予約なし（先に入庫した編成から出庫）";
+
+/** 出庫先の短い名前（幅の狭い終点車庫のボタン用）。駅構内ブロックは「緑／青＋本線／待避」。 */
+function shortTargetName(board: Board, nodeId: NodeId): string {
+  const node = board.nodes[nodeId];
+  if (node && isBlock(node) && node.location === "station") {
+    return `${node.line === "green" ? "緑" : "青"}${node.track === "main" ? "本線" : "待避"}`;
+  }
+  return getNodeDisplayName(board, nodeId);
+}
+
+/**
+ * 特殊拠点。形状（`node.shape`）で配置を分ける。
+ * - depot：名前（左）と件数（右）を1行に並べる。
+ * - cargo：名前の行と件数の行に分ける。名前に会社名がなければ前に付ける。
+ * - garage：幅が狭いため、名前・件数・出庫ボタンを中央そろえで縦に積む。
+ */
 export function FacilityShape({
   board,
   facility,
@@ -56,6 +77,21 @@ export function FacilityShape({
 }) {
   const x = node.cx - node.w / 2;
   const y = node.cy - node.h / 2;
+  const compact = node.shape === "garage";
+  // 名前と件数の位置（x と文字そろえ）。形状ごとにここで決める
+  const left = x + 34;
+  const text: {
+    nameX: number;
+    nameAnchor: "middle" | undefined;
+    countX: number;
+    countY: number;
+    countAnchor: "middle" | "end" | undefined;
+  } =
+    node.shape === "garage"
+      ? { nameX: node.cx, nameAnchor: "middle", countX: node.cx, countY: y + 43, countAnchor: "middle" }
+      : node.shape === "cargo"
+        ? { nameX: left, nameAnchor: undefined, countX: left, countY: y + 43, countAnchor: undefined }
+        : { nameX: left, nameAnchor: undefined, countX: x + node.w - 12, countY: y + 23, countAnchor: "end" };
   const count = getFacilityTrainCount(facility);
   const countLabel =
     facility.facilityKind === "terminalGarage"
@@ -63,20 +99,41 @@ export function FacilityShape({
       : facility.facilityKind === "cargoBase"
         ? `貨物待機 ${count}`
         : `格納 ${count} 編成`;
+  // 積み込み基地の名前には会社名がないため、前に付ける（車両基地・終点車庫は名前に会社名が入っている）
+  const companyLabel = `${facility.company}社`;
+  const name =
+    facility.facilityKind === "cargoBase" && !facility.name.startsWith(companyLabel)
+      ? `${companyLabel} ${facility.name}`
+      : facility.name;
   const nextId = getNextExitTrainId(facility);
   const reservable = isExitReservable(facility);
   const reserved = getReservedExitEdge(board, facility);
   const canPress = reservable && !disabled && (count > 0 || reserved !== null);
   const btnY = y + node.h - 30;
+  const fullLabel = reserved
+    ? `出庫 ▸ ${getNodeDisplayName(board, reserved.to)}${nextId ? `（${nextId}）` : ""}`
+    : count > 0
+      ? `出庫：予約なし（次は ${nextId}）`
+      : "出庫：格納編成なし";
+  const buttonText = compact
+    ? reserved
+      ? `出庫▸${shortTargetName(board, reserved.to)}`
+      : count > 0
+        ? "予約なし"
+        : "編成なし"
+    : fullLabel;
+  const variant = facility.facilityKind === "cargoBase" ? ` bc-facility--${facility.variant}` : "";
 
   return (
-    <g className={`bc-facility bc-facility--${facility.facilityKind}${blocked ? " is-blocked" : ""}`}>
+    <g
+      className={`bc-facility bc-facility--${facility.facilityKind} bc-facility--company-${facility.company}${variant}${blocked ? " is-blocked" : ""}`}
+    >
       <rect x={x} y={y} width={node.w} height={node.h} rx={10} className="bc-facility__body" />
-      <path d={`M ${x + 12} ${y + 20} l 8 -8 l 8 8 v 8 h -16 z`} className="bc-facility__icon" />
-      <text x={x + 34} y={y + 23} className="bc-facility__name">
-        {facility.name}
+      {!compact && <path d={`M ${x + 12} ${y + 20} l 8 -8 l 8 8 v 8 h -16 z`} className="bc-facility__icon" />}
+      <text x={text.nameX} y={y + 23} textAnchor={text.nameAnchor} className="bc-facility__name">
+        {name}
       </text>
-      <text x={x + node.w - 12} y={y + 23} textAnchor="end" className="bc-facility__count">
+      <text x={text.countX} y={text.countY} textAnchor={text.countAnchor} className="bc-facility__count">
         {countLabel}
       </text>
       {reservable ? (
@@ -87,16 +144,12 @@ export function FacilityShape({
             if (canPress) onCycleExit();
           }}
           role="button"
-          aria-label={`${facility.name}の出庫予約を切り替える`}
+          aria-label={`${name}の出庫予約を切り替える`}
         >
-          <title>クリックで切り替え：予約なし → 出庫先1 → 出庫先2 → 予約なし（先に入庫した編成から出庫）</title>
+          <title>{compact ?`${CYCLE_HINT}（${fullLabel}）` : CYCLE_HINT}</title>
           <rect x={x + 10} y={btnY} width={node.w - 20} height={22} rx={11} className="bc-exit-btn__body" />
           <text x={node.cx} y={btnY + 15} textAnchor="middle" className="bc-exit-btn__text">
-            {reserved
-              ? `出庫 ▸ ${getNodeDisplayName(board, reserved.to)}${nextId ? `（${nextId}）` : ""}`
-              : count > 0
-                ? `出庫：予約なし（次は ${nextId}）`
-                : "出庫：格納編成なし"}
+            {buttonText}
           </text>
         </g>
       ) : (
