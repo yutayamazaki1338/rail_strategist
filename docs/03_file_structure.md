@@ -19,9 +19,9 @@ rail_strategist/
 │   │   │   └── game.test.ts       # game.ts の補助関数のテスト
 │   │   ├── messages/
 │   │   │   └── protocol.ts        # ルーム名、メッセージ名、送受信データの型
-│   │   ├── board/                 # （予定）全盤面
-│   │   │   ├── fullBoard.ts       # （予定）A社・B社の全盤面（10駅・66ブロック・特殊拠点6か所・引き返し線4本）の生成。チュートリアル盤面とは独立
-│   │   │   └── fullBoard.test.ts  # （予定）件数・接続・引き返し線・境界の検証
+│   │   ├── board/                 # 全盤面
+│   │   │   ├── fullBoard.ts       # A社・B社の全盤面（10駅・66ブロック・特殊拠点6か所・引き返し線4本）の生成。チュートリアル盤面とは独立
+│   │   │   └── fullBoard.test.ts  # 件数・接続・引き返し線・境界の検証
 │   │   ├── fixtures/
 │   │   │   └── sampleBoardState.ts # サーバーと画面モックで共有する検証用盤面（A社3駅のチュートリアル規模。全盤面とは別）
 │   │   └── engine/
@@ -35,22 +35,22 @@ rail_strategist/
 │   │
 │   ├── client/                    # フロントエンド（2D路線図・操作UI）
 │   │   ├── main.tsx               # React のエントリポイント
-│   │   ├── App.tsx                # 画面の切り替え（タイトル、ソロ入室、マッチング、運行。開発時のみ盤面デザインのプレビュー（予定））
+│   │   ├── App.tsx                # 画面の切り替え（タイトル、ソロ入室、マッチング、運行。開発時のみ盤面デザインのプレビュー）
 │   │   ├── mocks/                 # AWS/サーバ不要でUIを動かすためのモック
 │   │   │   ├── mockMatchmaking.ts        # 協力プレイのマッチング（模擬）と Ready の状態遷移
 │   │   │   ├── mockMatchmaking.test.ts
-│   │   │   └── fullBoardPreviewState.ts  # （予定）全盤面に描画確認用の仮の列車・乗客・格納を載せたゲーム状態（正式な初期配置ではない）
+│   │   │   └── fullBoardPreviewState.ts  # 全盤面に描画確認用の仮の列車・乗客・格納を載せたゲーム状態（正式な初期配置ではない）
 │   │   ├── components/
-│   │   │   ├── TitleMenu.tsx      # タイトルメニュー（開発時のみ盤面デザインのプレビューへの項目を表示（予定））
+│   │   │   ├── TitleMenu.tsx      # タイトルメニュー（開発時のみ盤面デザインのプレビューへの項目を表示）
 │   │   │   ├── MatchingScreen.tsx # 協力プレイのマッチング画面
 │   │   │   ├── SoloJoinScreen.tsx # ソロ入室中と失敗時の画面
 │   │   │   ├── Screens.css        # タイトル・マッチング画面のスタイル
 │   │   │   ├── BoardCanvas.tsx    # 運行画面の組み立て（各レイヤー・パネルへのデータの受け渡し）
 │   │   │   ├── BoardCanvas.css    # 運行画面全体のスタイル（各レイヤー・パネル共通）
 │   │   │   ├── useBoardTurn.ts    # ターン進行（Ready・操作指示・ターン解決・演出タイマー）
-│   │   │   ├── boardLayout.ts     # 盤面の描画座標と線路の経路の計算（全盤面の引き返し線の向き・終点車庫・拠点の大きさを追加予定）
-│   │   │   ├── boardLayout.test.ts # （予定）全盤面とチュートリアル盤面の座標・経路の検証
-│   │   │   ├── BoardDesignPreview.tsx # （予定）全盤面の表示専用プレビュー画面（開発用。操作・通信なし）
+│   │   │   ├── boardLayout.ts     # 盤面の描画座標と線路の経路の計算（全盤面の引き返し線の向き・終点車庫への線・拠点の寸法・会社の領域に対応）
+│   │   │   ├── boardLayout.test.ts # 全盤面とチュートリアル盤面の座標・経路の検証
+│   │   │   ├── BoardDesignPreview.tsx # 全盤面の表示専用プレビュー画面（開発用。操作・通信なし）
 │   │   │   ├── boardOrders.ts     # 指示の巡回順・指示の説明文・進路の警告
 │   │   │   ├── boardOrders.test.ts
 │   │   │   ├── resolutionFx.ts    # 解決演出の表示状態・ステップ名・ターンのログの型

@@ -12,9 +12,9 @@
 - `src/shared/types/game.ts`：ゲーム状態（`GameState`）・ターン・減点
 - `src/shared/fixtures/sampleBoardState.ts`：ソロと画面モックで共有する検証用盤面
 - `src/shared/engine/resolveSampleTurn.ts`：有向エッジによる移動候補の判定と、1ターンの簡易解決（画面確認用）
-- `src/shared/board/fullBoard.ts`：（予定）A社・B社の全盤面（10駅・66ブロック）の生成。7章を参照
+- `src/shared/board/fullBoard.ts`：A社・B社の全盤面（10駅・66ブロック）の生成。7章を参照
 
-全盤面のデザイン確認用（予定。7章を参照）
+全盤面のデザイン確認用（7章を参照）
 
 - `src/client/mocks/fullBoardPreviewState.ts`：全盤面に描画確認用の仮データを載せたゲーム状態
 - `src/client/components/BoardDesignPreview.tsx`：全盤面の表示専用プレビュー画面
@@ -125,7 +125,7 @@ A社・B社の盤面と会社間の直通境界ブロックは1つのグラフ�
 
 座標と線路の形状は、`boardLayout.ts` の仮の配置規則で決める描画専用の情報であり、仕様としては固定しない。移動の可否や候補は有向エッジ（`resolveSampleTurn.ts` の `getMoveOptions` など）だけで判定し、座標は参照しない。
 
-## 7. 全盤面データとデザイン確認（予定）
+## 7. 全盤面データとデザイン確認
 
 `04_board_layout.md` の全盤面（全10駅、66ブロック、特殊拠点6か所、引き返し線4本）をデータとして生成し、描画を確認するための仕様。実装の工程とファイルは `03_file_structure.md`「全盤面デザインの実装で変更するファイル」を参照する。盤面の仕様は 04 に従い、ここでは変更しない。
 
