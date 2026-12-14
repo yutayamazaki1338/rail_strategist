@@ -14,6 +14,19 @@ import { AFTER_SPAWN } from "./resolutionFx";
 const SLOT_W = 20;
 const SLOT_GAP = 5;
 
+/** 駅構造の表示名（看板のツールチップ用）。 */
+const STRUCTURE_LABEL = { major: "主要駅", intermediate: "中間駅" } as const;
+
+/**
+ * 駅名看板の幅。駅名は全角で描くため、1文字を駅名のフォントサイズ（`.bc-sign__name` の 14px）の幅として見積もり、
+ * 左右に余白を足す。字間（同クラスの `letter-spacing: 0.04em`＝1文字約0.6px）は余白でまかなう（13文字で約7px）。
+ * 短い駅名でも最低幅を保つ。フォントサイズや字間を変えるときは、この見積もりも合わせて見直す。
+ */
+const SIGN_CHAR_W = 14;
+function signWidth(name: string): number {
+  return Math.max(118, name.length * SIGN_CHAR_W + 28);
+}
+
 function Passenger({ x, y, color, isNew }: { x: number; y: number; color: PassengerColor | null; isNew: boolean }) {
   if (!color) {
     return <rect x={x - SLOT_W / 2} y={y - 13} width={SLOT_W} height={26} rx={5} className="bc-slot bc-slot--empty" />;
@@ -77,16 +90,17 @@ export function BoardStations({ board, layout, fx }: { board: Board; layout: Boa
         const overflow = !!fx && AFTER_SPAWN.has(fx.step) && fx.overflow.has(station.id);
         const collected = !!fx && fx.step === "collect" && fx.collected.has(station.id);
         const before = fx && AFTER_SPAWN.has(fx.step) ? fx.beforeSpawn[station.id] ?? null : null;
-        const signW = Math.max(118, station.name.length * 14 + 28);
+        const signW = signWidth(station.name);
         const cls = `${overflow ? " is-overflow" : ""}${collected ? " is-collected" : ""}`;
         return (
-          <g key={station.id} className={`bc-station bc-station--${station.company}${cls}`}>
+          <g key={station.id} className={`bc-station bc-station--${station.company} bc-station--${station.structure}${cls}`}>
             {/* 看板からホームへの支柱 */}
             <line x1={s.cx} y1={LAYOUT.slotsY + 16} x2={s.cx} y2={s.y} className="bc-station__post" />
             {/* ホーム */}
             <rect x={s.x} y={s.y} width={s.w} height={s.h} rx={10} className="bc-station__platform" />
             {/* 駅名看板 */}
             <g className="bc-sign">
+              <title>{`${station.name}（${station.company}社・${STRUCTURE_LABEL[station.structure]}・最大待機${station.capacity}人）`}</title>
               <rect x={s.cx - signW / 2} y={LAYOUT.signTop} width={signW} height={LAYOUT.signH} rx={6} className="bc-sign__board" />
               <rect x={s.cx - signW / 2} y={LAYOUT.signTop + LAYOUT.signH - 6} width={signW} height={6} className="bc-sign__band" />
               <text x={s.cx} y={LAYOUT.signTop + 20} textAnchor="middle" className="bc-sign__name">
