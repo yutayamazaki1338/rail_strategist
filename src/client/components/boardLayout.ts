@@ -6,8 +6,17 @@
  * 駅名看板と待機スロットは、読みやすさのため盤面上部の帯にそろえて置く（08_operation_screen.md 1章）。
  */
 
-import type { Board, BoardEdge, NodeId, StationId } from "../../shared/types/board";
-import { isBlock } from "../../shared/types/board";
+import type {
+  BlockNode,
+  Board,
+  BoardEdge,
+  CompanyId,
+  FacilityKind,
+  NodeId,
+  StationId,
+  TravelDirection,
+} from "../../shared/types/board";
+import { LINE_DIRECTIONS, isBlock } from "../../shared/types/board";
 
 /** レイアウトの基本寸法（px）。 */
 export const LAYOUT = {
@@ -29,9 +38,11 @@ export const LAYOUT = {
  * - platform: 駅構内ブロック（ホーム／待避線の停車位置）
  * - section:  駅間ブロック（閉塞区間のカプセル）
  * - border:   直通境界ブロック
- * - facility: 特殊拠点（車両基地など）
+ * - depot:    車両基地
+ * - cargo:    積み込み基地
+ * - garage:   終点車庫（路線の終端。駅構内の本線・待避線と横方向の線で結ぶ）
  */
-export type NodeShape = "platform" | "section" | "border" | "facility";
+export type NodeShape = "platform" | "section" | "border" | "depot" | "cargo" | "garage";
 
 /** ノード1つの描画情報（中心座標と大きさ）。 */
 export interface NodeLayout {
@@ -54,11 +65,21 @@ export interface StationLayout {
   h: number;
 }
 
+/** 横の範囲（左端 x と幅）。 */
+export interface Span {
+  x: number;
+  w: number;
+}
+
 export interface BoardLayout {
   width: number;
   height: number;
   nodes: Record<NodeId, NodeLayout>;
   stations: Record<StationId, StationLayout>;
+  /** 会社の領域（その会社のブロック・拠点が占める範囲。直通境界ブロックは含まない）。チュートリアル盤面は A社のみ。 */
+  companies: Partial<Record<CompanyId, Span>>;
+  /** 会社間の直通境界ブロックが占める範囲。境界がない盤面は null。 */
+  border: Span | null;
 }
 
 export interface Pt {
@@ -70,8 +91,31 @@ const SIZE: Record<NodeShape, { w: number; h: number }> = {
   platform: { w: 104, h: 30 },
   section: { w: 86, h: 26 },
   border: { w: 86, h: 26 },
-  facility: { w: 236, h: 76 },
+  depot: { w: 236, h: 76 },
+  cargo: { w: 236, h: 76 },
+  garage: { w: 100, h: 88 },
 };
+
+const BLOCK_SHAPE: Record<BlockNode["location"], NodeShape> = {
+  station: "platform",
+  section: "section",
+  border: "border",
+};
+
+const FACILITY_SHAPE: Record<FacilityKind, NodeShape> = {
+  depot: "depot",
+  cargoBase: "cargo",
+  terminalGarage: "garage",
+};
+
+/** 横の範囲 [left, right] を広げる。 */
+function extend(range: { left: number; right: number } | undefined, left: number, right: number) {
+  return range ? { left: Math.min(range.left, left), right: Math.max(range.right, right) } : { left, right };
+}
+
+function toSpan(range: { left: number; right: number }): Span {
+  return { x: range.left, w: range.right - range.left };
+}
 
 function toPx(x: number, y: number): { cx: number; cy: number } {
   return { cx: LAYOUT.padX + x * LAYOUT.colW, cy: LAYOUT.padTop + y * LAYOUT.rowH };
@@ -81,20 +125,15 @@ function toPx(x: number, y: number): { cx: number; cy: number } {
 export function computeBoardLayout(board: Board): BoardLayout {
   const nodes: Record<NodeId, NodeLayout> = {};
   let maxX = 0;
-  let maxY = 0;
+  let bottom = 0;
 
   for (const node of Object.values(board.nodes)) {
     const p = node.position ?? { x: 0, y: 0 };
     maxX = Math.max(maxX, p.x);
-    maxY = Math.max(maxY, p.y);
-    const shape: NodeShape = isBlock(node)
-      ? node.location === "station"
-        ? "platform"
-        : node.location === "section"
-          ? "section"
-          : "border"
-      : "facility";
-    nodes[node.id] = { id: node.id, shape, ...toPx(p.x, p.y), ...SIZE[shape] };
+    const shape = isBlock(node) ? BLOCK_SHAPE[node.location] : FACILITY_SHAPE[node.facilityKind];
+    const nl: NodeLayout = { id: node.id, shape, ...toPx(p.x, p.y), ...SIZE[shape] };
+    nodes[node.id] = nl;
+    bottom = Math.max(bottom, nl.cy + nl.h / 2);
   }
 
   const stations: Record<StationId, StationLayout> = {};
@@ -109,11 +148,28 @@ export function computeBoardLayout(board: Board): BoardLayout {
     stations[station.id] = { id: station.id, cx, x: cx - w / 2, y, w, h: maxYb - minY + 60 };
   }
 
+  // 会社の領域と直通境界の横の範囲（ノードの枠の左右端から求める）
+  const companyRanges: Partial<Record<CompanyId, { left: number; right: number }>> = {};
+  let borderRange: { left: number; right: number } | undefined;
+  for (const node of Object.values(board.nodes)) {
+    const nl = nodes[node.id]!;
+    const left = nl.cx - nl.w / 2;
+    const right = nl.cx + nl.w / 2;
+    if (nl.shape === "border") borderRange = extend(borderRange, left, right);
+    else companyRanges[node.company] = extend(companyRanges[node.company], left, right);
+  }
+  const companies: Partial<Record<CompanyId, Span>> = {};
+  for (const [company, range] of Object.entries(companyRanges) as [CompanyId, { left: number; right: number }][]) {
+    companies[company] = toSpan(range);
+  }
+
   return {
     width: LAYOUT.padX * 2 + maxX * LAYOUT.colW,
-    height: LAYOUT.padTop + maxY * LAYOUT.rowH + SIZE.facility.h / 2 + LAYOUT.padBottom,
+    height: bottom + LAYOUT.padBottom,
     nodes,
     stations,
+    companies,
+    border: borderRange ? toSpan(borderRange) : null,
   };
 }
 
@@ -159,9 +215,16 @@ function facilityLinkPoints(block: NodeLayout, facility: NodeLayout): Pt[] {
   ];
 }
 
-/** 引き返し線（待避線の外側から反対路線の待避線へ回り込む U ターン）の端点と制御点。 */
-function reversalCurve(a: NodeLayout, b: NodeLayout, boardWidth: number): { d: string; labelX: number; labelY: number } {
-  const side = a.cx <= boardWidth / 2 ? -1 : 1;
+/**
+ * 引き返し線（待避線の外側から反対路線の待避線へ回り込む U ターン）の端点と制御点。
+ * direction は張り出す向きで、接続元路線の進行方向（`LINE_DIRECTIONS`）の外側へ回り込む。
+ */
+function reversalCurve(
+  a: NodeLayout,
+  b: NodeLayout,
+  direction: TravelDirection,
+): { d: string; labelX: number; labelY: number } {
+  const side = direction === "west" ? -1 : 1;
   const sx = a.cx + (side * a.w) / 2;
   const ex = b.cx + (side * b.w) / 2;
   const bulge = 58;
@@ -214,13 +277,16 @@ export function edgePath(
   if (!a || !b) return null;
 
   if (edge.kind === "reversal") {
-    const c = reversalCurve(a, b, layout.width);
+    const c = reversalCurve(a, b, LINE_DIRECTIONS[edge.fromLine]);
     return { d: c.d, label: { x: c.labelX, y: c.labelY } };
   }
 
+  // 終点車庫は路線の終端にあり、駅構内の本線・待避線と同じ横向きの線（railPoints）で結ぶ。
+  // 車両基地・積み込み基地は、駅間の下に置かれるため垂直寄りの線（facilityLinkPoints）で結ぶ。
+  const garageLink = (edge.kind === "entry" ? b : edge.kind === "exit" ? a : null)?.shape === "garage";
   let points: Pt[];
-  if (edge.kind === "entry") points = facilityLinkPoints(a, b);
-  else if (edge.kind === "exit") points = facilityLinkPoints(b, a).reverse();
+  if (edge.kind === "entry" && !garageLink) points = facilityLinkPoints(a, b);
+  else if (edge.kind === "exit" && !garageLink) points = facilityLinkPoints(b, a).reverse();
   else points = railPoints({ x: a.cx, y: a.cy }, { x: b.cx, y: b.cy });
 
   return { d: toD(trim === undefined ? points : trimPoints(points, a, b, trim)) };

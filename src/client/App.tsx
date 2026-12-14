@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { Suspense, lazy, useRef, useState } from "react";
 import type { GameState } from "../shared/types/game";
 import { BoardCanvas } from "./components/BoardCanvas";
 import type { CoopRoomHandoff } from "./components/MatchingScreen";
@@ -9,8 +9,17 @@ import { createCoopSampleState } from "./mocks/mockMatchmaking";
 import type { CoopRoomSession, RoomSession } from "./network/roomClient";
 import "./components/Screens.css";
 
+/**
+ * 全盤面のデザイン確認用プレビュー（開発用。docs/06 7.3章）。
+ * 開発時（import.meta.env.DEV）だけ読み込む。本番ビルドでは DEV が偽に置き換わり、プレビューのコードごと除かれる。
+ */
+const BoardDesignPreview = import.meta.env.DEV
+  ? lazy(() => import("./components/BoardDesignPreview").then((m) => ({ default: m.BoardDesignPreview })))
+  : null;
+
 type Screen =
   | { name: "title" }
+  | { name: "boardPreview" }
   | { name: "joining" }
   | { name: "matching" }
   | { name: "game"; mode: "solo"; initialState: GameState; session: RoomSession }
@@ -48,7 +57,20 @@ export function App() {
 
   switch (screen.name) {
     case "title":
-      return <TitleMenu onSolo={() => setScreen({ name: "joining" })} onCoop={() => setScreen({ name: "matching" })} />;
+      return (
+        <TitleMenu
+          onSolo={() => setScreen({ name: "joining" })}
+          onCoop={() => setScreen({ name: "matching" })}
+          onPreview={BoardDesignPreview ? () => setScreen({ name: "boardPreview" }) : undefined}
+        />
+      );
+    case "boardPreview":
+      // 開発時のみ到達できる（本番ビルドでは onPreview が渡らず、この画面へ遷移しない）
+      return BoardDesignPreview ? (
+        <Suspense fallback={null}>
+          <BoardDesignPreview onExit={toTitle} />
+        </Suspense>
+      ) : null;
     case "joining":
       return (
         <SoloJoinScreen
