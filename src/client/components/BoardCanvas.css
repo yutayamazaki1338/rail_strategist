@@ -25,6 +25,9 @@
   --bc-royal: #c9a13b;
   --bc-royal-2: #5b3b72;
   --bc-freight: #7a6a52;
+  --bc-garage: #6b5a44; /* 終点車庫：焦げ茶 */
+  --bc-port: #4f7482; /* 港湾詰め込み基地：青みがかった灰色 */
+  --bc-mountain: #8a7048; /* 山岳物資基地：土色 */
 
   --bc-accent: #d2692f;
   --bc-go: #4f9a5d;
@@ -249,6 +252,10 @@ body {
 }
 .bc-sign__band { fill: var(--bc-company-a); }
 .bc-station--B .bc-sign__band { fill: var(--bc-company-b); }
+/* B社の駅：A社を標準とし、B社だけを上書きする（主要駅・中間駅はホームの高さで見分けられるため、構造のクラスにはスタイルを付けない）。
+   ホームの規則は、回収の強調（.bc-station.is-collected）と詳細度が同じなので、それより前に置く */
+.bc-station--B .bc-station__platform { fill: #e6ece4; stroke: #aebfb4; }
+.bc-station--B .bc-sign__board { stroke: #3d5f66; }
 .bc-sign__name {
   font-size: 14px;
   font-weight: 800;
@@ -312,6 +319,12 @@ body {
   stroke-dasharray: 6 4;
 }
 .bc-rail--depot .bc-rail__bed { opacity: 0.3; }
+/* 積み込み基地・終点車庫への線は、拠点への線（bc-rail--depot）に重ねて色と形を変える */
+.bc-rail--cargo .bc-rail__line { stroke: var(--bc-freight); }
+.bc-rail--garage .bc-rail__line { stroke: var(--bc-garage); stroke-width: 4; stroke-dasharray: none; }
+.bc-rail--garage .bc-rail__bed { opacity: 0.55; }
+/* 直通境界につながる線路は、枕木を金色にして会社の境目を示す */
+.bc-rail--border .bc-rail__bed { stroke: var(--bc-royal); opacity: 0.8; }
 .bc-rail__label {
   font-size: 15px;
   font-weight: 700;
@@ -333,6 +346,9 @@ body {
   fill: var(--bc-muted);
 }
 .bc-block__label--inside { font-size: 9px; }
+/* 直通境界ブロックは、枠線を太く・ラベルを濃くして駅間ブロックと見分ける */
+.bc-block--border .bc-block__body { stroke-width: 3; }
+.bc-block--border .bc-block__label { fill: var(--bc-ink); font-weight: 800; }
 
 /* ---------- 拠点 ---------- */
 .bc-facility__body {
@@ -345,6 +361,23 @@ body {
 .bc-facility__count { font-size: 12px; font-weight: 700; fill: var(--bc-depot); }
 .bc-facility__note { font-size: 11px; fill: var(--bc-muted); }
 .bc-facility.is-blocked .bc-facility__body { animation: bc-blink-red 0.5s ease-in-out 4; }
+/* 積み込み基地（茶系）。港湾は青みがかった灰色、山岳は土色で見分ける（複合セレクタにして、書く順序に依存させない） */
+.bc-facility--cargoBase .bc-facility__body { fill: #eee8da; stroke: var(--bc-freight); }
+.bc-facility--cargoBase .bc-facility__icon { fill: var(--bc-freight); }
+.bc-facility--cargoBase .bc-facility__count { fill: var(--bc-garage); }
+.bc-facility--cargoBase.bc-facility--port .bc-facility__body { fill: #e2ecee; stroke: var(--bc-port); }
+.bc-facility--cargoBase.bc-facility--port .bc-facility__icon { fill: var(--bc-port); }
+.bc-facility--cargoBase.bc-facility--port .bc-facility__count { fill: #3f6270; }
+.bc-facility--cargoBase.bc-facility--mountain .bc-facility__body { fill: #ece5d3; stroke: var(--bc-mountain); }
+.bc-facility--cargoBase.bc-facility--mountain .bc-facility__icon { fill: var(--bc-mountain); }
+.bc-facility--cargoBase.bc-facility--mountain .bc-facility__count { fill: #6e5a38; }
+/* 終点車庫（焦げ茶の太い枠）。出庫ボタンは枠線と文字色だけを変え、予約中・ホバーの配色（詳細度が高い）は邪魔しない */
+.bc-facility--terminalGarage .bc-facility__body { fill: #e9e3d6; stroke: var(--bc-garage); stroke-width: 2.5; }
+.bc-facility--terminalGarage .bc-facility__count { fill: var(--bc-garage); }
+.bc-facility--terminalGarage .bc-exit-btn__body { stroke: var(--bc-garage); }
+.bc-facility--terminalGarage .bc-exit-btn__text { fill: var(--bc-garage); }
+/* B社の拠点は名前を会社色にする（A社は標準の色のまま） */
+.bc-facility--company-B .bc-facility__name { fill: var(--bc-company-b); }
 
 .bc-exit-btn { cursor: pointer; }
 .bc-exit-btn__body {
