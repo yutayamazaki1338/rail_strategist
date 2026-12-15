@@ -1,6 +1,6 @@
 import { Suspense, lazy, useRef, useState } from "react";
-import type { GameState } from "../shared/types/game";
-import { BoardCanvas } from "./components/BoardCanvas";
+import type { CompanyId, GameState } from "../shared/types/game";
+import { BoardCanvas, CoopBoardCanvas } from "./components/BoardCanvas";
 import type { CoopRoomHandoff } from "./components/MatchingScreen";
 import { MatchingScreen } from "./components/MatchingScreen";
 import { SoloJoinScreen } from "./components/SoloJoinScreen";
@@ -23,14 +23,19 @@ type Screen =
   | { name: "joining" }
   | { name: "matching" }
   | { name: "game"; mode: "solo"; initialState: GameState; session: RoomSession }
+  /** 人同士の協力プレイ（サーバー同期）。担当会社はマッチで割り当てられたもの。disconnected は予期しない切断を受けたこと。 */
+  | { name: "game"; mode: "coopSync"; company: CompanyId; session: CoopRoomSession; disconnected: boolean }
+  /** Bot相手の協力プレイ（従来のモック）。 */
   | { name: "game"; mode: "coop"; initialState: GameState; session: CoopRoomSession }
   | { name: "coopExpired" };
 
 /**
  * 画面エントリ。タイトル → 運行盤面 の流れを切り替える。
  * - ソロ：サーバーの対戦ルームに入室し、受け取った初期盤面で運行画面を開く（docs/12）。
- * - 協力プレイ：マッチング画面で入室した協力プレイ用ルームの接続を引き取り、運行画面の間は保持する（docs/13）。
- *   盤面とターン解決はまだサンプル（モック）のまま。入室期限切れの通知が届いたら接続を閉じて知らせる。
+ * - 協力プレイ（人同士）：マッチング画面で入室した協力プレイ用ルームの接続を引き取り、担当会社とともに
+ *   サーバー同期の運行画面へ渡す（docs/13、docs/15）。接続は運行画面の間だけ保持し、退出は運行画面が行う。
+ * - 協力プレイ（Bot相手）：接続は保持するが、盤面とターン解決は従来のサンプル（モック）のまま（docs/14）。
+ * 入室期限切れの通知が届いたら、どちらも接続を閉じて知らせる。
  * 画面を切り替えるたびに各画面を作り直すため、再入室は新しいルーム・初期状態から始まる。
  */
 export function App() {
@@ -39,7 +44,8 @@ export function App() {
   const coopSessionRef = useRef<CoopRoomSession | null>(null);
   const toTitle = () => setScreen({ name: "title" });
 
-  const startCoop = (handoff: CoopRoomHandoff) => {
+  const startCoop = (company: CompanyId, handoff: CoopRoomHandoff) => {
+    const human = handoff.opponent === "human";
     // onStart の中で引き取らないと、マッチング画面を離れるときに接続が閉じられる
     const session = handoff.takeOver({
       // 現在のセッション宛て（保持中の接続で、同じルームの通知）の場合だけ扱う。
@@ -50,9 +56,24 @@ export function App() {
         void session.leave();
         setScreen({ name: "coopExpired" });
       },
+      // 予期しない切断は、同期画面が理由の表示と終了を行う（Bot相手のモックは従来どおり扱わない）
+      onDisconnected: human
+        ? () => {
+            if (coopSessionRef.current !== session) return;
+            setScreen((current) =>
+              current.name === "game" && current.mode === "coopSync" && current.session === session
+                ? { ...current, disconnected: true }
+                : current,
+            );
+          }
+        : undefined,
     });
     coopSessionRef.current = session;
-    setScreen({ name: "game", mode: "coop", initialState: createCoopSampleState(), session });
+    setScreen(
+      human
+        ? { name: "game", mode: "coopSync", company, session, disconnected: false }
+        : { name: "game", mode: "coop", initialState: createCoopSampleState(), session },
+    );
   };
 
   switch (screen.name) {
@@ -79,9 +100,24 @@ export function App() {
         />
       );
     case "matching":
-      // 担当会社はまだ盤面に反映しない（サンプル盤面は A社を操作する）
-      return <MatchingScreen onCancel={toTitle} onStart={(_company, handoff) => startCoop(handoff)} />;
+      return <MatchingScreen onCancel={toTitle} onStart={startCoop} />;
     case "game": {
+      if (screen.mode === "coopSync") {
+        const { company, session, disconnected } = screen;
+        return (
+          <CoopBoardCanvas
+            key={session.roomId}
+            session={session}
+            company={company}
+            disconnected={disconnected}
+            // 接続の退出は運行画面が済ませている。以降に届く通知は ref を外して無視する
+            onExit={() => {
+              coopSessionRef.current = null;
+              toTitle();
+            }}
+          />
+        );
+      }
       const { mode, initialState, session } = screen;
       const exit = () => {
         coopSessionRef.current = null;
