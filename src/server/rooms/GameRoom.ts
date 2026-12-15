@@ -2,8 +2,10 @@
  * 対戦ルーム（docs/12_solo_integration_design.md）。
  *
  * 現段階はソロだけを扱う。
- * - ルーム作成時に固定の初期盤面（検証用データ）を1つ作り、確定状態としてルームが持つ。
- *   山札はルームごとにランダムな種でシャッフルする（07 2.1章）。
+ * - ルーム作成時に固定プリセット（config/presets/normal.json、docs/16）を読み込み、全盤面の初期状態を1つ作って
+ *   確定状態としてルームが持つ。山札はルームごとにランダムな種でシャッフルする（07 2.1章）。
+ *   減点値と通常ドロー枚数は、ルームが保持したプリセットの値を毎ターンの解決に使う。
+ *   プリセットの検証に失敗したら、作成を拒否する（検証用データへのフォールバックはしない）。
  * - `initialState` リクエストに、確定状態を応答として返す。
  * - `commitTurn` リクエストで操作を受け取り、検証・反映してから1ターン解決し、結果を返す。
  *   不正な操作は `ctx.reject` で拒否し、確定状態は変えない。
@@ -14,10 +16,9 @@
  */
 
 import { type Client, ErrorCode, type MessageContext, Room, ServerError } from "@colyseus/core";
+import { createPresetGameState } from "../../shared/engine/createPresetGameState";
 import { resolveSampleTurn } from "../../shared/engine/resolveSampleTurn";
-import { shuffleInitialDecks } from "../../shared/engine/startGame";
 import { getSoloPlayerCompany } from "../../shared/engine/turnActions";
-import { createInitialSampleBoardState } from "../../shared/fixtures/sampleBoardState";
 import type {
   CommitTurnRejection,
   InitialStateMessage,
@@ -25,8 +26,9 @@ import type {
   TurnResolvedMessage,
 } from "../../shared/messages/protocol";
 import { MESSAGE } from "../../shared/messages/protocol";
-import type { GameState } from "../../shared/types/game";
+import type { DifficultyPreset, GameState } from "../../shared/types/game";
 import { applyTurnActions, TurnActionError } from "../engine/applyTurnActions";
+import { loadPreset } from "../engine/loadPreset";
 import type { RoomCapacity, RoomSlot } from "./roomCapacity";
 
 export abstract class GameRoom extends Room {
@@ -39,6 +41,9 @@ export abstract class GameRoom extends Room {
   /** このルームが確保した枠。release() は何度呼んでも1回分しか戻さない（RoomSlot の保証）。 */
   private slot?: RoomSlot;
 
+  /** このルームが読み込んだゲーム設定。枠を確保したあと onCreate で一度だけ読み、以後は読み直さない。 */
+  private preset!: DifficultyPreset;
+
   /** 確定状態。枠を確保したあと onCreate で作る（メッセージは入室後にしか届かない）。 */
   private game!: GameState;
 
@@ -49,7 +54,12 @@ export abstract class GameRoom extends Room {
     [MESSAGE.commitTurn]: (_client: Client, actions: TurnActions, ctx: MessageContext) => {
       try {
         const applied = applyTurnActions(this.game, actions, getSoloPlayerCompany(this.game));
-        const result: TurnResolvedMessage = resolveSampleTurn(applied);
+        const result: TurnResolvedMessage = resolveSampleTurn(
+          applied,
+          this.preset.penaltyValues,
+          Date.now(),
+          this.preset.deck.normalDrawsPerTurn,
+        );
         console.log(`[GameRoom ${this.roomId}] ターン${this.game.turnState.turn}を解決`);
         this.game = result.state;
         return result;
@@ -70,7 +80,8 @@ export abstract class GameRoom extends Room {
     }
     this.slot = reservation.slot;
     try {
-      this.game = this.createInitialGame();
+      this.preset = this.loadGamePreset();
+      this.game = this.createInitialGame(this.preset);
     } catch (e) {
       // 確保後に初期化が失敗したら、すぐに枠を戻す（Colyseus はこのあと非同期で onDispose も呼ぶ）
       this.slot.release();
@@ -79,12 +90,22 @@ export abstract class GameRoom extends Room {
     console.log(`[GameRoom ${this.roomId}] 作成`);
   }
 
+  /** このルームのゲーム設定（固定プリセット）。派生クラスで差し替えられる（初期化失敗時に枠が戻ることの確認に使う）。 */
+  protected loadGamePreset(): DifficultyPreset {
+    return loadPreset();
+  }
+
   /**
-   * 初期状態：固定の初期盤面を、ルームごとにランダムな種でシャッフルしたもの。
+   * 初期状態：プリセットから作った全盤面の状態を、ルームごとのゲームIDとランダムな種で初期化したもの。
    * 派生クラスで差し替えられる（初期化失敗時に枠が戻ることの確認に使う）。
    */
-  protected createInitialGame(): GameState {
-    return shuffleInitialDecks(createInitialSampleBoardState(Date.now()), crypto.getRandomValues(new Uint32Array(1))[0]!);
+  protected createInitialGame(preset: DifficultyPreset): GameState {
+    return createPresetGameState(preset, {
+      gameId: this.roomId,
+      now: Date.now(),
+      seed: crypto.getRandomValues(new Uint32Array(1))[0]!,
+      mode: "solo",
+    });
   }
 
   onJoin(client: Client) {
