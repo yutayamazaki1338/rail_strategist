@@ -54,6 +54,15 @@ const PLAYER: CompanyId = "A";
 // 共通の描画部分
 // ---------------------------------------------------------------------------
 
+/**
+ * Ready 待ちの1行の会社名。表示名が未設定または会社名と同じなら「A社」、別の表示名があれば「A社（表示名）」。
+ * self のときだけ「（あなた）」を付ける（相手側には付けない）。
+ */
+function readyRowLabel(company: CompanyId, displayName: string | undefined, self: boolean): string {
+  const named = displayName && displayName !== company && displayName !== `${company}社` ? `（${displayName}）` : "";
+  return `${company}社${named}${self ? "（あなた）" : ""}`;
+}
+
 /** Ready 待ちの重ね表示に渡す内容。 */
 interface ReadyCard {
   /** 自社の Ready を押せるか。 */
@@ -238,9 +247,7 @@ function BoardScreen({
                   <ul className="bc-ready__list">
                     {COMPANY_IDS.map((c) => (
                       <li key={c} className={readyByCompany[c] ? "is-ready" : ""}>
-                        <span>
-                          {c}社（{view.participants[c].displayName ?? c}）{sync && c === company ? "（あなた）" : ""}
-                        </span>
+                        <span>{readyRowLabel(c, view.participants[c].displayName, !!sync && c === company)}</span>
                         <b>{readyByCompany[c] ? "準備完了 ✓" : "未完了"}</b>
                       </li>
                     ))}
