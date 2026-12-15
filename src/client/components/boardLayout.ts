@@ -3,6 +3,7 @@
  *
  * ゲームロジックとは独立した描画専用の情報。移動の可否は有向エッジで判定し、ここでは参照しない。
  * ノードの position（仮の論理座標）を拡大して配置し、駅エリアは構内ブロックの範囲から求める。
+ * 左端は表示対象のノードの最小 x に合わせる。担当会社別の公開盤面（B社など）で、非公開側の幅の空白を作らない（docs/15 4.2章）。
  * 駅名看板と待機スロットは、読みやすさのため盤面上部の帯にそろえて置く（08_operation_screen.md 1章）。
  */
 
@@ -117,21 +118,26 @@ function toSpan(range: { left: number; right: number }): Span {
   return { x: range.left, w: range.right - range.left };
 }
 
-function toPx(x: number, y: number): { cx: number; cy: number } {
-  return { cx: LAYOUT.padX + x * LAYOUT.colW, cy: LAYOUT.padTop + y * LAYOUT.rowH };
+/** 論理座標をピクセル座標へ変換する。originX は表示対象の最小 x（左端）。 */
+function toPx(x: number, y: number, originX: number): { cx: number; cy: number } {
+  return { cx: LAYOUT.padX + (x - originX) * LAYOUT.colW, cy: LAYOUT.padTop + y * LAYOUT.rowH };
 }
 
-/** 盤面のレイアウトを計算する。 */
+/**
+ * 盤面のレイアウトを計算する。論理座標は変えず、表示対象のノードの最小 x を左端として配置する。
+ * 全盤面・チュートリアル盤面は最小 x が 0 なので、従来と同じ座標になる。
+ */
 export function computeBoardLayout(board: Board): BoardLayout {
   const nodes: Record<NodeId, NodeLayout> = {};
-  let maxX = 0;
+  const xs = Object.values(board.nodes).map((node) => node.position?.x ?? 0);
+  const originX = xs.length > 0 ? Math.min(...xs) : 0;
+  const maxX = xs.length > 0 ? Math.max(...xs) : 0;
   let bottom = 0;
 
   for (const node of Object.values(board.nodes)) {
     const p = node.position ?? { x: 0, y: 0 };
-    maxX = Math.max(maxX, p.x);
     const shape = isBlock(node) ? BLOCK_SHAPE[node.location] : FACILITY_SHAPE[node.facilityKind];
-    const nl: NodeLayout = { id: node.id, shape, ...toPx(p.x, p.y), ...SIZE[shape] };
+    const nl: NodeLayout = { id: node.id, shape, ...toPx(p.x, p.y, originX), ...SIZE[shape] };
     nodes[node.id] = nl;
     bottom = Math.max(bottom, nl.cy + nl.h / 2);
   }
@@ -164,7 +170,7 @@ export function computeBoardLayout(board: Board): BoardLayout {
   }
 
   return {
-    width: LAYOUT.padX * 2 + maxX * LAYOUT.colW,
+    width: LAYOUT.padX * 2 + (maxX - originX) * LAYOUT.colW,
     height: bottom + LAYOUT.padBottom,
     nodes,
     stations,

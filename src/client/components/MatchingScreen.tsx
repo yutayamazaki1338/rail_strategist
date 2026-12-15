@@ -4,6 +4,7 @@
  *    0秒になったら、サーバーの結果（人同士のマッチ・Bot 案内・満室）を待つ。
  * 2. マッチ成立で担当会社と「運行開始」を表示する。Bot 相手なら「Botとマッチングします」と「タイトルへ戻る」も表示する。
  * 3. 「運行開始」で席予約を使って協力プレイ用ルームに入室し、onStart に担当会社と接続の引き渡し口を渡す。
+ *    引き渡し口は担当会社・相手種別（人間または Bot）も持つ。引き取る前に届いた入室期限切れ・切断の通知は、引き取り時に順に渡す。
  * 入室期限はサーバーに従い、期限切れ通知と失効した席予約は、どちらも「入室期限が切れました」と表示する。
  * 取消後や画面を離れたあとに届く通知では画面を更新しない。古い検索・前のマッチ宛ての通知は無視する。
  */
@@ -16,7 +17,7 @@ import type {
   SearchAcceptedMessage,
   SearchId,
 } from "../../shared/messages/protocol";
-import type { CompanyId } from "../../shared/types/game";
+import type { CompanyId, ParticipantKind } from "../../shared/types/game";
 import { MATCH_WAIT_LIMIT_SEC } from "../mocks/mockMatchmaking";
 import type { CoopRoomHandlers, CoopRoomSession, MatchmakingSession } from "../network/roomClient";
 import { joinCoopRoom, joinMatchmakingRoom, SeatReservationExpiredError } from "../network/roomClient";
@@ -30,7 +31,11 @@ const TICK_MS = 200;
  * 呼ばなければ、マッチング画面を離れる際に接続を閉じる。
  */
 export interface CoopRoomHandoff {
-  /** 接続を引き取り、入室後の通知（入室期限切れなど）の受け取り先を設定する。引き取る前に届いた通知もここで渡す。 */
+  /** マッチで割り当てられた担当会社（onStart の第1引数と同じ）。 */
+  company: CompanyId;
+  /** 相手の種類。マッチ通知で省略されていたら "human"。 */
+  opponent: ParticipantKind;
+  /** 接続を引き取り、入室後の通知（入室期限切れ・切断）の受け取り先を設定する。引き取る前に届いた通知もここで届いた順に渡す。 */
   takeOver(handlers: CoopRoomHandlers): CoopRoomSession;
 }
 
@@ -96,21 +101,22 @@ function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-/** joinCoopRoom に渡す通知を、接続を引き取った側へ転送する。引き取られる前に届いた通知は保留し、引き取り時に渡す。 */
+/** joinCoopRoom に渡す通知を、接続を引き取った側へ転送する。引き取られる前に届いた通知は届いた順に保留し、引き取り時に渡す。 */
 function createCoopRelay() {
   let target: CoopRoomHandlers | undefined;
-  let pending: EntryExpiredMessage | undefined;
+  const pending: ((handlers: CoopRoomHandlers) => void)[] = [];
+  const forward = (deliver: (handlers: CoopRoomHandlers) => void) => {
+    if (target) deliver(target);
+    else pending.push(deliver);
+  };
   const handlers: CoopRoomHandlers = {
-    onEntryExpired: (message) => {
-      if (target) target.onEntryExpired?.(message);
-      else pending = message;
-    },
+    onEntryExpired: (message) => forward((h) => h.onEntryExpired?.(message)),
+    onDisconnected: (code) => forward((h) => h.onDisconnected?.(code)),
   };
   const attach = (next: CoopRoomHandlers) => {
     target = next;
-    const message = pending;
-    pending = undefined;
-    if (message) queueMicrotask(() => next.onEntryExpired?.(message));
+    const queued = pending.splice(0);
+    if (queued.length > 0) queueMicrotask(() => queued.forEach((deliver) => deliver(next)));
   };
   return { handlers, attach };
 }
@@ -252,6 +258,8 @@ export function MatchingScreen({
         closeMatchmaking(false);
         unclaimedCoopRef.current = session;
         onStart(match.company, {
+          company: match.company,
+          opponent: match.opponent ?? "human",
           takeOver: (handlers) => {
             if (unclaimedCoopRef.current === session) unclaimedCoopRef.current = null;
             relay.attach(handlers);

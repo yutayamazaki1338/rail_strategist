@@ -2,7 +2,10 @@ import { describe, expect, it } from "vitest";
 import type { DepotNode } from "../../shared/types/board";
 import type { GameState } from "../../shared/types/game";
 import { getDefaultEdge, getExitOptions, getIntendedEdge, getMoveOptions } from "../../shared/engine/resolveSampleTurn";
+import { buildClientGameView } from "../../server/engine/clientGameView";
+import { COOP_NODE_IDS, COOP_TRAIN_IDS, createCoopGameState } from "../../shared/fixtures/coopGameState";
 import { NODE_IDS, TRAIN_IDS, createInitialSampleBoardState } from "../../shared/fixtures/sampleBoardState";
+import { fromClientGameView } from "./boardView";
 import { computeWarnings, describeOrder, getExitCycle, getTrainCycle, getTrainOrder } from "./boardOrders";
 
 const depotOf = (s: GameState) => s.board.nodes[NODE_IDS.depot] as DepotNode;
@@ -83,5 +86,42 @@ describe("進路の警告", () => {
       edgeId: exit.id,
       text: `${depot.name}の出庫先を、停止中の ${TRAIN_IDS.atStation} がふさいでいます。`,
     });
+  });
+});
+
+describe("担当会社別の公開盤面", () => {
+  const stateWithBorderBlocker = () => {
+    const state = createCoopGameState({ gameId: "room-1", now: 0, seed: 1 });
+    const train = state.trains[COOP_TRAIN_IDS.aRunning]!;
+    const toBorder = Object.values(state.board.edges).find((e) => e.from === COOP_NODE_IDS.aStart && e.to === "X-BORDER-B")!;
+    train.control = { motion: "go", selectedEdgeId: toBorder.id };
+    // B社の停止中の列車が、青線境界（B社が操作）にいる
+    const blocker = state.trains[COOP_TRAIN_IDS.bRunning]!;
+    blocker.placement = { where: "block", blockId: "X-BORDER-B" };
+    blocker.control = { motion: "stop", selectedEdgeId: null };
+    return { state, toBorder };
+  };
+
+  it("A社の公開盤面で、自社の列車の進行先に相手管轄の境界を選べる", () => {
+    const { state, toBorder } = stateWithBorderBlocker();
+    const view = fromClientGameView(buildClientGameView(state, "A"));
+    const cycle = getTrainCycle(view.board, view.trains[COOP_TRAIN_IDS.aRunning]!);
+    expect(cycle).toContain(toBorder.id);
+  });
+
+  it("相手管轄の境界の列車は公開データにないので、警告の根拠にしない（全体の状態では警告が出る）", () => {
+    const { state, toBorder } = stateWithBorderBlocker();
+    expect(computeWarnings(state).map((w) => w.edgeId)).toContain(toBorder.id);
+    const view = fromClientGameView(buildClientGameView(state, "A"));
+    expect(view.trains[COOP_TRAIN_IDS.bRunning]).toBeUndefined();
+    expect(computeWarnings(view)).toEqual([]);
+  });
+
+  it("公開データにある停止中の列車がふさいでいれば警告する", () => {
+    const { state, toBorder } = stateWithBorderBlocker();
+    const view = fromClientGameView(buildClientGameView(state, "A"));
+    // 公開データに停止中の列車が載っている場合（例：受け取り側として見える境界上の列車）は、全体の状態と同じく警告する
+    view.trains[COOP_TRAIN_IDS.bRunning] = structuredClone(state.trains[COOP_TRAIN_IDS.bRunning]!);
+    expect(computeWarnings(view).map((w) => w.edgeId)).toContain(toBorder.id);
   });
 });
