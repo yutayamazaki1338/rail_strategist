@@ -5,6 +5,8 @@
 ```text
 rail_strategist/
 ├── docs/                          # 要件・設計ドキュメント
+├── public/
+│   └── favicon.svg                # タブのアイコン（ビルド時に dist/ の直下へコピーされる）
 ├── config/                        # （予定）
 │   └── presets/
 │       ├── easy.json              # （予定）難易度別パラメータ（初期配置・出現周期・減点値）
@@ -47,35 +49,35 @@ rail_strategist/
 │   │   │   ├── MatchingScreen.tsx # 協力プレイのマッチング画面
 │   │   │   ├── SoloJoinScreen.tsx # ソロ入室中と失敗時の画面
 │   │   │   ├── Screens.css        # タイトル・マッチング画面のスタイル
-│   │   │   ├── BoardCanvas.tsx    # 運行画面の組み立て（各レイヤー・パネルへのデータの受け渡し）
+│   │   │   ├── BoardCanvas.tsx    # 運行画面の組み立て。共通の描画部分と、2つの入口（ソロ・Bot相手の BoardCanvas、人同士のサーバー同期の CoopBoardCanvas）
 │   │   │   ├── BoardCanvas.css    # 運行画面全体のスタイル（各レイヤー・パネル共通）
 │   │   │   ├── useBoardTurn.ts    # ターン進行（Ready・操作指示・ターン解決・演出タイマー）
-│   │   │   ├── useCoopBoardTurn.ts # （予定）人同士のサーバー同期と操作・演出を画面に接続するフック
-│   │   │   ├── boardView.ts      # （予定）運行画面共通の表示型と公開状態の変換
-│   │   │   ├── boardView.test.ts # （予定）表示データ・操作権・操作抽出の検証
-│   │   │   ├── coopClientState.ts # （予定）確定状態、下書き、revision、操作受付状態、締切の管理
-│   │   │   ├── coopClientState.test.ts # （予定）同期順序・操作受付・締切・終了の検証
+│   │   │   ├── useCoopBoardTurn.ts # 人同士のサーバー同期と操作・演出を画面に接続するフック（通信の購読・要求、下書き、残り時間、演出の進行、終了処理）
+│   │   │   ├── boardView.ts      # 運行画面共通の表示型と公開状態の変換、担当会社別の操作権
+│   │   │   ├── boardView.test.ts # 表示データ・操作権・操作抽出の検証
+│   │   │   ├── coopClientState.ts # 確定状態、下書き、revision、操作受付状態、締切の管理（React 非依存）
+│   │   │   ├── coopClientState.test.ts # 同期順序・操作受付・締切・終了の検証
 │   │   │   ├── boardLayout.ts     # 盤面の描画座標と線路の経路の計算（全盤面の引き返し線の向き・終点車庫への線・拠点の寸法・会社の領域に対応）
 │   │   │   ├── boardLayout.test.ts # 全盤面とチュートリアル盤面の座標・経路の検証
 │   │   │   ├── BoardDesignPreview.tsx # 全盤面の表示専用プレビュー画面（開発用。操作・通信なし）
 │   │   │   ├── boardOrders.ts     # 指示の巡回順・指示の説明文・進路の警告
 │   │   │   ├── boardOrders.test.ts
-│   │   │   ├── resolutionFx.ts    # 解決演出の表示状態・ステップ名・ターンのログの型
-│   │   │   ├── resolutionFx.test.ts # （予定）公開イベントに基づく演出・ログの検証
+│   │   │   ├── resolutionFx.ts    # 解決演出の表示状態・ステップ名・ターンのログの型と、サーバー受信の公開イベントからの演出情報・ログの生成
+│   │   │   ├── resolutionFx.test.ts # 公開イベントに基づく演出・ログの検証
 │   │   │   ├── screenPhase.ts     # 画面フェーズ（ScreenPhase）とプレイモード（BoardMode）の型
 │   │   │   ├── BoardStations.tsx  # 駅（ホーム・駅名看板・待機スロット）
 │   │   │   ├── BoardRails.tsx     # 線路（本線・引き返し線・基地への線）
 │   │   │   ├── BoardNodes.tsx     # ブロック（駅構内・駅間・境界）と特殊拠点（出庫ボタンを含む）
 │   │   │   ├── BoardRouteArrows.tsx # 進行先・出庫予約・警告・候補の矢印
 │   │   │   ├── BoardTrains.tsx    # 列車
-│   │   │   ├── BoardTopBar.tsx    # 上部バー（山札・ターン・カウントダウン）と解決ステップの帯
-│   │   │   └── BoardSidePanel.tsx # 右側パネル（減点・操作ボタン・要請・警告・ヘルプ・ログ）
+│   │   │   ├── BoardTopBar.tsx    # 上部バー（担当会社・山札・ターン・カウントダウン・フェーズ・操作残り時間）と解決ステップの帯
+│   │   │   └── BoardSidePanel.tsx # 右側パネル（減点・主ボタン・同期状況・要請・警告・ヘルプ・ログ）
 │   │   ├── state/                 # （予定）
 │   │   │   ├── localActions.ts    # （予定）未確定の列車操作（移動先選択）/要請の状態管理
 │   │   │   └── timerView.ts       # （予定）残り時間カウントダウン表示用ロジック
 │   │   └── network/
-│   │       ├── roomClient.ts      # Colyseus経由のソロ・マッチング・協力入室（協力同期の通信を追加予定）
-│   │       └── roomClient.test.ts # （予定）協力プレイの通信ラッパーの結合テスト
+│   │       ├── roomClient.ts      # Colyseus経由のソロ・マッチング・協力入室と、協力プレイの初期状態・Ready・操作確定の要求、状態・解決・中断の通知の購読
+│   │       └── roomClient.test.ts # 協力プレイの通信ラッパーの結合テスト（SDK の2クライアント）
 │   │
 │   └── server/                    # バックエンド（Node.js / TypeScript + Colyseus）
 │       ├── engine/
@@ -228,6 +230,8 @@ rail_strategist/
 | 9 | 表示・操作仕様 | `docs/08_operation_screen.md` | 変更 | 人同士のサーバー同期時の上部バー・操作ロック・残り時間・手動確定・演出を反映する。 |
 | 9 | 画面遷移仕様 | `docs/09_screen_flow.md` | 変更 | 人同士の同期画面への入場、相手待ち、終了・中断、Botモックとの差を反映する。 |
 | 10 | 最終検証 | 自動テスト・ブラウザでの実通信・回帰・型チェック・ビルド | 検証 | 作成済みテストを実行し、実際の2ブラウザで人同士の協力プレイを確認する。15の7章に従って各項目をPASS・FAIL・未確認に分類し、PR提出可否を報告する。 |
+
+工程1〜10は実施済み。工程10の最終検証では、`npm test`（19ファイル・266件）、`npm run typecheck`、`npm run build` がいずれも成功し、独立した2つのブラウザセッションで人同士の協力プレイ（マッチングから25ターン終了、退出・切断・中断、締切、直通の受け渡し、強調表示）と、ソロ・Bot相手のモック・マッチングの取消と入室期限切れ・開発用プレビュー・本番でのプレビュー非公開の回帰を確認した。未確認の項目は [09](09_screen_flow.md) 9章と [08](08_operation_screen.md) 6.7章に記載する。最終検証の指摘への対応として、Ready 待ちの会社名の重複表示の解消（`BoardCanvas.tsx`）と、favicon の追加（`index.html`、`public/favicon.svg`、`Dockerfile` の `COPY public`）を、同期機能とは独立した変更として行った。
 
 既存の `useBoardTurn.ts`、`screenPhase.ts`、`BoardRails.tsx`、`BoardStations.tsx`、`BoardTrains.tsx`、ソロ・Bot用モック、サーバー側の `CoopGameRoom.ts`・`coopSession.ts`・`clientGameView.ts`、`protocol.ts` は原則として再利用する。対象外の変更が必要と判明した場合は理由を報告して設計・工程表を見直す。
 
