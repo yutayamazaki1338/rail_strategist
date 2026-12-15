@@ -23,7 +23,9 @@ rail_strategist/
 │   │   │   ├── fullBoard.ts       # A社・B社の全盤面（10駅・66ブロック・特殊拠点6か所・引き返し線4本）の生成。チュートリアル盤面とは独立
 │   │   │   └── fullBoard.test.ts  # 件数・接続・引き返し線・境界の検証
 │   │   ├── fixtures/
-│   │   │   └── sampleBoardState.ts # サーバーと画面モックで共有する検証用盤面（A社3駅のチュートリアル規模。全盤面とは別）
+│   │   │   ├── sampleBoardState.ts # サーバーと画面モックで共有する検証用盤面（A社3駅のチュートリアル規模。全盤面とは別）
+│   │   │   ├── coopGameState.ts   # （予定）全盤面を使用する人同士の協力プレイ用検証状態
+│   │   │   └── coopGameState.test.ts # （予定）初期状態の構造、参照、山札、独立性の検証
 │   │   └── engine/
 │   │       ├── resolveSampleTurn.ts # 簡易ターン解決と移動候補の判定
 │   │       ├── resolveSampleTurn.test.ts
@@ -72,13 +74,22 @@ rail_strategist/
 │       ├── engine/
 │       │   ├── applyTurnActions.ts # 受信した操作の検証と反映
 │       │   ├── applyTurnActions.test.ts
+│       │   ├── clientGameView.ts  # （予定）担当会社別の公開状態・解決結果の生成と秘匿
+│       │   ├── clientGameView.test.ts # （予定）状態・途中経過・イベントの秘匿の検証
+│       │   ├── coopSession.ts    # （予定）協力プレイの確定状態・フェーズ・Ready・操作確定・ターン解決の管理
+│       │   ├── coopSession.test.ts # （予定）同期・締切・重複操作・終了処理の検証
 │       │   ├── applyActions.ts    # （予定）操作反映・入出庫・直通受け渡し
 │       │   ├── evaluatePenalties.ts # （予定）減点判定
 │       │   ├── spawnAndAdvance.ts # （予定）乗客発生と特殊列車の進行
 │       │   └── botPolicy.ts       # （予定）簡易Botの行動決定
 │       ├── rooms/
 │       │   ├── GameRoom.ts        # ソロルームの確定盤面と1ターン解決
-│       │   └── GameRoom.test.ts
+│       │   ├── GameRoom.test.ts
+│       │   ├── CoopGameRoom.ts    # 協力プレイの対戦ルーム（現状は席予約・入室・退出。同期機能を追加予定）
+│       │   ├── CoopGameRoom.test.ts # （予定）2クライアントの状態同期・ターン進行の結合テスト
+│       │   ├── MatchmakingRoom.ts # マッチング・取消・席予約・入室期限判定
+│       │   ├── MatchmakingRoom.test.ts
+│       │   └── roomCapacity.ts   # 全体10室・Bot用5室の枠管理
 │       ├── gameServer.ts          # HTTPサーバーへのColyseusの接続とルーム登録
 │       └── index.ts               # サーバー起動と静的配信
 │
@@ -143,6 +154,33 @@ rail_strategist/
 | 8 | 開発用画面への接続 | `src/client/App.tsx` | 変更 | 画面 `boardPreview` を追加する。開発時（`import.meta.env.DEV`）のみ到達できる。 |
 | 8 | 開発用画面への接続 | `src/client/components/TitleMenu.tsx` | 変更 | 開発時のみ、盤面デザインのプレビューへの項目を表示する。本番ビルドでは既存の3項目のままとする。 |
 | 9 | 統合テスト | ブラウザでの描画確認・回帰テスト・型チェック・ビルド | 検証 | 全盤面の描画（駅・線路・ブロック・拠点・引き返し線・境界）をブラウザで確認する。既存テストの回帰、型チェック、ビルドを通し、チュートリアル盤面の運行画面が変わらないこと、本番ビルドからプレビューへ到達できないことを確認する。 |
+
+## 協力プレイのゲーム状態管理・同期通信の実装で変更するファイル
+
+[14 協力プレイのゲーム状態管理・同期通信設計](14_coop_sync_design.md) の実装用。`dev-coop-sync` で人同士のサーバー側同期基盤を実装する。**新規8ファイル（設計書1、実装3、テスト4）、既存変更5ファイル（ドキュメント3、実装2）**を予定する。クライアント運行画面への接続は後続とする。
+
+### 工程1〜8のファイルと変更内容
+
+設計書整備 → 機能別実装・単体テスト → 対戦ルーム統合 → 結合テストの順に行う。コミットは1変更ずつとし、単体テストは対応する変更と同じコミットに含める。各工程の完了を確認してから次の工程へ進む。明示的な指示なしにステージング・コミット・プッシュ・PR作成を行わない。
+
+| 工程 | 機能 | ファイル | 区分 | 変更内容 |
+| --- | --- | --- | --- | --- |
+| 1 | 設計書整備 | `docs/14_coop_sync_design.md` | 新規 | 初期状態、受信者別の秘匿、フェーズ・締切、通信、退出、検証項目、暫定判断を定義する。 |
+| 1 | 設計書整備 | `docs/03_file_structure.md` | 変更 | ファイル構成ツリーとこの工程表を追加・更新する。 |
+| 1 | 設計書整備 | `docs/README.md` | 変更 | 新しい設計書を文書一覧と読み方に追加する。 |
+| 2 | 初期ゲーム状態生成 | `src/shared/fixtures/coopGameState.ts` | 新規 | `createFullBoard()` を利用し、両社が操作できる検証用初期状態、各社31枚の山札、Ready・スコア等を生成する。正式な初期配置やプレビュー用仮データとは分離する。 |
+| 2 | 初期状態単体テスト | `src/shared/fixtures/coopGameState.test.ts` | 新規 | 駅・ブロック・拠点、列車と格納の参照、会社別山札、固定種での再現性、ルーム間の独立性を検証する。 |
+| 3 | 情報配信・秘匿 | `src/server/engine/clientGameView.ts` | 新規 | `GameState` から受信会社別の `ClientGameView`、途中経過、公開可能な解決イベントを構築する。非公開の相手状態・山札・乱数・未確定操作・ログを除く。 |
+| 3 | 情報秘匿単体テスト | `src/server/engine/clientGameView.test.ts` | 新規 | 両社の公開範囲、境界・エッジの扱い、解決結果の秘匿、元状態を変更しないことを検証する。 |
+| 4 | 通信プロトコル | `src/shared/messages/protocol.ts` | 変更 | `COOP_MESSAGE` と初期状態・Ready・操作確定・状態更新・解決・中断の各通信型を追加する。既存ソロ・マッチング用の定義は維持する。 |
+| 5 | ゲーム進行・同期管理 | `src/server/engine/coopSession.ts` | 新規 | 確定ゲーム状態を管理し、両社Readyで操作開始、60秒の締切、操作の検証・保持、両社提出または締切で一度だけ解決、次ターン・終了・中断を扱う。既存の操作検証と簡易ターン解決を再利用する。 |
+| 5 | ゲーム進行単体テスト | `src/server/engine/coopSession.test.ts` | 新規 | フェーズ・時刻・担当会社・操作の検証、未提出・重複・締切競合、直通・25ターン終了・中断を検証する。 |
+| 6 | 対戦ルームへの統合 | `src/server/rooms/CoopGameRoom.ts` | 変更 | 人同士の対戦ルームに状態管理・受信者別配信・操作タイマーを接続する。席予約の認証情報から担当会社を決める。入室期限、枠解放、Bot用ルームの既存挙動を維持する。 |
+| 7 | README更新 | `README.md` | 変更 | サーバー同期基盤の実装範囲、検証方法、ブラウザ運行画面との接続が未実装であることを追記する。 |
+| 8 | 結合テスト | `src/server/rooms/CoopGameRoom.test.ts` | 新規 | SDKの2クライアントでマッチングから入室、初期状態、Ready、操作確定、締切、解決配信、終了・退出を検証する。両社のペイロードの秘匿と複数ルームの独立性も確認する。 |
+| 8 | 最終検証 | 既存テスト一式・型チェック・ビルド | 検証 | `npm test`、`npm run typecheck`、`npm run build` を実行し、既存ソロ・マッチング・Bot入室・盤面プレビューへの影響を確認する。実施結果と未確認項目を報告する。 |
+
+既存の `fullBoard.ts`、`types/game.ts`（`GameState` / `ClientGameView`）、`types/passenger.ts`、`startGame.ts`、`applyTurnActions.ts`、`resolveSampleTurn.ts`、`gameServer.ts`、`MatchmakingRoom.ts`、`roomCapacity.ts` は原則として再利用する。対象範囲外の変更が必要と判明した場合は理由を報告し、先に設計・工程表を見直す。今回の設計書整備では実装コードを変更しない。
 
 ## 運行画面の構成
 

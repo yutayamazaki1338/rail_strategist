@@ -3,12 +3,23 @@
  * - ソロの対戦ルーム（GAME_ROOM・MESSAGE）：docs/12_solo_integration_design.md
  * - 協力プレイのマッチング（MATCHMAKING_ROOM・COOP_GAME_ROOM・COOP_BOT_GAME_ROOM・MATCHMAKING_MESSAGE・MATCH_ENTRY_MESSAGE）：
  *   docs/13_matchmaking_requirements.md
+ * - 協力プレイのゲーム状態同期（COOP_MESSAGE）：docs/14_coop_sync_design.md 5章
  */
 
 import type { SeatReservation } from "@colyseus/sdk";
 import type { SampleTurnResolution } from "../engine/resolveSampleTurn";
-import type { EdgeId, NodeId, TrainId } from "../types/board";
-import type { CompanyId, GameState, ParticipantKind, TurnNumber, UnixTimeMs } from "../types/game";
+import type { EdgeId, NodeId, StationId, TrainId } from "../types/board";
+import type {
+  ClientGameView,
+  CompanyId,
+  GameId,
+  GameState,
+  ParticipantKind,
+  PenaltyEvent,
+  TurnNumber,
+  UnixTimeMs,
+} from "../types/game";
+import type { DrawReason, PassengerCollection, PassengerColor, YellowHandover } from "../types/passenger";
 import type { TrainControl } from "../types/train";
 
 /** 対戦ルームの登録名。 */
@@ -171,4 +182,133 @@ export interface EntryExpiredMessage {
    * 期限切れとして扱い、一致しなければ（以前のマッチ宛ての通知なので）無視する。
    */
   roomId: SeatReservation["roomId"];
+}
+
+// ---------------------------------------------------------------------------
+// 協力プレイのゲーム状態同期（docs/14 5章）
+// ---------------------------------------------------------------------------
+
+/**
+ * 協力プレイ用ルームのゲーム同期メッセージ名。ソロ用の `MESSAGE` とは別の名前を使い、同じルーム名でも
+ * 従来のBot枠には同期機能を適用しない。クライアントへ送る状態は、受信者ごとに組み立てた
+ * `ClientGameView`（server/engine/clientGameView.ts）に限り、`GameState` は送らない。
+ */
+export const COOP_MESSAGE = {
+  /** C→S request/response：要求なし。認証済みの本人に現在の状態を返す（{@link CoopStateMessage}）。同期の開始を兼ねる。 */
+  initialState: "coopInitialState",
+  /** C→S request/response：Ready（{@link CoopReadyRequest} → {@link CoopRequestAccepted}）。 */
+  ready: "coopReady",
+  /** C→S request/response：操作確定（{@link CoopCommitTurnRequest} → {@link CoopRequestAccepted}）。 */
+  commitTurn: "coopCommitTurn",
+  /** S→C 通知：閲覧会社別の状態・Ready・提出状況・フェーズ・締切（{@link CoopStateMessage}）。 */
+  stateUpdated: "coopStateUpdated",
+  /** S→C 通知：1ターンの解決結果（{@link CoopTurnResolvedMessage}）。 */
+  turnResolved: "coopTurnResolved",
+  /** S→C 通知：ゲームの中断（{@link CoopAbortedMessage}）。 */
+  aborted: "coopAborted",
+} as const;
+
+/** ルーム内で単調増加する確定状態の版。状態が変化したときだけ増え、同じ確定更新は両者に同じ値で通知する。 */
+export type CoopRevision = number;
+
+/** 状態を伴う応答・通知に共通の同期情報。 */
+export interface CoopSyncInfo {
+  revision: CoopRevision;
+  /** 送信時点のサーバー時刻。 */
+  serverNow: UnixTimeMs;
+  /**
+   * 操作フェーズの残り時間（ms）。操作フェーズ以外は null。
+   * 画面のカウントダウンはクライアントの時計とのずれを避けるため、受信時刻にこの値を足した時刻までで表示する。
+   */
+  remainingMs: number | null;
+}
+
+/** `COOP_MESSAGE.initialState` の応答と `COOP_MESSAGE.stateUpdated` の通知：受信者の担当会社向けの状態。 */
+export interface CoopStateMessage extends CoopSyncInfo {
+  view: ClientGameView;
+}
+
+/** `COOP_MESSAGE.ready` の要求。対象ターンが現在のターンと一致しなければ拒否される。 */
+export interface CoopReadyRequest {
+  turn: TurnNumber;
+}
+
+/** `COOP_MESSAGE.commitTurn` の要求。会社は申告せず、サーバーが席予約の認証情報から決める。 */
+export type CoopCommitTurnRequest = TurnActions;
+
+/** `COOP_MESSAGE.ready`・`COOP_MESSAGE.commitTurn` を受理したときの応答。同じ会社の重複Readyも受理として返す。 */
+export interface CoopRequestAccepted {
+  turn: TurnNumber;
+  revision: CoopRevision;
+}
+
+/**
+ * 拒否理由の公開コード。相手の列車・拠点・経路の存在を推測できない粒度にする。
+ * 型・操作対象・経路・他社の操作などの不正は、区別せず invalidActions とする。
+ */
+export type CoopRejectCode =
+  | "notSynced" // 同期開始（initialState の要求）前
+  | "notStarted" // 両社の入室がそろう前
+  | "gameOver" // 終了・中断後
+  | "wrongPhase" // 対象のフェーズ以外
+  | "staleTurn" // 対象ターンが現在と一致しない
+  | "alreadySubmitted" // 操作の二重提出
+  | "deadlinePassed" // 操作の締切以降
+  | "invalidActions"; // 操作内容の不正
+
+/**
+ * `COOP_MESSAGE.ready`・`COOP_MESSAGE.commitTurn` を拒否したときの内容（サーバーは `ctx.reject` で返し、
+ * SDK の `room.request` は name が "rejected" の Error の `error.reason` に入れる）。
+ */
+export interface CoopRejection {
+  code: CoopRejectCode;
+  /** 表示用の一般化した文言。 */
+  message: string;
+}
+
+/** カードを特定できない形にした乗客発生イベント（山札の内容は非公開）。 */
+export interface ClientSpawnEvent {
+  turn: TurnNumber;
+  company: CompanyId;
+  stationId: StationId;
+  color: PassengerColor;
+  count: number;
+  reason: DrawReason;
+  added: number;
+  overflowed: number;
+}
+
+/** 閲覧会社に公開できる解決イベント（自社の回収・発生・減点と、受け取った列車・黄色の乗客）。 */
+export interface ClientResolutionEvents {
+  penaltyEvents: PenaltyEvent[];
+  collections: PassengerCollection[];
+  spawns: ClientSpawnEvent[];
+  handoversReceived: YellowHandover[];
+  trainsReceived: TrainId[];
+}
+
+/** 閲覧会社向けの解決結果（確定状態・演出用の途中経過・イベント）。文字列ログや生の状態は含めない。 */
+export interface ClientTurnResolution {
+  /** 解決したターン（解決前のターン）。 */
+  turn: TurnNumber;
+  viewer: CompanyId;
+  /** 解決後の確定状態。lastResolution に今回の結果を持つ。 */
+  state: ClientGameView;
+  stages: { afterMove: ClientGameView; afterCollect: ClientGameView };
+  events: ClientResolutionEvents;
+}
+
+/** `COOP_MESSAGE.turnResolved` の通知。解決対象ターンと、確定更新の revision を持つ。 */
+export interface CoopTurnResolvedMessage extends CoopSyncInfo {
+  resolution: ClientTurnResolution;
+}
+
+/** 中断理由の公開コード（内部例外の詳細は含めない）。 */
+export type CoopAbortReason = "participantLeft" | "internalError";
+
+/** `COOP_MESSAGE.aborted` の通知。内部例外や相手の個人情報は含めない。 */
+export interface CoopAbortedMessage {
+  gameId: GameId;
+  turn: TurnNumber;
+  reason: CoopAbortReason;
 }
