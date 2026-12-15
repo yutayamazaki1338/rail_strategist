@@ -5,6 +5,8 @@
 ```text
 rail_strategist/
 ├── docs/                          # 要件・設計ドキュメント
+├── public/
+│   └── favicon.svg                # タブのアイコン（ビルド時に dist/ の直下へコピーされる）
 ├── config/                        # （予定）
 │   └── presets/
 │       ├── easy.json              # （予定）難易度別パラメータ（初期配置・出現周期・減点値）
@@ -24,8 +26,8 @@ rail_strategist/
 │   │   │   └── fullBoard.test.ts  # 件数・接続・引き返し線・境界の検証
 │   │   ├── fixtures/
 │   │   │   ├── sampleBoardState.ts # サーバーと画面モックで共有する検証用盤面（A社3駅のチュートリアル規模。全盤面とは別）
-│   │   │   ├── coopGameState.ts   # （予定）全盤面を使用する人同士の協力プレイ用検証状態
-│   │   │   └── coopGameState.test.ts # （予定）初期状態の構造、参照、山札、独立性の検証
+│   │   │   ├── coopGameState.ts   # 全盤面を使用する人同士の協力プレイ用検証状態
+│   │   │   └── coopGameState.test.ts # 初期状態の構造、参照、山札、独立性の検証
 │   │   └── engine/
 │   │       ├── resolveSampleTurn.ts # 簡易ターン解決と移動候補の判定
 │   │       ├── resolveSampleTurn.test.ts
@@ -47,37 +49,44 @@ rail_strategist/
 │   │   │   ├── MatchingScreen.tsx # 協力プレイのマッチング画面
 │   │   │   ├── SoloJoinScreen.tsx # ソロ入室中と失敗時の画面
 │   │   │   ├── Screens.css        # タイトル・マッチング画面のスタイル
-│   │   │   ├── BoardCanvas.tsx    # 運行画面の組み立て（各レイヤー・パネルへのデータの受け渡し）
+│   │   │   ├── BoardCanvas.tsx    # 運行画面の組み立て。共通の描画部分と、2つの入口（ソロ・Bot相手の BoardCanvas、人同士のサーバー同期の CoopBoardCanvas）
 │   │   │   ├── BoardCanvas.css    # 運行画面全体のスタイル（各レイヤー・パネル共通）
 │   │   │   ├── useBoardTurn.ts    # ターン進行（Ready・操作指示・ターン解決・演出タイマー）
+│   │   │   ├── useCoopBoardTurn.ts # 人同士のサーバー同期と操作・演出を画面に接続するフック（通信の購読・要求、下書き、残り時間、演出の進行、終了処理）
+│   │   │   ├── boardView.ts      # 運行画面共通の表示型と公開状態の変換、担当会社別の操作権
+│   │   │   ├── boardView.test.ts # 表示データ・操作権・操作抽出の検証
+│   │   │   ├── coopClientState.ts # 確定状態、下書き、revision、操作受付状態、締切の管理（React 非依存）
+│   │   │   ├── coopClientState.test.ts # 同期順序・操作受付・締切・終了の検証
 │   │   │   ├── boardLayout.ts     # 盤面の描画座標と線路の経路の計算（全盤面の引き返し線の向き・終点車庫への線・拠点の寸法・会社の領域に対応）
 │   │   │   ├── boardLayout.test.ts # 全盤面とチュートリアル盤面の座標・経路の検証
 │   │   │   ├── BoardDesignPreview.tsx # 全盤面の表示専用プレビュー画面（開発用。操作・通信なし）
 │   │   │   ├── boardOrders.ts     # 指示の巡回順・指示の説明文・進路の警告
 │   │   │   ├── boardOrders.test.ts
-│   │   │   ├── resolutionFx.ts    # 解決演出の表示状態・ステップ名・ターンのログの型
+│   │   │   ├── resolutionFx.ts    # 解決演出の表示状態・ステップ名・ターンのログの型と、サーバー受信の公開イベントからの演出情報・ログの生成
+│   │   │   ├── resolutionFx.test.ts # 公開イベントに基づく演出・ログの検証
 │   │   │   ├── screenPhase.ts     # 画面フェーズ（ScreenPhase）とプレイモード（BoardMode）の型
 │   │   │   ├── BoardStations.tsx  # 駅（ホーム・駅名看板・待機スロット）
 │   │   │   ├── BoardRails.tsx     # 線路（本線・引き返し線・基地への線）
 │   │   │   ├── BoardNodes.tsx     # ブロック（駅構内・駅間・境界）と特殊拠点（出庫ボタンを含む）
 │   │   │   ├── BoardRouteArrows.tsx # 進行先・出庫予約・警告・候補の矢印
 │   │   │   ├── BoardTrains.tsx    # 列車
-│   │   │   ├── BoardTopBar.tsx    # 上部バー（山札・ターン・カウントダウン）と解決ステップの帯
-│   │   │   └── BoardSidePanel.tsx # 右側パネル（減点・操作ボタン・要請・警告・ヘルプ・ログ）
+│   │   │   ├── BoardTopBar.tsx    # 上部バー（担当会社・山札・ターン・カウントダウン・フェーズ・操作残り時間）と解決ステップの帯
+│   │   │   └── BoardSidePanel.tsx # 右側パネル（減点・主ボタン・同期状況・要請・警告・ヘルプ・ログ）
 │   │   ├── state/                 # （予定）
 │   │   │   ├── localActions.ts    # （予定）未確定の列車操作（移動先選択）/要請の状態管理
 │   │   │   └── timerView.ts       # （予定）残り時間カウントダウン表示用ロジック
 │   │   └── network/
-│   │       └── roomClient.ts      # Colyseus経由のソロ入室・操作確定・退出
+│   │       ├── roomClient.ts      # Colyseus経由のソロ・マッチング・協力入室と、協力プレイの初期状態・Ready・操作確定の要求、状態・解決・中断の通知の購読
+│   │       └── roomClient.test.ts # 協力プレイの通信ラッパーの結合テスト（SDK の2クライアント）
 │   │
 │   └── server/                    # バックエンド（Node.js / TypeScript + Colyseus）
 │       ├── engine/
 │       │   ├── applyTurnActions.ts # 受信した操作の検証と反映
 │       │   ├── applyTurnActions.test.ts
-│       │   ├── clientGameView.ts  # （予定）担当会社別の公開状態・解決結果の生成と秘匿
-│       │   ├── clientGameView.test.ts # （予定）状態・途中経過・イベントの秘匿の検証
-│       │   ├── coopSession.ts    # （予定）協力プレイの確定状態・フェーズ・Ready・操作確定・ターン解決の管理
-│       │   ├── coopSession.test.ts # （予定）同期・締切・重複操作・終了処理の検証
+│       │   ├── clientGameView.ts  # 担当会社別の公開状態・解決結果の生成と秘匿
+│       │   ├── clientGameView.test.ts # 状態・途中経過・イベントの秘匿の検証
+│       │   ├── coopSession.ts    # 協力プレイの確定状態・フェーズ・Ready・操作確定・ターン解決の管理
+│       │   ├── coopSession.test.ts # 同期・締切・重複操作・終了処理の検証
 │       │   ├── applyActions.ts    # （予定）操作反映・入出庫・直通受け渡し
 │       │   ├── evaluatePenalties.ts # （予定）減点判定
 │       │   ├── spawnAndAdvance.ts # （予定）乗客発生と特殊列車の進行
@@ -85,8 +94,8 @@ rail_strategist/
 │       ├── rooms/
 │       │   ├── GameRoom.ts        # ソロルームの確定盤面と1ターン解決
 │       │   ├── GameRoom.test.ts
-│       │   ├── CoopGameRoom.ts    # 協力プレイの対戦ルーム（現状は席予約・入室・退出。同期機能を追加予定）
-│       │   ├── CoopGameRoom.test.ts # （予定）2クライアントの状態同期・ターン進行の結合テスト
+│       │   ├── CoopGameRoom.ts    # 協力プレイの対戦ルーム（入室・退出、人同士の状態同期・ターン進行）
+│       │   ├── CoopGameRoom.test.ts # 2クライアントの状態同期・ターン進行の結合テスト
 │       │   ├── MatchmakingRoom.ts # マッチング・取消・席予約・入室期限判定
 │       │   ├── MatchmakingRoom.test.ts
 │       │   └── roomCapacity.ts   # 全体10室・Bot用5室の枠管理
@@ -157,7 +166,7 @@ rail_strategist/
 
 ## 協力プレイのゲーム状態管理・同期通信の実装で変更するファイル
 
-[14 協力プレイのゲーム状態管理・同期通信設計](14_coop_sync_design.md) の実装用。`dev-coop-sync` で人同士のサーバー側同期基盤を実装する。**新規8ファイル（設計書1、実装3、テスト4）、既存変更5ファイル（ドキュメント3、実装2）**を予定する。クライアント運行画面への接続は後続とする。
+[14 協力プレイのゲーム状態管理・同期通信設計](14_coop_sync_design.md) の実装履歴。`dev-coop-sync` で人同士のサーバー側同期基盤を実装し、PR #12 でマージ済み。**新規8ファイル（設計書1、実装3、テスト4）、既存変更5ファイル（ドキュメント3、実装2）**。クライアント運行画面への接続は次節で扱う。
 
 ### 工程1〜8のファイルと変更内容
 
@@ -181,6 +190,50 @@ rail_strategist/
 | 8 | 最終検証 | 既存テスト一式・型チェック・ビルド | 検証 | `npm test`、`npm run typecheck`、`npm run build` を実行し、既存ソロ・マッチング・Bot入室・盤面プレビューへの影響を確認する。実施結果と未確認項目を報告する。 |
 
 既存の `fullBoard.ts`、`types/game.ts`（`GameState` / `ClientGameView`）、`types/passenger.ts`、`startGame.ts`、`applyTurnActions.ts`、`resolveSampleTurn.ts`、`gameServer.ts`、`MatchmakingRoom.ts`、`roomCapacity.ts` は原則として再利用する。対象範囲外の変更が必要と判明した場合は理由を報告し、先に設計・工程表を見直す。今回の設計書整備では実装コードを変更しない。
+
+## 協力プレイのクライアント・サーバー結合で変更するファイル
+
+[15 協力プレイのクライアント・サーバー結合設計](15_coop_client_integration_design.md) の実装用。`dev-coop-client` で人同士の協力プレイの運行画面を前PRの同期基盤に接続する。**新規8ファイル（設計書1、実装3、テスト4）、既存変更20ファイル（ドキュメント5、実装13、既存テスト2）**を予定する。既存ソロ・Bot相手のモック・開発用プレビューは維持する。サーバー側のロジック、正式な初期配置、難易度・Bot行動・要請送信・専用リザルト画面は対象外。
+
+### 工程1〜10のファイルと変更内容
+
+設計書 → 機能単位の実装と対応するテスト → 画面への統合 → 最終検証の順に行う。コミットは1変更ずつとし、対応するテストは同じコミットに含める。最終検証はテストコード作成と分離する。各工程で変更内容・テスト結果・推奨コミットメッセージ（日本語）を報告して停止し、ユーザーの明示的な指示なしに git add、git commit、git push、PR作成を行わない。
+
+| 工程 | 機能 | ファイル | 区分 | 変更内容 |
+| --- | --- | --- | --- | --- |
+| 1 | 設計書整備 | `docs/15_coop_client_integration_design.md` | 新規 | 通信、会社別の表示、同期、確定と下書き、操作締切、演出、終了処理、検証項目を定義する。 |
+| 1 | 設計書整備 | `docs/03_file_structure.md` | 変更 | ファイル構成と工程表を反映する。 |
+| 1 | 設計書整備 | `docs/README.md` | 変更 | 新規設計書と目的別の読み方を追加する。 |
+| 2 | 通信接続 | `src/client/network/roomClient.ts` | 変更 | 既存の協力入室セッションに初期状態、Ready、操作確定、状態・解決・中断通知の購読と解除を追加する。要求・切断・公開拒否理由を扱う。 |
+| 2 | 通信接続 | `src/client/components/MatchingScreen.tsx` | 変更 | マッチした担当会社と相手種別、既存接続を引き渡す。既存の `onStart` / `takeOver` を維持し、引き渡し前後の期限切れ・切断通知を失わない。 |
+| 2 | 通信ラッパーの結合テスト | `src/client/network/roomClient.test.ts` | 新規 | SDKの2クライアントで既存入室から同期開始、要求・通知・中断、購読の解除を検証する。 |
+| 3 | 表示データの共通化 | `src/client/components/boardView.ts` | 新規 | `GameState` と `ClientGameView` を共通の公開表示モデルへ変換する。操作権・公開列車の参照を扱う。架空の山札等は生成しない。 |
+| 3 | 表示データ単体テスト | `src/client/components/boardView.test.ts` | 新規 | 両社の表示データ、山札枚数・要請、境界、操作権、操作抽出、元状態の非変更を検証する。 |
+| 3 | 操作・警告 | `src/client/components/boardOrders.ts` | 変更 | 公開盤面と列車の部分型に対応し、非公開の他社列車を前提にした警告を行わない。 |
+| 3 | 操作・警告の単体テスト | `src/client/components/boardOrders.test.ts` | 変更 | 担当会社別の進行候補と境界への操作・警告、既存挙動を検証する。 |
+| 3 | 進行矢印 | `src/client/components/BoardRouteArrows.tsx` | 変更 | 公開盤面・列車情報から進行矢印を描画する。 |
+| 3 | 操作抽出 | `src/shared/engine/turnActions.ts` | 変更 | `collectTurnActions` の引数を必要な部分型へ絞り、公開状態の下書きから既存の会社別操作抽出を再利用できるようにする。処理自体は変更しない。 |
+| 4 | 担当会社別レイアウト | `src/client/components/boardLayout.ts` | 変更 | 公開範囲の最小x座標に応じて位置・幅を調整し、A/Bのいずれでも不要な空白がない盤面を計算する。 |
+| 4 | レイアウト単体テスト | `src/client/components/boardLayout.test.ts` | 変更 | 両社それぞれの公開盤面の座標・経路・境界と、全盤面・既存チュートリアルの回帰を確認する。 |
+| 5 | 同期状態・下書き管理 | `src/client/components/coopClientState.ts` | 新規 | 確定状態と操作下書きの分離、revisionの新旧・重複判定、Ready・提出、締切、終了・中断、演出中の更新を純粋な状態更新として管理する。 |
+| 5 | 同期ロジック単体テスト | `src/client/components/coopClientState.test.ts` | 新規 | 初期応答と通知の競合、古い通知、重複解決、操作下書き保持、締切・拒否・中断等を検証する。 |
+| 6 | 解決演出・ログ | `src/client/components/resolutionFx.ts` | 変更 | 会社別の公開解決イベントから4段階の演出情報と表示メッセージを生成する。既存ソロ用演出を維持する。 |
+| 6 | 解決演出単体テスト | `src/client/components/resolutionFx.test.ts` | 新規 | 回収・発生・減点・直通受け渡しの公開イベントから生成する演出・ログを検証する。 |
+| 6 | サーバー同期フック | `src/client/components/useCoopBoardTurn.ts` | 新規 | 解決演出の変換機能を実装した後、通信購読と要求、状態更新、クリックによる下書きの変更、操作時間表示・ロック、演出タイマー、後処理を接続する。 |
+| 7 | 運行画面の共通化 | `src/client/components/BoardCanvas.tsx` | 変更 | 既存モードと人同士の同期モードの入口を分け、共通の盤面・上部バー・右側パネルへ表示状態と操作関数を渡す。A社固定を解消する。 |
+| 7 | 境界表示 | `src/client/components/BoardNodes.tsx` | 変更 | 相手管轄の境界の静的表示と状態非公開を区別する。 |
+| 7 | 上部バー | `src/client/components/BoardTopBar.tsx` | 変更 | 自社の山札枚数、ターン、担当会社、フェーズ、操作残り時間を表示する。 |
+| 7 | 右側パネル | `src/client/components/BoardSidePanel.tsx` | 変更 | Ready・操作確定済み・相手待ち・拒否理由・終了と操作説明を表示する。 |
+| 7 | スタイル | `src/client/components/BoardCanvas.css` | 変更 | 残り時間、公開境界、準備・提出・待機・終了の表示を調整し、既存UIと横スクロールを維持する。 |
+| 8 | アプリへの統合 | `src/client/App.tsx` | 変更 | 人同士の接続を同期画面へ引き渡し、初期読込・入室待ち・中断・正常終了・タイトル復帰を接続する。ソロとBot相手の従来経路を維持する。 |
+| 9 | 実装状況の反映 | `README.md` | 変更 | ブラウザでの人同士の協力プレイ、確認手順、現時点の未実装機能を記載する。 |
+| 9 | 表示・操作仕様 | `docs/08_operation_screen.md` | 変更 | 人同士のサーバー同期時の上部バー・操作ロック・残り時間・手動確定・演出を反映する。 |
+| 9 | 画面遷移仕様 | `docs/09_screen_flow.md` | 変更 | 人同士の同期画面への入場、相手待ち、終了・中断、Botモックとの差を反映する。 |
+| 10 | 最終検証 | 自動テスト・ブラウザでの実通信・回帰・型チェック・ビルド | 検証 | 作成済みテストを実行し、実際の2ブラウザで人同士の協力プレイを確認する。15の7章に従って各項目をPASS・FAIL・未確認に分類し、PR提出可否を報告する。 |
+
+工程1〜10は実施済み。工程10の最終検証では、`npm test`（19ファイル・266件）、`npm run typecheck`、`npm run build` がいずれも成功し、独立した2つのブラウザセッションで人同士の協力プレイ（マッチングから25ターン終了、退出・切断・中断、締切、直通の受け渡し、強調表示）と、ソロ・Bot相手のモック・マッチングの取消と入室期限切れ・開発用プレビュー・本番でのプレビュー非公開の回帰を確認した。未確認の項目は [09](09_screen_flow.md) 9章と [08](08_operation_screen.md) 6.7章に記載する。最終検証の指摘への対応として、Ready 待ちの会社名の重複表示の解消（`BoardCanvas.tsx`）と、favicon の追加（`index.html`、`public/favicon.svg`、`Dockerfile` の `COPY public`）を、同期機能とは独立した変更として行った。
+
+既存の `useBoardTurn.ts`、`screenPhase.ts`、`BoardRails.tsx`、`BoardStations.tsx`、`BoardTrains.tsx`、ソロ・Bot用モック、サーバー側の `CoopGameRoom.ts`・`coopSession.ts`・`clientGameView.ts`、`protocol.ts` は原則として再利用する。対象外の変更が必要と判明した場合は理由を報告して設計・工程表を見直す。
 
 ## 運行画面の構成
 

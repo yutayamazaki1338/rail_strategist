@@ -3,18 +3,21 @@
  * BoardCanvas.tsx から切り出した表示専用コンポーネント。スタイルは BoardCanvas.css のクラスを使う。
  */
 
-import type { CompanyId, GameState } from "../../shared/types/game";
+import type { CompanyId } from "../../shared/types/game";
 import type { DeckKind } from "../../shared/types/passenger";
 import { DECK_KINDS } from "../../shared/types/passenger";
 import type { ResolutionStep, SampleMessage } from "../../shared/engine/resolveSampleTurn";
 import { RESOLUTION_STEPS } from "../../shared/engine/resolveSampleTurn";
 import type { ResolutionFx } from "./resolutionFx";
 import { STEP_LABEL } from "./resolutionFx";
-import type { ScreenPhase } from "./screenPhase";
+import type { BoardViewState } from "./boardView";
+import type { CoopScreenPhase } from "./useCoopBoardTurn";
 
 const DECK_LABEL: Record<DeckKind, string> = { normal: "通常", green: "緑", blue: "青", yellow: "黄" };
 
-const PHASE_LABEL: Record<ScreenPhase, string> = {
+const PHASE_LABEL: Record<CoopScreenPhase, string> = {
+  loading: "読込中",
+  matching: "相手待ち",
   ready: "Ready待ち",
   operation: "操作中",
   closing: "解決中",
@@ -22,21 +25,29 @@ const PHASE_LABEL: Record<ScreenPhase, string> = {
   finished: "終了",
 };
 
+/** 操作残り時間の表示。0秒は「締切」。 */
+function formatRemaining(ms: number): string {
+  return ms <= 0 ? "締切" : `残り ${Math.ceil(ms / 1000)} 秒`;
+}
+
 export function TopBar({
-  state,
+  view,
   company,
   phase,
   modeLabel,
+  remainingMs,
 }: {
-  state: GameState;
+  view: BoardViewState;
   company: CompanyId;
-  phase: ScreenPhase;
+  phase: CoopScreenPhase;
   modeLabel: string;
+  /** 操作フェーズの残り時間（ms）。サーバー同期の協力プレイだけが渡す。 */
+  remainingMs?: number | null;
 }) {
-  const decks = state.decks[company];
-  const turn = state.turnState.turn;
+  const decks = view.deckCounts;
+  const turn = view.turnState.turn;
   const countdown = (kind: "royal" | "freight") => {
-    const next = state.countdowns.find((c) => c.kind === kind)?.nextTurn ?? null;
+    const next = view.countdowns.find((c) => c.kind === kind)?.nextTurn ?? null;
     return next === null ? "予定なし" : next <= turn ? "発車" : `あと ${next - turn} ターン`;
   };
   return (
@@ -49,10 +60,10 @@ export function TopBar({
       </div>
       <div className="bc-decks" aria-label="山札">
         {DECK_KINDS.map((kind) => (
-          <div key={kind} className={`bc-deck bc-deck--${kind}`} title={`${DECK_LABEL[kind]}の山札（捨て札 ${decks[kind].discardPile.length}枚）`}>
+          <div key={kind} className={`bc-deck bc-deck--${kind}`} title={`${DECK_LABEL[kind]}の山札（捨て札 ${decks[kind].discardPile}枚）`}>
             <span className="bc-deck__card" />
             <span className="bc-deck__label">{DECK_LABEL[kind]}</span>
-            <span className="bc-deck__count">{decks[kind].drawPile.length}</span>
+            <span className="bc-deck__count">{decks[kind].drawPile}</span>
           </div>
         ))}
       </div>
@@ -60,8 +71,13 @@ export function TopBar({
         <div className="bc-top__turn">
           <span className="bc-caption">TURN</span>
           <strong>{turn}</strong>
-          <small>/ {state.turnState.totalTurns}</small>
+          <small>/ {view.turnState.totalTurns}</small>
         </div>
+        {remainingMs != null && (
+          <span className={`bc-timer${remainingMs <= 10_000 ? " is-urgent" : ""}`} aria-label="操作残り時間">
+            {formatRemaining(remainingMs)}
+          </span>
+        )}
         <div className="bc-top__countdowns">
           <span>♛ 王宮列車：{countdown("royal")}</span>
           <span>▤ 貨物列車：{countdown("freight")}</span>

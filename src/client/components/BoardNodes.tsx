@@ -8,7 +8,21 @@ import { getFacilityTrainCount, getNextExitTrainId, isBlock, isExitReservable } 
 import { getNodeDisplayName, getReservedExitEdge } from "../../shared/engine/resolveSampleTurn";
 import type { NodeLayout } from "./boardLayout";
 
-export function BlockShape({ block, node, occupied }: { block: BlockNode; node: NodeLayout; occupied: boolean }) {
+/**
+ * ブロック。hidden は協力プレイ（サーバー同期）で、直通境界の管轄を区別するときだけ渡す。
+ * true は相手管轄（列車・占有は非公開で、空きの保証ではない）、false は自社管轄。省略すると従来の表示。
+ */
+export function BlockShape({
+  block,
+  node,
+  occupied,
+  hidden,
+}: {
+  block: BlockNode;
+  node: NodeLayout;
+  occupied: boolean;
+  hidden?: boolean;
+}) {
   const x = node.cx - node.w / 2;
   const y = node.cy - node.h / 2;
   if (block.location === "station") {
@@ -28,16 +42,18 @@ export function BlockShape({ block, node, occupied }: { block: BlockNode; node: 
       </g>
     );
   }
-  const label = block.location === "section" ? `${block.line === "green" ? "G" : "B"}${block.index}` : "境界";
+  const label =
+    block.location === "section" ? `${block.line === "green" ? "G" : "B"}${block.index}` : hidden ? "相手管轄" : "境界";
+  const jurisdiction = hidden === undefined ? "" : hidden ? "（相手管轄・列車と占有状況は非公開）" : "（自社管轄）";
   return (
-    <g className={`bc-block bc-block--${block.location} bc-block--${block.line}`}>
+    <g className={`bc-block bc-block--${block.location} bc-block--${block.line}${hidden ? " is-hidden" : ""}`}>
       <rect x={x} y={y} width={node.w} height={node.h} rx={node.h / 2} className="bc-block__body" />
       <text x={x + 10} y={node.cy + 4} className="bc-block__label bc-block__label--inside">
         {label}
       </text>
       {/* 直通境界は、列車を送り出す側と受け取る側の会社を示す（04 6.3章） */}
       {block.location === "border" && (
-        <title>{`会社間境界 ${block.line === "green" ? "緑線" : "青線"} ${block.fromCompany}社 → ${block.toCompany}社`}</title>
+        <title>{`会社間境界 ${block.line === "green" ? "緑線" : "青線"} ${block.fromCompany}社 → ${block.toCompany}社${jurisdiction}`}</title>
       )}
     </g>
   );

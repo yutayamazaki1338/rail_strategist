@@ -662,3 +662,56 @@ body {
 @media (prefers-reduced-motion: reduce) {
   .bc-train, .bc-arrow, .bc-slot.is-new, .bc-curtain, .bc-curtain span { animation: none; transition: none; }
 }
+
+/* ---------- サーバー同期の協力プレイ（docs/15） ---------- */
+.bc-phase--loading,
+.bc-phase--matching { background: #6b5a44; }
+
+/* 操作残り時間（上部バー） */
+.bc-timer {
+  min-width: 82px;
+  padding: 4px 10px;
+  border-radius: 8px;
+  text-align: center;
+  font-size: 15px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  background: rgba(255, 250, 240, 0.12);
+  color: #fffaf0;
+}
+.bc-timer.is-urgent { background: var(--bc-danger); color: #fff; }
+
+/* 相手管轄の直通境界：列車・占有は非公開（空きの保証ではない）ことを破線と淡色で示す */
+.bc-block.is-hidden .bc-block__body {
+  fill: #ece6d8;
+  stroke: var(--bc-muted);
+  stroke-dasharray: 5 3;
+}
+.bc-block.is-hidden .bc-block__label { fill: var(--bc-muted); }
+.bc-legend__item--hidden { color: var(--bc-muted); font-weight: 700; }
+
+/* 同期状況（右側パネル） */
+.bc-sync__row {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 2px;
+  border-bottom: 1px dashed var(--bc-board-edge);
+  color: var(--bc-muted);
+}
+.bc-sync__row.is-self { color: var(--bc-ink); font-weight: 700; }
+.bc-sync__ok { color: var(--bc-go); font-weight: 700; }
+.bc-sync__rejection { color: var(--bc-danger); font-weight: 700; }
+.bc-sync__ended { color: var(--bc-ink); font-weight: 800; }
+
+/* 初期状態の読込中・取得失敗 */
+.bc-loading {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  min-height: 60vh;
+  padding: 24px;
+  text-align: center;
+}
