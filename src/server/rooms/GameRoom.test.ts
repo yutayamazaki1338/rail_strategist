@@ -4,9 +4,9 @@ import { matchMaker } from "@colyseus/core";
 import { Client } from "@colyseus/sdk";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { joinSoloRoom } from "../../client/network/roomClient";
+import { createPresetGameState } from "../../shared/engine/createPresetGameState";
 import { resolveSampleTurn } from "../../shared/engine/resolveSampleTurn";
 import { collectTurnActions } from "../../shared/engine/turnActions";
-import { createInitialSampleBoardState, TRAIN_IDS } from "../../shared/fixtures/sampleBoardState";
 import type {
   CommitTurnRejection,
   InitialStateMessage,
@@ -15,13 +15,29 @@ import type {
 } from "../../shared/messages/protocol";
 import { GAME_ROOM, MESSAGE } from "../../shared/messages/protocol";
 import type { GameState } from "../../shared/types/game";
+import { TOTAL_TURNS } from "../../shared/types/game";
 import { DECK_KINDS } from "../../shared/types/passenger";
 import { applyTurnActions } from "../engine/applyTurnActions";
+import { loadPreset } from "../engine/loadPreset";
 import { createGameServer } from "../gameServer";
+import { GameRoom } from "./GameRoom";
+import { MAX_GAME_ROOMS } from "./roomCapacity";
 
 const httpServer = createServer();
 const gameServer = createGameServer(httpServer);
 let url = "";
+
+const PRESET = loadPreset();
+
+/** 初期配置で、ブロックに置かれている編成のID。 */
+function trainAt(blockId: string): string {
+  const train = PRESET.initialSetup.trains.find((t) => t.placement.where === "block" && t.placement.blockId === blockId);
+  if (!train) throw new Error(`初期配置にブロック ${blockId} の編成がありません`);
+  return train.id;
+}
+
+/** 検証に使うA社の編成（フリントン・ベイ 緑線本線と青線本線）。 */
+const TRAIN_IDS = { atStation: trainAt("A-FLI-G-MAIN"), other: trainAt("A-FLI-B-MAIN") } as const;
 
 beforeAll(async () => {
   await gameServer.listen(0);
@@ -32,17 +48,58 @@ afterAll(async () => {
   await gameServer.gracefullyShutdown(false);
 });
 
-describe("GameRoom（ソロ入室）", () => {
-  it("入室すると固定の初期盤面を受け取り、退出するとルームが破棄される", async () => {
-    const session = await joinSoloRoom(url);
+/** ソロルームの枠が空きなくなるまで作り、確保できた室数を返す（作ったルームはすべて閉じる）。 */
+async function countFreeRoomSlots(): Promise<number> {
+  await vi.waitFor(async () => expect(await matchMaker.query({ name: GAME_ROOM })).toHaveLength(0), {
+    timeout: 5000,
+    interval: 50,
+  });
+  const created: string[] = [];
+  try {
+    for (;;) {
+      try {
+        created.push((await matchMaker.createRoom(GAME_ROOM, {})).roomId);
+      } catch {
+        break;
+      }
+    }
+  } finally {
+    await Promise.all(created.map((id) => matchMaker.getLocalRoomById(id)?.disconnect()));
+  }
+  await vi.waitFor(async () => expect(await matchMaker.query({ name: GAME_ROOM })).toHaveLength(0), {
+    timeout: 5000,
+    interval: 50,
+  });
+  return created.length;
+}
 
-    // 山札の並びと乱数の状態を除けば、ルーム作成時刻で作った検証用盤面と一致する
-    const fixture = createInitialSampleBoardState(session.initialState.startedAt);
-    expect({ ...session.initialState, decks: fixture.decks, rngState: 0 }).toEqual(fixture);
-    // 山札はシャッフルされているが、カードの内訳は検証用の山札と同じ
+/** ルームが次に読み込むゲーム設定を差し替える（1回だけ）。 */
+function overrideNextPreset(implementation: () => unknown) {
+  const spy = vi.spyOn(GameRoom.prototype as unknown as { loadGamePreset(): unknown }, "loadGamePreset");
+  spy.mockImplementationOnce(implementation);
+  return spy;
+}
+
+describe("GameRoom（ソロ入室）", () => {
+  it("入室すると正式な初期配置を受け取り、退出するとルームが破棄される", async () => {
+    const session = await joinSoloRoom(url);
+    const state = session.initialState;
+
+    // 山札の並びと乱数の状態を除けば、プリセットから作った状態（ソロ）と一致する
+    const expected = createPresetGameState(PRESET, { gameId: state.gameId, now: state.startedAt, seed: 1, mode: "solo" });
+    expect({ ...state, decks: expected.decks, rngState: expected.rngState }).toEqual(expected);
+    expect(state).toMatchObject({ mode: "solo", status: "playing", difficulty: "normal" });
+    expect(state.participants.B.kind).toBe("bot");
+
+    // 駅構内の20編成と車両基地の16編成、未登場ストック（王宮2・貨物4）
+    expect(Object.keys(state.trains)).toHaveLength(36);
+    expect(state.vehicleStock).toEqual({ royal: 2, freight: 4 });
+    // 山札はシャッフルされているが、カードの内訳は設定のカード表どおり（各社31枚）
     const ids = (cards: { id: string }[]) => cards.map((c) => c.id).sort();
-    for (const kind of DECK_KINDS) {
-      expect(ids(session.initialState.decks.A[kind].drawPile)).toEqual(ids(fixture.decks.A[kind].drawPile));
+    for (const company of ["A", "B"] as const) {
+      for (const kind of DECK_KINDS) {
+        expect(ids(state.decks[company][kind].drawPile)).toEqual(ids(expected.decks[company][kind].drawPile));
+      }
     }
 
     expect(await matchMaker.query({ name: GAME_ROOM })).toHaveLength(1);
@@ -66,12 +123,13 @@ describe("GameRoom（ソロ入室）", () => {
     await session.leave();
   });
 
-  it("ルームごとに山札の並びが変わる", async () => {
+  it("ルームごとに山札の並びとゲームIDが変わる", async () => {
     const first = await joinSoloRoom(url);
     const second = await joinSoloRoom(url);
     const order = (s: GameState) => s.decks.A.normal.drawPile.map((c) => c.id);
-    // 通常の山札は10枚あり、2つのルームで偶然同じ並びになる確率は無視できる
+    // 通常の山札は16枚あり、2つのルームで偶然同じ並びになる確率は無視できる
     expect(order(second.initialState)).not.toEqual(order(first.initialState));
+    expect(second.initialState.gameId).not.toBe(first.initialState.gameId);
     await first.leave();
     await second.leave();
   });
@@ -107,7 +165,7 @@ describe("GameRoom（操作確定と1ターン解決）", () => {
   it("操作を送ると、サーバーが解決した盤面と次のターン番号が返る", async () => {
     const { room, fetchState, commit, initial } = await openRoom();
 
-    // 回収テスト用の列車を停止に切り替えた下書きから、操作を取り出して送る
+    // 列車を停止に切り替えた下書きから、操作を取り出して送る
     const draft = structuredClone(initial);
     draft.trains[TRAIN_IDS.atStation]!.control = { motion: "stop", selectedEdgeId: null };
     const actions = collectTurnActions(draft, "A");
@@ -115,7 +173,12 @@ describe("GameRoom（操作確定と1ターン解決）", () => {
 
     expect(result.state.turnState.turn).toBe(2);
     // ローカルで同じ操作を反映・解決した結果と一致する（時刻だけはサーバーの解決時刻に合わせる）
-    const expected = resolveSampleTurn(applyTurnActions(initial, actions, "A"), undefined, result.state.turnState.timer.startedAt);
+    const expected = resolveSampleTurn(
+      applyTurnActions(initial, actions, "A"),
+      PRESET.penaltyValues,
+      result.state.turnState.timer.startedAt,
+      PRESET.deck.normalDrawsPerTurn,
+    );
     expect(result).toEqual(expected);
     // 返った盤面がサーバーの確定状態になっている
     expect(await fetchState()).toEqual(result.state);
@@ -132,8 +195,8 @@ describe("GameRoom（操作確定と1ターン解決）", () => {
     expect(reason.message).toContain("ターン 1");
     expect(await fetchState()).toEqual(first.state);
 
-    // 次のターン番号なら受け付ける
-    const second = await commit({ ...actions, turn: 2 });
+    // 次のターン番号なら受け付ける（解決後の盤面から取り出した操作）
+    const second = await commit(collectTurnActions(first.state, "A"));
     expect(second.state.turnState.turn).toBe(3);
 
     await room.leave();
@@ -142,12 +205,85 @@ describe("GameRoom（操作確定と1ターン解決）", () => {
   it("移動候補にないエッジを送ると拒否され、確定状態は変わらない", async () => {
     const { room, fetchState, commit, initial } = await openRoom();
     const actions = collectTurnActions(initial, "A");
-    actions.trains[TRAIN_IDS.running] = { motion: "go", selectedEdgeId: "NO-SUCH-EDGE" };
+    actions.trains[TRAIN_IDS.other] = { motion: "go", selectedEdgeId: "NO-SUCH-EDGE" };
 
     const reason = await rejectionOf(commit(actions));
     expect(reason.message).toContain("NO-SUCH-EDGE");
     expect(await fetchState()).toEqual(initial);
 
     await room.leave();
+  });
+
+  it("25ターン最後まで進められ、終了後の状態は終了になる", async () => {
+    const { room, commit, initial } = await openRoom();
+    let state = initial;
+    for (let turn = 1; turn <= TOTAL_TURNS; turn++) {
+      expect(state.turnState.turn).toBe(turn);
+      const result = await commit(collectTurnActions(state, "A"));
+      expect(result.log.turn).toBe(turn);
+      state = result.state;
+    }
+    expect(state.status).toBe("finished");
+    expect(state.turnState.timer.phase).toBe("finished");
+    expect(state.turnLogs).toHaveLength(TOTAL_TURNS);
+    expect(state.score.teamTotal).toBe(state.score.byCompany.A.total + state.score.byCompany.B.total);
+    expect(state.vehicleStock).toEqual({ royal: 2, freight: 4 });
+    await room.leave();
+  });
+});
+
+describe("GameRoom（プリセットの設定）", () => {
+  it("ルームが読み込んだ設定（通常ドロー枚数・減点値）が毎ターンの解決に使われる", async () => {
+    const turnSpawns = (result: TurnResolvedMessage) => result.log.spawns.filter((s) => s.reason === "turn").length;
+    const overrides = {
+      ...PRESET,
+      penaltyValues: { overCapacity: 5, blockedAhead: 5, royalTrainStopped: 5, freightNotArrived: 5, yellowNotDelivered: 5 },
+      deck: { ...PRESET.deck, normalDrawsPerTurn: 1 },
+    };
+    const spy = overrideNextPreset(() => overrides);
+    try {
+      const room = await new Client(url).create(GAME_ROOM);
+      let state = (await room.request<undefined, InitialStateMessage>(MESSAGE.initialState)).state;
+      for (let turn = 1; turn <= TOTAL_TURNS; turn++) {
+        const result = await room.request<TurnActions, TurnResolvedMessage>(MESSAGE.commitTurn, collectTurnActions(state, "A"));
+        // 通常ドローは各社1枚ずつ（設定のとおり）で、既定の2枚ずつではない
+        expect(turnSpawns(result)).toBe(2);
+        for (const event of result.log.penaltyEvents) expect(event.points).toBe(event.count * 5);
+        state = result.state;
+      }
+      expect(state.score.teamTotal % 5).toBe(0);
+      await room.leave();
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("プリセットの検証に失敗するとルームの作成を拒否し、確保した枠を戻す", async () => {
+    const spy = overrideNextPreset(() => {
+      throw new Error("プリセットの検証に失敗しました");
+    });
+    try {
+      await expect(matchMaker.createRoom(GAME_ROOM, {})).rejects.toThrow();
+    } finally {
+      spy.mockRestore();
+    }
+    expect(await countFreeRoomSlots()).toBe(MAX_GAME_ROOMS);
+  });
+
+  it("初期状態の生成に失敗した場合も、確保した枠を戻す", async () => {
+    const spy = vi.spyOn(GameRoom.prototype as unknown as { createInitialGame(): unknown }, "createInitialGame");
+    spy.mockImplementationOnce(() => {
+      throw new Error("初期化に失敗しました");
+    });
+    try {
+      await expect(matchMaker.createRoom(GAME_ROOM, {})).rejects.toThrow();
+    } finally {
+      spy.mockRestore();
+    }
+    expect(await countFreeRoomSlots()).toBe(MAX_GAME_ROOMS);
+  });
+
+  it("全テストのあとにルーム枠がすべて戻っている", async () => {
+    expect(await countFreeRoomSlots()).toBe(MAX_GAME_ROOMS);
   });
 });
