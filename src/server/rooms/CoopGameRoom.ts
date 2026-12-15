@@ -12,9 +12,9 @@
  *
  * Bot 相手のルーム（COOP_BOT_GAME_ROOM）は gameServer.ts の派生クラスで登録する（slotKind "bot"・requiredHumans 1）。
  *
- * ゲーム状態の同期（docs/14 4章〜6章、docs/03 工程6）は、人同士のルーム（requiredHumans 2）だけに適用する。
- * - ルームごとに CoopSession（確定状態の唯一の保持者）を作り、両社の入室がそろったら開始する。GameState は外へ出さず、
- *   受信者ごとに組み立てた状態（COOP_MESSAGE）を、`coopInitialState` で同期を開始したクライアントへだけ送る。
+ * ゲーム状態の同期（docs/14 4章〜6章、docs/03 工程6）と初期配置（docs/16）は、人同士のルーム（requiredHumans 2）だけに適用する。
+ * - ルームごとに、固定プリセット（config/presets/normal.json）から初期状態を作り、CoopSession（確定状態の唯一の保持者）に持たせる。
+ *   両社の入室がそろったら開始する。GameState は外へ出さず、受信者ごとに組み立てた状態（COOP_MESSAGE）を、`coopInitialState` で同期を開始したクライアントへだけ送る。
  * - 担当会社は席予約時の認証データ（auth）だけで決める。クライアントが会社を申告する手段はない。
  * - 操作フェーズの締切（60秒）は room clock のタイマーで解決を呼ぶ。解決・中断・破棄で必ず解除する。
  * - ゲーム開始後に一方が退出したら、再接続や Bot 引き継ぎはせずに中断（coopAborted）してルームを閉じる。
@@ -22,7 +22,7 @@
  */
 
 import { type Client, type Delayed, ErrorCode, type MessageContext, Room, ServerError } from "@colyseus/core";
-import { createCoopGameState } from "../../shared/fixtures/coopGameState";
+import { createPresetGameState } from "../../shared/engine/createPresetGameState";
 import type {
   CoopAbortedMessage,
   CoopRejection,
@@ -30,9 +30,11 @@ import type {
 } from "../../shared/messages/protocol";
 import { COOP_MESSAGE, MATCH_ENTRY_MESSAGE } from "../../shared/messages/protocol";
 import type { CompanyId, UnixTimeMs } from "../../shared/types/game";
+import type { DifficultyPreset } from "../../shared/types/game";
 import { COMPANY_IDS } from "../../shared/types/game";
 import type { SessionEvent } from "../engine/coopSession";
 import { CoopSession } from "../engine/coopSession";
+import { loadPreset } from "../engine/loadPreset";
 import type { RoomCapacity, RoomSlot, RoomSlotKind } from "./roomCapacity";
 
 /**
@@ -129,18 +131,27 @@ export abstract class CoopGameRoom extends Room {
   }
 
   /**
-   * 枠を確保したあとの初期化：人同士のルームでは、ルームごとに検証用の初期ゲーム状態を作り、種はサーバーが選ぶ。
+   * 枠を確保したあとの初期化：人同士のルームでは、難易度プリセットからルームごとの初期ゲーム状態を作り、種はサーバーが選ぶ。
+   * プリセットの検証に失敗したら例外を投げ、ルームの作成を拒否する（枠は onCreate が戻す）。
    * 派生クラスで差し替えられる（初期化失敗時に枠が戻ることの確認に使う）。
    */
   protected initialize(): void {
     if (this.requiredHumans !== 2) return;
+    const preset = this.loadGamePreset();
     this.session = new CoopSession(
-      createCoopGameState({
+      createPresetGameState(preset, {
         gameId: this.roomId,
         now: Date.now(),
         seed: crypto.getRandomValues(new Uint32Array(1))[0]!,
+        mode: "multi",
       }),
+      { turnRules: { penaltyValues: preset.penaltyValues, normalDrawsPerTurn: preset.deck.normalDrawsPerTurn } },
     );
+  }
+
+  /** このルームのゲーム設定（固定プリセット）。ルーム作成時に一度だけ読み、以後は読み直さない。派生クラスで差し替えられる。 */
+  protected loadGamePreset(): DifficultyPreset {
+    return loadPreset();
   }
 
   /** 担当会社は席予約時の認証データ（auth）だけで決める。クライアントの入室オプション（第2引数）は使わない。 */
