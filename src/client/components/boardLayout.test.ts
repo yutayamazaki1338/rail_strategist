@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
+import { buildClientBoard } from "../../server/engine/clientGameView";
 import { createFullBoard } from "../../shared/board/fullBoard";
 import { createSampleBoard } from "../../shared/fixtures/sampleBoardState";
 import type { ReversalEdge } from "../../shared/types/board";
+import type { CompanyId } from "../../shared/types/game";
 import type { NodeLayout } from "./boardLayout";
-import { computeBoardLayout, edgePath } from "./boardLayout";
+import { LAYOUT, computeBoardLayout, edgePath } from "./boardLayout";
 
 const full = createFullBoard();
 const fullLayout = computeBoardLayout(full);
@@ -149,5 +151,95 @@ describe("チュートリアル盤面のレイアウト（変更前と同じ）"
     expect(path("E-IN-A-FW-B2-A-DEPOT")!.d).toBe("M 396 300 L 396 432");
     expect(path("E-OUT-A-DEPOT-A-FW-G2")!.d).toBe("M 460 432 L 460 298 L 396 234");
     expect(path("E-OUT-A-DEPOT-A-WIS-B")!.d).toBe("M 546 432 L 546 300");
+  });
+});
+
+describe("担当会社別の公開盤面のレイアウト", () => {
+  /** 公開盤面の論理 x の最小値（A社は 0、B社は直通境界の 14）。 */
+  const ORIGIN_X: Record<CompanyId, number> = { A: 0, B: 14 };
+  /** 公開盤面の x 方向の幅（論理座標の列数）。両社とも 14 列。 */
+  const COLUMNS = 14;
+
+  /** 描画パスの数値のうち、x 座標（偶数番目）だけを dx ずらす。 */
+  function shiftX(d: string, dx: number): string {
+    let i = 0;
+    return d.replace(/-?\d+(\.\d+)?/g, (m) => (i++ % 2 === 0 ? String(Number(m) + dx) : m));
+  }
+
+  describe.each(["A", "B"] as const)("%s社", (company) => {
+    const board = buildClientBoard(full, company);
+    const layout = computeBoardLayout(board);
+    // 全盤面の座標を、公開盤面の左端に合わせてずらしたもの（論理座標どうしの相対位置が維持されているか）
+    const dx = -ORIGIN_X[company] * LAYOUT.colW;
+
+    it("盤面の左端は最小 x に合わせ、幅は公開範囲の列数だけで決まる", () => {
+      expect(layout.width).toBe(LAYOUT.padX * 2 + COLUMNS * LAYOUT.colW);
+      expect(layout.width).toBeLessThan(fullLayout.width);
+      const left = Math.min(...Object.values(layout.nodes).map((n) => n.cx - n.w / 2));
+      expect(left).toBeLessThanOrEqual(LAYOUT.padX);
+      expect(left).toBeGreaterThanOrEqual(0);
+    });
+
+    it("全ノードが盤面に収まり、全盤面と同じ形状・大きさで、相対位置が維持される", () => {
+      expect(Object.keys(layout.nodes)).toHaveLength(Object.keys(board.nodes).length);
+      for (const n of Object.values(layout.nodes)) {
+        const base = fullLayout.nodes[n.id]!;
+        expect(n, n.id).toEqual({ ...base, cx: base.cx + dx });
+        expect(n.cx - n.w / 2, n.id).toBeGreaterThanOrEqual(0);
+        expect(n.cx + n.w / 2, n.id).toBeLessThanOrEqual(layout.width);
+      }
+    });
+
+    it("5駅・直通境界・特殊拠点の表示領域が全盤面と同じ相対位置になる", () => {
+      expect(Object.keys(layout.stations)).toHaveLength(5);
+      for (const st of Object.values(layout.stations)) {
+        const base = fullLayout.stations[st.id]!;
+        expect(st).toEqual({ ...base, cx: base.cx + dx, x: base.x + dx });
+      }
+      const shapes = Object.values(layout.nodes).map((n) => n.shape);
+      expect(shapes.filter((s) => s === "border")).toHaveLength(2);
+      for (const shape of ["depot", "cargo", "garage"] as const) expect(shapes).toContain(shape);
+      expect(Object.keys(layout.companies)).toEqual([company]);
+      expect(layout.border).toEqual({ x: fullLayout.border!.x + dx, w: fullLayout.border!.w });
+    });
+
+    it("ノードどうしが重ならない", () => {
+      const list = Object.values(layout.nodes);
+      for (let i = 0; i < list.length; i++) {
+        for (let j = i + 1; j < list.length; j++) {
+          expect(overlaps(list[i]!, list[j]!), `${list[i]!.id} と ${list[j]!.id}`).toBe(false);
+        }
+      }
+    });
+
+    it("公開されている全エッジの経路が、全盤面の経路を平行移動したものと一致する", () => {
+      const edges = Object.values(board.edges);
+      expect(edges.length).toBeGreaterThan(0);
+      for (const edge of edges) {
+        const base = edgePath(full.edges[edge.id]!, fullLayout)!;
+        const p = edgePath(edge, layout);
+        expect(p, edge.id).not.toBeNull();
+        expect(p!.d, edge.id).toBe(shiftX(base.d, dx));
+        expect(p!.label, edge.id).toEqual(base.label && { x: base.label.x + dx, y: base.label.y });
+      }
+    });
+
+    it("相手管轄の境界へ進むエッジと、引き返し線の向きが維持される", () => {
+      const border = company === "A" ? "X-BORDER-B" : "X-BORDER-G";
+      const toBorder = Object.values(board.edges).filter((e) => e.to === border);
+      expect(toBorder.length).toBeGreaterThan(0);
+      for (const edge of toBorder) {
+        const a = layout.nodes[edge.from]!;
+        const b = layout.nodes[edge.to]!;
+        // 進行方向（緑は西向き・青は東向き）どおり、境界は自社の駅の外側（A社は東側、B社は西側）にある
+        expect(Math.sign(b.cx - a.cx), edge.id).toBe(company === "A" ? 1 : -1);
+      }
+      for (const edge of Object.values(board.edges).filter((e): e is ReversalEdge => e.kind === "reversal")) {
+        const a = layout.nodes[edge.from]!;
+        const startX = Number(edgePath(edge, layout)!.d.split(" ")[1]);
+        if (edge.fromLine === "green") expect(startX, edge.id).toBeLessThan(a.cx);
+        else expect(startX, edge.id).toBeGreaterThan(a.cx);
+      }
+    });
   });
 });
