@@ -5,9 +5,9 @@
 
 import type { EdgeId } from "../../shared/types/board";
 import { isFacility } from "../../shared/types/board";
-import type { GameState } from "../../shared/types/game";
 import { getIntendedEdge, getReservedExitEdge } from "../../shared/engine/resolveSampleTurn";
 import type { BoardLayout } from "./boardLayout";
+import type { BoardTrainsView } from "./boardView";
 import { edgePath } from "./boardLayout";
 
 export function RouteArrows({
@@ -16,7 +16,7 @@ export function RouteArrows({
   warnEdges,
   ghostEdges,
 }: {
-  state: GameState;
+  state: BoardTrainsView;
   layout: BoardLayout;
   warnEdges: Set<EdgeId>;
   ghostEdges: EdgeId[];

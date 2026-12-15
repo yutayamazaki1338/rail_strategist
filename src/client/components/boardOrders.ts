@@ -5,7 +5,6 @@
 
 import type { Board, EdgeId, FacilityNode, NodeId, TrainId } from "../../shared/types/board";
 import { getNextExitTrainId, isBlock, isExitReservable, isFacility } from "../../shared/types/board";
-import type { GameState } from "../../shared/types/game";
 import type { Train } from "../../shared/types/train";
 import {
   getDefaultEdge,
@@ -14,8 +13,8 @@ import {
   getMoveOptions,
   getNodeDisplayName,
   getReservedExitEdge,
-  getTrainOnBlock,
 } from "../../shared/engine/resolveSampleTurn";
+import type { BoardTrainsView } from "./boardView";
 
 const EDGE_VERB = { advance: "進む", reversal: "引き返す", entry: "入庫", exit: "出庫" } as const;
 
@@ -65,13 +64,21 @@ function willStay(board: Board, train: Train): boolean {
   return getIntendedEdge(board, train) === null;
 }
 
-export function computeWarnings(state: GameState): RouteWarning[] {
+/**
+ * 進路の警告。渡された公開データにある列車だけで判定する。協力プレイで相手管轄の境界上の列車は
+ * 表示データにないため、列車がないことを空きの保証とは扱わず、警告も出さない（docs/15 4.2章）。
+ */
+export function computeWarnings(state: BoardTrainsView): RouteWarning[] {
   const { board } = state;
   const warnings: RouteWarning[] = [];
+  const trainOnBlock = new Map<NodeId, Train>();
+  for (const train of Object.values(state.trains)) {
+    if (train.placement.where === "block") trainOnBlock.set(train.placement.blockId, train);
+  }
   const blocker = (to: NodeId, self: TrainId | null): Train | null => {
     const target = board.nodes[to];
     if (!target || !isBlock(target)) return null;
-    const other = getTrainOnBlock(state, target.id);
+    const other = trainOnBlock.get(target.id);
     return other && other.id !== self && willStay(board, other) ? other : null;
   };
   for (const train of Object.values(state.trains)) {
