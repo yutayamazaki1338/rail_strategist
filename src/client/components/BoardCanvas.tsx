@@ -1,107 +1,154 @@
 /**
- * 運行画面（docs/08_operation_screen.md）。
+ * 運行画面（docs/08_operation_screen.md、docs/15 2章）。
  *
- * 渡された初期状態（ソロはルームから受け取った盤面、協力プレイはモック）を描画し、次を確認する。
- * - 列車本体のクリックで「進行先1 → 停止 → 進行先2 → 進行先1」と指示を切り替える（08 2章）
- * - 車両基地の「出庫」ボタンで「予約なし → 出庫先1 → 出庫先2 → 予約なし」と予約を切り替える（08 3章）
- * - 「次のターンへ進む」で操作を終え、4ステップの解決演出を見て次ターンへ進む（08 4章）
- * ソロはサーバーの GameRoom に1ターンの解決を依頼し、返った結果を表示する（docs/12）。
- * 時間制限・ターン巻き戻し・要請の送信・秘匿フィルタリングは扱わない（08 5章）。
+ * 入口は2つあり、どちらも共通の描画部分（BoardScreen）へ表示データと操作関数を渡す。
+ * - BoardCanvas：ソロ・Bot相手のモード。useBoardTurn のターン進行（ソロはサーバーの GameRoom に解決を依頼、
+ *   協力プレイのモックはローカルで解決）。A社を担当する（docs/12）
+ * - CoopBoardCanvas：人同士のサーバー同期の協力プレイ。useCoopBoardTurn が通信・下書き・演出を持ち、
+ *   担当会社は呼び出し側から受け取る。クライアントではターン解決をしない（docs/15）
+ * 共通の描画部分は公開情報だけの BoardViewState を描く。入口ごとにフックの呼び出し順が変わらないよう、
+ * モードで分岐せずコンポーネントを分けている。
  *
+ * 列車本体のクリックで「進行先1 → 停止 → 進行先2 → 進行先1」と指示を切り替える（08 2章）。
+ * 車両基地の「出庫」ボタンで「予約なし → 出庫先1 → 出庫先2 → 予約なし」と予約を切り替える（08 3章）。
  * 描画の重ね順（下から）：駅（ホーム・看板・待機スロット）→ 線路 → ブロック・拠点 → 進行先の矢印 → 列車
  * 移動の可否・候補は有向エッジのみで判定し、座標は描画にだけ使う。
- * ターン進行（サーバーへの解決依頼を含む）は useBoardTurn.ts が持つ。
  */
 
-import { useMemo, useState } from "react";
-import { getIntendedEdge, getMoveOptions, getTrainOnBlock } from "../../shared/engine/resolveSampleTurn";
-import type { TrainId } from "../../shared/types/board";
+import { useEffect, useMemo, useState } from "react";
+import { getIntendedEdge, getMoveOptions } from "../../shared/engine/resolveSampleTurn";
+import type { SampleMessage } from "../../shared/engine/resolveSampleTurn";
+import type { NodeId, TrainId } from "../../shared/types/board";
 import { isFacility } from "../../shared/types/board";
 import type { CompanyId, GameState } from "../../shared/types/game";
+import { COMPANY_IDS } from "../../shared/types/game";
 import { isPlayerControllable } from "../../shared/types/train";
+import type { CoopRoomSession } from "../network/roomClient";
 import { computeWarnings } from "./boardOrders";
 import { computeBoardLayout } from "./boardLayout";
 import { BlockShape, FacilityShape } from "./BoardNodes";
 import { BoardRails } from "./BoardRails";
 import { RouteArrows } from "./BoardRouteArrows";
+import type { PrimaryAction, SyncStatus } from "./BoardSidePanel";
 import { BoardSidePanel } from "./BoardSidePanel";
 import { BoardStations } from "./BoardStations";
 import { StepBar, TopBar } from "./BoardTopBar";
 import { TrainToken } from "./BoardTrains";
+import type { BoardViewState } from "./boardView";
+import { fromClientGameView, fromGameState, isHiddenBorder } from "./boardView";
+import type { ResolutionFx, TurnLog } from "./resolutionFx";
 import { AFTER_PENALTY } from "./resolutionFx";
 import type { BoardMode } from "./screenPhase";
 import type { ResolveTurn } from "./useBoardTurn";
 import { useBoardTurn } from "./useBoardTurn";
+import type { CoopScreenPhase } from "./useCoopBoardTurn";
+import { useCoopBoardTurn } from "./useCoopBoardTurn";
 import "./BoardCanvas.css";
 
 export type { BoardMode } from "./screenPhase";
 
+/** ソロ・Bot相手のモードで操作する会社（サンプル盤面は A社）。 */
 const PLAYER: CompanyId = "A";
 
-export function BoardCanvas({
-  mode = "solo",
-  initialState,
-  resolveTurn,
-  onExit,
-}: {
-  mode?: BoardMode;
-  /** 初期状態（ソロはサーバーから受け取ったもの、協力プレイはモック）。「最初からやり直す」もこの状態に戻す。 */
-  initialState: GameState;
-  /**
-   * 操作を確定して1ターン解決する（ソロはサーバーの GameRoom）。省略するとローカルのモックで解決する。
-   * 渡されたときは、確定状態がサーバー側にあるため「最初からやり直す」は出さない。
-   */
-  resolveTurn?: ResolveTurn;
+// ---------------------------------------------------------------------------
+// 共通の描画部分
+// ---------------------------------------------------------------------------
+
+/** Ready 待ちの重ね表示に渡す内容。 */
+interface ReadyCard {
+  /** 自社の Ready を押せるか。 */
+  canReady: boolean;
+  onReady: () => void;
+}
+
+interface BoardScreenProps {
+  view: BoardViewState;
+  company: CompanyId;
+  modeLabel: string;
+  phase: CoopScreenPhase;
+  /** 列車・出庫ボタンを押せない。 */
+  locked: boolean;
+  fx: ResolutionFx | null;
+  pendingMessages: SampleMessage[];
+  log: TurnLog | null;
+  primary: PrimaryAction;
+  ready: ReadyCard;
+  onCycleTrain: (trainId: TrainId) => void;
+  onCycleExit: (nodeId: NodeId) => void;
+  /** 操作残り時間（ms）。サーバー同期の協力プレイだけが渡す。 */
+  remainingMs?: number | null;
+  /** 同期状況の表示（サーバー同期の協力プレイだけ）。 */
+  sync?: SyncStatus;
+  /** 直通境界の管轄を区別して表示する（サーバー同期の協力プレイだけ）。 */
+  hideForeignBorders?: boolean;
+  helpNote?: string;
+  commitError?: string | null;
+  onReset?: () => void;
   onExit?: () => void;
-}) {
-  const {
-    state,
-    display,
-    phase,
-    busy,
-    fx,
-    pendingMessages,
-    log,
-    commitError,
-    cycleTrain,
-    cycleExit,
-    next,
-    ready,
-    reset,
-  } = useBoardTurn(mode, PLAYER, { initialState, resolveTurn });
+}
+
+function BoardScreen({
+  view,
+  company,
+  modeLabel,
+  phase,
+  locked,
+  fx,
+  pendingMessages,
+  log,
+  primary,
+  ready,
+  onCycleTrain,
+  onCycleExit,
+  remainingMs,
+  sync,
+  hideForeignBorders,
+  helpNote,
+  commitError,
+  onReset,
+  onExit,
+}: BoardScreenProps) {
   const [hoveredTrainId, setHoveredTrainId] = useState<TrainId | null>(null);
 
-  const { board } = display;
+  const { board } = view;
   const layout = useMemo(() => computeBoardLayout(board), [board]);
+  /** 進行先の矢印・警告は操作フェーズだけ出す（解決中・Ready 待ちは出さない）。 */
+  const showOrders = phase === "operation";
 
-  const warnings = useMemo(() => (busy ? [] : computeWarnings(state)), [state, busy]);
+  const warnings = useMemo(() => (showOrders ? computeWarnings(view) : []), [view, showOrders]);
   const warnEdges = useMemo(() => new Set(warnings.map((w) => w.edgeId)), [warnings]);
+  const occupiedBlocks = useMemo(
+    () => new Set(Object.values(view.trains).flatMap((t) => (t.placement.where === "block" ? [t.placement.blockId] : []))),
+    [view.trains],
+  );
 
   // マウスを乗せた列車の、選んでいない進行先（切り替え候補）を薄く表示する
   const ghostEdges = useMemo(() => {
-    if (busy || !hoveredTrainId) return [];
-    const train = state.trains[hoveredTrainId];
+    if (!showOrders || locked || !hoveredTrainId) return [];
+    const train = view.trains[hoveredTrainId];
     if (!train || !isPlayerControllable(train)) return [];
-    const current = getIntendedEdge(state.board, train)?.id;
-    return getMoveOptions(state.board, train)
+    const current = getIntendedEdge(view.board, train)?.id;
+    return getMoveOptions(view.board, train)
       .map((e) => e.id)
       .filter((id) => id !== current);
-  }, [busy, hoveredTrainId, state]);
+  }, [showOrders, locked, hoveredTrainId, view]);
 
-  // ターンの解決を始めたら、ホバー中の候補表示を消す
-  const handleNext = () => {
-    if (next()) setHoveredTrainId(null);
-  };
+  // 解決を始めたら（操作が止まったら）、ホバー中の候補表示を消す
+  useEffect(() => {
+    if (locked) setHoveredTrainId(null);
+  }, [locked]);
+
+  const { readyByCompany } = view.turnState;
 
   return (
     <div className="bc-app">
-      <TopBar state={display} company={PLAYER} phase={phase} modeLabel={mode === "coop" ? "協力プレイ" : "ソロプレイ"} />
+      <TopBar view={view} company={company} phase={phase} modeLabel={modeLabel} remainingMs={remainingMs} />
       <StepBar fx={fx} messages={pendingMessages} />
 
       <div className="bc-body">
         <main className="bc-stage">
           <div className="bc-board" style={{ width: layout.width, height: layout.height }}>
-            <svg className="bc-svg" width={layout.width} height={layout.height} role="img" aria-label={`${PLAYER}社の路線図`}>
+            <svg className="bc-svg" width={layout.width} height={layout.height} role="img" aria-label={`${company}社の路線図`}>
               <defs>
                 {[
                   ["bc-head", "bc-head__fill"],
@@ -129,17 +176,25 @@ export function BoardCanvas({
                         facility={node}
                         node={nl}
                         blocked={!!fx && AFTER_PENALTY.has(fx.step) && fx.blockedFacilities.has(node.id)}
-                        disabled={busy}
-                        onCycleExit={() => cycleExit(node.id)}
+                        disabled={locked}
+                        onCycleExit={() => onCycleExit(node.id)}
                       />
                     );
                   }
-                  return <BlockShape key={node.id} block={node} node={nl} occupied={!!getTrainOnBlock(display, node.id)} />;
+                  return (
+                    <BlockShape
+                      key={node.id}
+                      block={node}
+                      node={nl}
+                      occupied={occupiedBlocks.has(node.id)}
+                      hidden={hideForeignBorders ? isHiddenBorder(node, company) : undefined}
+                    />
+                  );
                 })}
               </g>
-              {!busy && <RouteArrows state={display} layout={layout} warnEdges={warnEdges} ghostEdges={ghostEdges} />}
+              {showOrders && <RouteArrows state={view} layout={layout} warnEdges={warnEdges} ghostEdges={ghostEdges} />}
               <g className="bc-layer-trains">
-                {Object.values(display.trains).map((train) => {
+                {Object.values(view.trains).map((train) => {
                   if (train.placement.where !== "block") return null;
                   const nl = layout.nodes[train.placement.blockId];
                   if (!nl) return null;
@@ -151,8 +206,8 @@ export function BoardCanvas({
                       x={nl.cx}
                       y={nl.cy}
                       blocked={!!fx && AFTER_PENALTY.has(fx.step) && fx.blockedTrains.has(train.id)}
-                      disabled={busy}
-                      onCycle={() => cycleTrain(train.id)}
+                      disabled={locked}
+                      onCycle={() => onCycleTrain(train.id)}
                       onHover={(h) => setHoveredTrainId(h ? train.id : null)}
                     />
                   );
@@ -166,23 +221,32 @@ export function BoardCanvas({
               </div>
             )}
 
+            {phase === "matching" && (
+              <div className="bc-ready" role="status" aria-label="相手の入室待ち">
+                <div className="bc-ready__card">
+                  <strong className="bc-ready__title">相手の入室待ち</strong>
+                  <p className="bc-muted">相手が入室すると、第1ターンの Ready 待ちが始まります。</p>
+                </div>
+              </div>
+            )}
+
             {phase === "ready" && (
               <div className="bc-ready" role="dialog" aria-label="Ready待ち">
                 <div className="bc-ready__card">
-                  <span className="bc-caption">第{state.turnState.turn}ターン</span>
+                  <span className="bc-caption">第{view.turnState.turn}ターン</span>
                   <strong className="bc-ready__title">Ready 待ち</strong>
                   <ul className="bc-ready__list">
-                    {(["A", "B"] as const).map((c) => (
-                      <li key={c} className={state.turnState.readyByCompany[c] ? "is-ready" : ""}>
+                    {COMPANY_IDS.map((c) => (
+                      <li key={c} className={readyByCompany[c] ? "is-ready" : ""}>
                         <span>
-                          {c}社（{state.participants[c].displayName ?? c}）
+                          {c}社（{view.participants[c].displayName ?? c}）{sync && c === company ? "（あなた）" : ""}
                         </span>
-                        <b>{state.turnState.readyByCompany[c] ? "準備完了 ✓" : "未完了"}</b>
+                        <b>{readyByCompany[c] ? "準備完了 ✓" : "未完了"}</b>
                       </li>
                     ))}
                   </ul>
-                  <button type="button" className="bc-next bc-ready__btn" onClick={ready}>
-                    準備完了（Ready）
+                  <button type="button" className="bc-next bc-ready__btn" onClick={ready.onReady} disabled={!ready.canReady}>
+                    {ready.canReady ? "準備完了（Ready）" : readyByCompany[company] ? "準備完了 ✓ 相手待ち" : "送信中…"}
                   </button>
                   <p className="bc-muted">全員が準備完了になると操作フェーズが始まります。</p>
                 </div>
@@ -196,24 +260,209 @@ export function BoardCanvas({
             <span className="bc-legend__item">↺ 引き返し線（待避線どうし）</span>
             <span className="bc-legend__item bc-legend__item--depot">┄ 車両基地への線</span>
             <span className="bc-legend__item bc-legend__item--arrow">➜ 次のターンの進行先</span>
+            {hideForeignBorders && (
+              <span className="bc-legend__item bc-legend__item--hidden">▭ 相手管轄の境界（列車・占有は非公開）</span>
+            )}
           </div>
         </main>
 
         <BoardSidePanel
-          score={display.score}
-          phase={phase}
-          busy={busy}
-          requests={state.requests[PLAYER]}
-          turn={state.turnState.turn}
+          score={view.score}
+          primary={primary}
+          requests={view.request}
+          turn={view.turnState.turn}
           warnings={warnings}
           commitError={commitError}
+          sync={sync}
+          helpNote={helpNote}
           log={log}
-          onReady={ready}
-          onNext={handleNext}
-          onReset={reset}
+          onReset={onReset}
           onExit={onExit}
         />
       </div>
     </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// 入口1：ソロ・Bot相手（既存モード）
+// ---------------------------------------------------------------------------
+
+export function BoardCanvas({
+  mode = "solo",
+  initialState,
+  resolveTurn,
+  onExit,
+}: {
+  mode?: BoardMode;
+  /** 初期状態（ソロはサーバーから受け取ったもの、協力プレイはモック）。「最初からやり直す」もこの状態に戻す。 */
+  initialState: GameState;
+  /**
+   * 操作を確定して1ターン解決する（ソロはサーバーの GameRoom）。省略するとローカルのモックで解決する。
+   * 渡されたときは、確定状態がサーバー側にあるため「最初からやり直す」は出さない。
+   */
+  resolveTurn?: ResolveTurn;
+  onExit?: () => void;
+}) {
+  const { display, phase, busy, fx, pendingMessages, log, commitError, cycleTrain, cycleExit, next, ready, reset } = useBoardTurn(
+    mode,
+    PLAYER,
+    { initialState, resolveTurn },
+  );
+  const view = useMemo(() => fromGameState(display, PLAYER), [display]);
+
+  const primary: PrimaryAction =
+    phase === "ready"
+      ? { label: "準備完了（Ready）", disabled: false, onClick: ready }
+      : {
+          label: phase === "finished" ? "ゲーム終了" : busy ? "解決中…" : "次のターンへ進む ▶",
+          disabled: busy,
+          onClick: next,
+        };
+
+  return (
+    <BoardScreen
+      view={view}
+      company={PLAYER}
+      modeLabel={mode === "coop" ? "協力プレイ" : "ソロプレイ"}
+      phase={phase}
+      locked={busy}
+      fx={fx}
+      pendingMessages={pendingMessages}
+      log={log}
+      primary={primary}
+      ready={{ canReady: true, onReady: ready }}
+      onCycleTrain={cycleTrain}
+      onCycleExit={cycleExit}
+      commitError={commitError}
+      onReset={reset}
+      onExit={onExit}
+    />
+  );
+}
+
+// ---------------------------------------------------------------------------
+// 入口2：人同士のサーバー同期の協力プレイ
+// ---------------------------------------------------------------------------
+
+type CoopTurn = ReturnType<typeof useCoopBoardTurn>;
+
+/** 同期モードの主ボタン。サーバーの確定状態・要求の状態から、文言と押せるかを決める。 */
+function coopPrimary(t: CoopTurn, company: CompanyId): PrimaryAction {
+  const wait = (label: string): PrimaryAction => ({ label, disabled: true, onClick: () => undefined });
+  switch (t.phase) {
+    case "loading":
+      return wait("読込中…");
+    case "matching":
+      return wait("相手の入室待ち");
+    case "closing":
+    case "resolving":
+      return wait("解決中…");
+    case "finished":
+      return wait(t.ended?.kind === "finished" ? "ゲーム終了" : "終了しました");
+    case "ready":
+      if (t.canReady) return { label: "準備完了（Ready）", disabled: false, onClick: t.sendReady };
+      return wait(t.confirmed?.turnState.readyByCompany[company] ? "準備完了 ✓ 相手待ち" : "送信中…");
+    case "operation":
+      if (t.canCommit) return { label: "操作を確定する ▶", disabled: false, onClick: t.sendCommit };
+      if (t.commit === "pending") return wait("送信中…");
+      if (t.commit === "unknown") return wait("確認中…");
+      if (t.commit === "accepted" || t.confirmed?.turnState.submittedByCompany[company]) return wait("操作確定済み・相手待ち");
+      return wait(t.commit === "closed" ? "受付終了" : "締切・解決待ち");
+  }
+}
+
+/** 終了の理由の表示文言（なければ null）。 */
+function describeEnd(t: CoopTurn): string | null {
+  const { ended, loadError } = t;
+  if (loadError) return `ゲームの状態を取得できませんでした：${loadError}`;
+  switch (ended?.kind) {
+    case undefined:
+      return null;
+    case "finished":
+      return `ゲーム終了：チーム減点 ${t.confirmed?.score.teamTotal ?? 0} で確定しました。`;
+    case "aborted":
+      return ended.reason === "participantLeft"
+        ? "相手が退出したため、ゲームは中断されました。"
+        : "問題が発生したため、ゲームは中断されました。";
+    case "disconnected":
+      return "サーバーとの接続が切れました。";
+    case "viewerMismatch":
+      return "担当会社の情報が一致しないため、同期を開始できませんでした。";
+    case "left":
+      return "退出しました。";
+  }
+}
+
+export function CoopBoardCanvas({
+  session,
+  company,
+  disconnected = false,
+  onExit,
+}: {
+  /** マッチングで入室済みの協力プレイ用接続。この画面の間は変えない。 */
+  session: CoopRoomSession;
+  /** マッチングで割り当てられた担当会社。 */
+  company: CompanyId;
+  /** 予期しない切断を受けたら true にする（takeOver の onDisconnected から）。 */
+  disconnected?: boolean;
+  /** 退出（タイトルへ戻る）。接続の退出のあとに呼ぶ。 */
+  onExit?: () => void;
+}) {
+  const t = useCoopBoardTurn(session, company);
+  const { notifyDisconnected, leave } = t;
+  useEffect(() => {
+    if (disconnected) notifyDisconnected();
+  }, [disconnected, notifyDisconnected]);
+
+  const view = useMemo(() => (t.view ? fromClientGameView(t.view) : null), [t.view]);
+  const exit = () => {
+    leave().catch(() => undefined);
+    onExit?.();
+  };
+
+  if (!view || !t.confirmed) {
+    const message = describeEnd(t);
+    return (
+      <div className="bc-app">
+        <div className="bc-loading" role="status">
+          <strong>{message ?? "ゲームの状態を読み込んでいます…"}</strong>
+          {message && onExit && (
+            <button type="button" className="bc-sub" onClick={exit}>
+              ⌂ タイトルへ戻る
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  const { turnState } = t.confirmed;
+  return (
+    <BoardScreen
+      view={view}
+      company={company}
+      modeLabel="協力プレイ"
+      phase={t.phase}
+      locked={!t.canEdit}
+      fx={t.fx}
+      pendingMessages={t.pendingMessages}
+      log={t.log}
+      primary={coopPrimary(t, company)}
+      ready={{ canReady: t.canReady, onReady: t.sendReady }}
+      onCycleTrain={t.cycleTrain}
+      onCycleExit={t.cycleExit}
+      remainingMs={t.remainingMs}
+      sync={{
+        company,
+        ready: turnState.readyByCompany,
+        submitted: turnState.submittedByCompany,
+        rejection: t.rejection?.message ?? null,
+        ended: describeEnd(t),
+      }}
+      hideForeignBorders
+      helpNote="操作は「操作を確定する」を押すまで送信されません。確定しないまま締切になると、前のターンの指示が引き継がれます。"
+      onExit={onExit ? exit : undefined}
+    />
   );
 }

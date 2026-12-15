@@ -4,13 +4,31 @@
  * ここには表示に必要な値と操作用のコールバックだけを渡す。スタイルは BoardCanvas.css のクラスを使う。
  */
 
-import type { PenaltyKind, RequestState, ScoreState } from "../../shared/types/game";
-import { PENALTY_KINDS, REQUEST_KINDS } from "../../shared/types/game";
+import type { CompanyId, PenaltyKind, RequestState, ScoreState } from "../../shared/types/game";
+import { COMPANY_IDS, PENALTY_KINDS, REQUEST_KINDS } from "../../shared/types/game";
 import { RESOLUTION_STEPS } from "../../shared/engine/resolveSampleTurn";
 import type { RouteWarning } from "./boardOrders";
 import type { TurnLog } from "./resolutionFx";
 import { STEP_LABEL } from "./resolutionFx";
-import type { ScreenPhase } from "./screenPhase";
+
+/** 主ボタン（Ready／次のターンへ／操作確定 など）。文言と押せるかは呼び出し側（モードごとの入口）が決める。 */
+export interface PrimaryAction {
+  label: string;
+  disabled: boolean;
+  onClick: () => void;
+}
+
+/** サーバー同期の協力プレイの同期状況（両社の Ready・操作確定、受付拒否、終了の理由）。 */
+export interface SyncStatus {
+  /** 自社の会社。「（あなた）」の表示に使う。 */
+  company: CompanyId;
+  ready: Record<CompanyId, boolean>;
+  submitted: Record<CompanyId, boolean>;
+  /** 直近の受付拒否の表示文言。 */
+  rejection: string | null;
+  /** 終了（正常・中断・切断）の表示文言。 */
+  ended: string | null;
+}
 
 const PENALTY_LABEL: Record<PenaltyKind, string> = {
   overCapacity: "定員超過",
@@ -22,41 +40,42 @@ const PENALTY_LABEL: Record<PenaltyKind, string> = {
 
 export function BoardSidePanel({
   score,
-  phase,
-  busy,
+  primary,
   requests,
   turn,
   warnings,
   commitError,
+  sync,
+  helpNote,
   log,
-  onReady,
-  onNext,
   onReset,
   onExit,
 }: {
   score: ScoreState;
-  phase: ScreenPhase;
-  busy: boolean;
+  primary: PrimaryAction;
   requests: RequestState;
   turn: number;
   warnings: RouteWarning[];
   /** 操作確定に失敗したときのメッセージ（なければ表示しない）。 */
   commitError?: string | null;
+  /** サーバー同期の協力プレイだけが渡す。省略すると同期状況を表示しない。 */
+  sync?: SyncStatus;
+  /** 操作説明に加える補足。 */
+  helpNote?: string;
   log: TurnLog | null;
-  onReady: () => void;
-  onNext: () => void;
-  /** 省略すると「最初からやり直す」を出さない（確定状態がサーバー側にあるソロ）。 */
+  /** 省略すると「最初からやり直す」を出さない（確定状態がサーバー側にあるソロ・同期の協力プレイ）。 */
   onReset?: () => void;
   onExit?: () => void;
 }) {
   return (
     <aside className="bc-side">
       <ScorePanel score={score} />
-      <TurnControls phase={phase} busy={busy} onReady={onReady} onNext={onNext} onReset={onReset} onExit={onExit} />
+      <TurnControls primary={primary} onReset={onReset} onExit={onExit} />
+      {sync && <SyncPanel sync={sync} />}
       <RequestPanel requests={requests} turn={turn} />
       <CommitErrorPanel message={commitError} />
       <WarningPanel warnings={warnings} />
-      <HelpPanel />
+      <HelpPanel note={helpNote} />
       <LogPanel log={log} />
     </aside>
   );
@@ -82,33 +101,21 @@ function ScorePanel({ score }: { score: ScoreState }) {
   );
 }
 
-/** Ready／次のターン・やり直し・タイトルへ戻るのボタン。 */
+/** 主ボタン・やり直し・タイトルへ戻るのボタン。 */
 function TurnControls({
-  phase,
-  busy,
-  onReady,
-  onNext,
+  primary,
   onReset,
   onExit,
 }: {
-  phase: ScreenPhase;
-  busy: boolean;
-  onReady: () => void;
-  onNext: () => void;
+  primary: PrimaryAction;
   onReset?: () => void;
   onExit?: () => void;
 }) {
   return (
     <>
-      {phase === "ready" ? (
-        <button type="button" className="bc-next" onClick={onReady}>
-          準備完了（Ready）
-        </button>
-      ) : (
-        <button type="button" className="bc-next" onClick={onNext} disabled={busy}>
-          {phase === "finished" ? "ゲーム終了" : busy ? "解決中…" : "次のターンへ進む ▶"}
-        </button>
-      )}
+      <button type="button" className="bc-next" onClick={primary.onClick} disabled={primary.disabled}>
+        {primary.label}
+      </button>
       {onReset && (
         <button type="button" className="bc-sub" onClick={onReset}>
           ⟲ 最初からやり直す
@@ -120,6 +127,26 @@ function TurnControls({
         </button>
       )}
     </>
+  );
+}
+
+/** 両社の Ready・操作確定の状況と、受付拒否・終了の理由（サーバー同期の協力プレイ）。 */
+function SyncPanel({ sync }: { sync: SyncStatus }) {
+  return (
+    <section className="bc-card bc-sync" aria-live="polite">
+      <span className="bc-caption">同期状況</span>
+      {COMPANY_IDS.map((c) => (
+        <div key={c} className={`bc-sync__row${c === sync.company ? " is-self" : ""}`}>
+          <span>
+            {c}社{c === sync.company ? "（あなた）" : ""}
+          </span>
+          <span className={sync.ready[c] ? "bc-sync__ok" : ""}>Ready {sync.ready[c] ? "✓" : "—"}</span>
+          <span className={sync.submitted[c] ? "bc-sync__ok" : ""}>確定 {sync.submitted[c] ? "✓" : "—"}</span>
+        </div>
+      ))}
+      {sync.rejection && <p className="bc-sync__rejection">⚠ {sync.rejection}</p>}
+      {sync.ended && <p className="bc-sync__ended">{sync.ended}</p>}
+    </section>
   );
 }
 
@@ -169,7 +196,7 @@ function WarningPanel({ warnings }: { warnings: RouteWarning[] }) {
   );
 }
 
-function HelpPanel() {
+function HelpPanel({ note }: { note?: string }) {
   return (
     <section className="bc-card bc-help">
       <span className="bc-caption">操作</span>
@@ -180,6 +207,7 @@ function HelpPanel() {
         <b>出庫ボタン</b>：予約なし → 出庫先1 → 出庫先2
       </p>
       <p className="bc-muted">列車にマウスを乗せると、ほかの進行先が薄く表示されます。</p>
+      {note && <p className="bc-muted">{note}</p>}
     </section>
   );
 }
