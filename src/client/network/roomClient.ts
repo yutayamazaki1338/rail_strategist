@@ -2,6 +2,7 @@
  * Colyseus 接続ラッパー（docs/03_file_structure.md、docs/12_solo_integration_design.md）。
  * 画面からは入室・初期状態の受信・操作確定・退出だけを使い、SDK の詳細を隠す。
  * 協力プレイの待機用ルーム（docs/13）と、マッチ後の協力プレイ用ルームへの入室も同様に包む。
+ * 協力プレイ用ルームのゲーム同期（初期状態・Ready・操作確定・通知）は docs/14 5章・docs/15 3章に従う。
  */
 
 import { Client, ErrorCode, ServerError } from "@colyseus/sdk";
@@ -9,6 +10,12 @@ import { collectTurnActions, getSoloPlayerCompany } from "../../shared/engine/tu
 import type {
   CancelSearchRequest,
   CommitTurnRejection,
+  CoopAbortedMessage,
+  CoopReadyRequest,
+  CoopRejection,
+  CoopRequestAccepted,
+  CoopStateMessage,
+  CoopTurnResolvedMessage,
   EntryExpiredMessage,
   InitialStateMessage,
   MatchFoundMessage,
@@ -20,6 +27,7 @@ import type {
   TurnResolvedMessage,
 } from "../../shared/messages/protocol";
 import {
+  COOP_MESSAGE,
   GAME_ROOM,
   MATCH_ENTRY_MESSAGE,
   MATCHMAKING_MESSAGE,
@@ -137,9 +145,61 @@ export class SeatReservationExpiredError extends Error {
   override readonly name = "SeatReservationExpiredError";
 }
 
+/**
+ * 協力プレイの要求（Ready・操作確定・初期状態）の失敗。
+ * rejection があればサーバーが拒否した（公開コードと表示用の文言）。null なら通信エラー・タイムアウト・切断で、
+ * サーバーが受理したか不明なので、呼び出し側は自動再送せず現在の状態を取得して確認する。
+ */
+export class CoopRequestError extends Error {
+  override readonly name = "CoopRequestError";
+  constructor(
+    message: string,
+    readonly rejection: CoopRejection | null,
+    options?: ErrorOptions,
+  ) {
+    super(message, options);
+  }
+}
+
+/** request の失敗を CoopRequestError にする。 */
+function toCoopRequestError(error: unknown): CoopRequestError {
+  if (error instanceof Error && error.name === "rejected") {
+    const reason = (error as Error & { reason?: CoopRejection }).reason;
+    if (reason && typeof reason.code === "string") {
+      return new CoopRequestError(reason.message, reason, { cause: error });
+    }
+  }
+  return new CoopRequestError(
+    `サーバーと通信できませんでした：${error instanceof Error ? error.message : String(error)}`,
+    null,
+    { cause: error },
+  );
+}
+
+/** 協力プレイのゲーム同期の通知を受け取る処理（画面・フックが渡す）。 */
+export interface CoopGameHandlers {
+  /** 閲覧会社向けの状態・Ready・提出状況・フェーズ・締切の更新。 */
+  onStateUpdated?(message: CoopStateMessage): void;
+  /** 1ターンの解決結果。 */
+  onTurnResolved?(message: CoopTurnResolvedMessage): void;
+  /** ゲームの中断。 */
+  onAborted?(message: CoopAbortedMessage): void;
+}
+
 /** 入室中の協力プレイ用ルーム。 */
 export interface CoopRoomSession {
   roomId: string;
+  /** 現在の状態を要求する。最初の要求でサーバーとの同期が始まる（以降の要求は状態を変えない）。subscribe のあとに呼ぶこと。 */
+  requestInitialState(): Promise<CoopStateMessage>;
+  /** 対象ターンの Ready を要求する。応答は受付であり、状態の変化は通知で届く。 */
+  ready(turn: number): Promise<CoopRequestAccepted>;
+  /** 自社の操作を確定する。会社は送らない（サーバーが席予約から決める）。応答は受付であり、解決結果ではない。 */
+  commitTurn(actions: TurnActions): Promise<CoopRequestAccepted>;
+  /**
+   * 状態更新・解決結果・中断の通知を購読し、解除関数を返す（何度呼んでもよい）。
+   * 同期の開始（requestInitialState）より前に登録すること。leave() のあとに届いた通知は渡さない。
+   */
+  subscribe(handlers: CoopGameHandlers): () => void;
   leave(): Promise<unknown>;
 }
 
@@ -147,6 +207,8 @@ export interface CoopRoomSession {
 export interface CoopRoomHandlers {
   /** 入室後、相手がそろわないまま入室期限が切れた（ルームはこのあとサーバーが閉じる）。任意。 */
   onEntryExpired?(message: EntryExpiredMessage): void;
+  /** leave() を呼んでいないのに接続が切れた（サーバーによる閉鎖・回線断など）。中断通知のあとにも届きうる。任意。 */
+  onDisconnected?(code: number): void;
 }
 
 /**
@@ -163,7 +225,41 @@ export async function joinCoopRoom(
   try {
     const room = await new Client(url).consumeSeatReservation(entry);
     room.onMessage<EntryExpiredMessage>(MATCH_ENTRY_MESSAGE.entryExpired, (m) => handlers.onEntryExpired?.(m));
-    return { roomId: room.roomId, leave: () => room.leave() };
+    // 自分の leave() かを自前で記録する（サーバー停止時の切断も CONSENTED で届くことがあり、close code では区別できない）
+    let leaving = false;
+    room.onLeave((code) => {
+      if (!leaving) handlers.onDisconnected?.(code);
+    });
+    const send = <Payload, Response>(type: string, payload?: Payload): Promise<Response> =>
+      room.request<Payload, Response>(type, payload).catch((e: unknown) => Promise.reject(toCoopRequestError(e)));
+    return {
+      roomId: room.roomId,
+      requestInitialState: () => send<undefined, CoopStateMessage>(COOP_MESSAGE.initialState),
+      ready: (turn) => send<CoopReadyRequest, CoopRequestAccepted>(COOP_MESSAGE.ready, { turn }),
+      commitTurn: (actions) => send<TurnActions, CoopRequestAccepted>(COOP_MESSAGE.commitTurn, actions),
+      subscribe: (game) => {
+        let active = true;
+        const guard =
+          <T>(handle: ((message: T) => void) | undefined) =>
+          (message: T) => {
+            if (active && !leaving) handle?.(message);
+          };
+        const offs = [
+          room.onMessage<CoopStateMessage>(COOP_MESSAGE.stateUpdated, guard(game.onStateUpdated)),
+          room.onMessage<CoopTurnResolvedMessage>(COOP_MESSAGE.turnResolved, guard(game.onTurnResolved)),
+          room.onMessage<CoopAbortedMessage>(COOP_MESSAGE.aborted, guard(game.onAborted)),
+        ];
+        return () => {
+          if (!active) return;
+          active = false;
+          for (const off of offs) off();
+        };
+      },
+      leave: () => {
+        leaving = true;
+        return room.leave();
+      },
+    };
   } catch (error) {
     // 失効・ルーム破棄済み・使用済みの席予約は、どれもサーバーが MATCHMAKE_EXPIRED で拒否する
     if (error instanceof ServerError && error.code === ErrorCode.MATCHMAKE_EXPIRED) {
