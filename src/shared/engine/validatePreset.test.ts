@@ -30,7 +30,7 @@ describe("validatePreset: 正常系", () => {
     const result = validatePreset(loadNormal(), board);
     if (!result.ok) throw new Error(result.errors.join("\n"));
     const { trains, vehicleStock } = result.preset.initialSetup;
-    const stock = (vehicleStock!.royal + vehicleStock!.freight);
+    const stock = vehicleStock!.royal + vehicleStock!.freight;
     expect(trains).toHaveLength(36);
     expect(stock).toBe(6);
     expect(trains.length + stock).toBe(getTotalVehicles());

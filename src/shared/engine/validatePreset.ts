@@ -70,13 +70,15 @@ export function validatePreset(raw: unknown, board: Board): PresetValidationResu
       composition.forEach((spec: unknown, i: number) => {
         const path = `deck.composition[${i}]`;
         if (!isRecord(spec)) return fail(path, "オブジェクトではありません");
-        if (!DECK_KINDS.includes(spec.deck as DeckCardSpec["deck"])) fail(path, "山札の種別が正しくありません");
+        const deckOk = DECK_KINDS.includes(spec.deck as DeckCardSpec["deck"]);
+        const colorOk = PASSENGER_COLORS.includes(spec.color as DeckCardSpec["color"]);
+        if (!deckOk) fail(path, "山札の種別が正しくありません");
         if (typeof spec.stationId !== "string" || !board.stations[spec.stationId]) fail(path, "存在しない駅です");
-        if (!PASSENGER_COLORS.includes(spec.color as DeckCardSpec["color"])) fail(path, "乗客の色が正しくありません");
+        if (!colorOk) fail(path, "乗客の色が正しくありません");
         if (!isCount(spec.copies)) fail(path, "copies が0以上の整数ではありません");
         if (spec.count !== undefined && !(isCount(spec.count) && spec.count > 0)) fail(path, "count が1以上の整数ではありません");
-        if (DECK_KINDS.includes(spec.deck as never) && PASSENGER_COLORS.includes(spec.color as never)) {
-          if (!isValidCardSpec(spec as unknown as DeckCardSpec)) fail(path, "山札の種別と乗客の色が一致しません");
+        if (deckOk && colorOk && !isValidCardSpec(spec as unknown as DeckCardSpec)) {
+          fail(path, "山札の種別と乗客の色が一致しません");
         }
       });
     }
@@ -169,7 +171,7 @@ function validateInitialSetup(
       facilityCounts.set(node.id, count);
       const limit = getFacilityCapacity(node);
       if (limit !== null && count > limit) fail(path, `拠点 ${node.id} の格納上限（${limit}編成）を超えています`);
-      if (train.control && isRecord(train.control) && train.control.motion !== "stop") {
+      if (isRecord(control) && control.motion !== "stop") {
         fail(path, "格納中の編成の motion は stop である必要があります");
       }
     } else {

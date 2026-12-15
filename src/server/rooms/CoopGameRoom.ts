@@ -29,8 +29,7 @@ import type {
   EntryExpiredMessage,
 } from "../../shared/messages/protocol";
 import { COOP_MESSAGE, MATCH_ENTRY_MESSAGE } from "../../shared/messages/protocol";
-import type { CompanyId, UnixTimeMs } from "../../shared/types/game";
-import type { DifficultyPreset } from "../../shared/types/game";
+import type { CompanyId, DifficultyPreset, UnixTimeMs } from "../../shared/types/game";
 import { COMPANY_IDS } from "../../shared/types/game";
 import type { SessionEvent } from "../engine/coopSession";
 import { CoopSession } from "../engine/coopSession";
