@@ -14,18 +14,17 @@
 
 import { getTrainNodeId } from "../../shared/engine/resolveSampleTurn";
 import type { SampleTurnResolution } from "../../shared/engine/resolveSampleTurn";
-import type { Board, EdgeId, NodeId, StationId, TrainId } from "../../shared/types/board";
+import type { ClientResolutionEvents, ClientTurnResolution } from "../../shared/messages/protocol";
+import type { Board, EdgeId, NodeId, TrainId } from "../../shared/types/board";
 import { isBlock } from "../../shared/types/board";
 import type {
   ClientGameView,
   CompanyId,
   DeckCounts,
   GameState,
-  PenaltyEvent,
   ResolutionSummary,
   TurnNumber,
 } from "../../shared/types/game";
-import type { DrawReason, PassengerCollection, PassengerColor, YellowHandover } from "../../shared/types/passenger";
 import { DECK_KINDS } from "../../shared/types/passenger";
 import type { Train } from "../../shared/types/train";
 
@@ -114,38 +113,6 @@ export function buildClientGameView(
 // ---------------------------------------------------------------------------
 // 解決結果
 // ---------------------------------------------------------------------------
-
-/** カードを特定できない形にした乗客発生イベント。 */
-export interface ClientSpawnEvent {
-  turn: TurnNumber;
-  company: CompanyId;
-  stationId: StationId;
-  color: PassengerColor;
-  count: number;
-  reason: DrawReason;
-  added: number;
-  overflowed: number;
-}
-
-/** 閲覧会社に公開できる解決イベント。 */
-export interface ClientResolutionEvents {
-  penaltyEvents: PenaltyEvent[];
-  collections: PassengerCollection[];
-  spawns: ClientSpawnEvent[];
-  handoversReceived: YellowHandover[];
-  trainsReceived: TrainId[];
-}
-
-/** 閲覧会社向けの解決結果（確定状態・途中経過・イベント）。 */
-export interface ClientTurnResolution {
-  /** 解決したターン（解決前のターン）。 */
-  turn: TurnNumber;
-  viewer: CompanyId;
-  /** 解決後の確定状態。lastResolution に今回の結果を持つ。 */
-  state: ClientGameView;
-  stages: { afterMove: ClientGameView; afterCollect: ClientGameView };
-  events: ClientResolutionEvents;
-}
 
 /** 移動後に閲覧会社の直通境界ブロックへ到達した列車（解決前にそのブロックにいなかったもの）。 */
 function getTrainsReceived(prev: GameState, afterMove: GameState, viewer: CompanyId): TrainId[] {
