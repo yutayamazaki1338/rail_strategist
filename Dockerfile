@@ -13,7 +13,7 @@ COPY public ./public
 COPY src ./src
 RUN npm run build
 
-# ---- 実行段: ビルド結果とサーバーのソースだけを置いて起動する ----
+# ---- 実行段: ビルド結果とサーバーのソース、ゲーム設定だけを置いて起動する ----
 FROM node:26-bookworm-slim AS runtime
 WORKDIR /app
 ENV NODE_ENV=production
@@ -26,6 +26,8 @@ COPY --from=build --chown=node:node /app/node_modules ./node_modules
 COPY --from=build --chown=node:node /app/dist ./dist
 COPY --from=build --chown=node:node /app/src/server ./src/server
 COPY --from=build --chown=node:node /app/src/shared ./src/shared
+# サーバーが起動時に読むゲーム設定（難易度プリセット）。src/server から見て ../../config に置く
+COPY --chown=node:node config ./config
 
 USER node
 EXPOSE 2567
