@@ -11,7 +11,8 @@
  * - 積み込み基地からの自動出庫・貨物列車の発生（TBD-02）：未実装
  * - 目的地へ到着した貨物列車（TBD-02）：盤面から外す
  * - 王宮列車の経路（TBD-14）：既定の移動先を使う。車両基地へ入庫したら盤面から外す
- * - 減点値（TBD-03）：プリセットがないため SAMPLE_PENALTY_VALUES（すべて1点）を使う
+ * - 減点値（TBD-03）・通常ドロー枚数（TBD-08）：引数で渡されたプリセットの値を使う。
+ *   省略時は SAMPLE_PENALTY_VALUES（すべて1点）と DEFAULT_NORMAL_DRAWS_PER_TURN を使う
  *
  * 入力の状態は変更せず、新しい状態を返す。
  */
@@ -69,7 +70,7 @@ import type { Train } from "../types/train";
 import { createDefaultControl, createStoredControl } from "../types/train";
 import { shuffle } from "./random";
 
-/** 画面確認用の仮の減点値（すべて1点。本来は難易度プリセットから読み込む）。 */
+/** 減点値を指定しないときの既定値（すべて1点。ルームでは難易度プリセットの値を渡す）。 */
 export const SAMPLE_PENALTY_VALUES: PenaltyValues = {
   overCapacity: 1,
   blockedAhead: 1,
@@ -207,11 +208,15 @@ function nodeName(board: Board, nodeId: NodeId): string {
   return node.id;
 }
 
-/** サンプル盤面を1ターン進める（入力は変更しない）。 */
+/**
+ * 盤面を1ターン進める（入力は変更しない）。
+ * values は減点要因ごとの減点値、normalDrawsPerTurn は各社が毎ターン引く通常の山札の枚数。
+ */
 export function resolveSampleTurn(
   prev: GameState,
   values: PenaltyValues = SAMPLE_PENALTY_VALUES,
   now: UnixTimeMs = Date.now(),
+  normalDrawsPerTurn: number = DEFAULT_NORMAL_DRAWS_PER_TURN,
 ): SampleTurnResolution {
   const state = structuredClone(prev);
   const { board } = state;
@@ -416,7 +421,7 @@ export function resolveSampleTurn(
   const normalRequests: DrawRequest[] = COMPANY_IDS.map((company) => ({
     company,
     deck: "normal",
-    cards: DEFAULT_NORMAL_DRAWS_PER_TURN,
+    cards: normalDrawsPerTurn,
     reason: "turn",
   }));
   for (const request of [...normalRequests, ...drawRequests]) {
