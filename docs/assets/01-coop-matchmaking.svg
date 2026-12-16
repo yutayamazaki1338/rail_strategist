@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="452" viewBox="0 0 1000 452" role="img" aria-labelledby="t">
+<title id="t">協力プレイのマッチングと入室</title>
+<defs><marker id="arrow" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="8" refX="8" refY="4" orient="auto"><path d="M0 0L9 4L0 8Z" fill="#000"/></marker></defs>
+<style>
+text{font-family:"Yu Gothic UI","Meiryo","Noto Sans CJK JP",sans-serif;fill:#000}
+.title{font-size:26px;font-weight:bold}.actor{font-size:16px;font-weight:bold}
+.msg{font-size:14px;paint-order:stroke;stroke:#fff;stroke-width:4px;stroke-linejoin:round}
+.note{font-size:14px}.legend{font-size:13px}
+.lane{stroke:#000;stroke-width:1;stroke-dasharray:3 5}
+.a,.r,.e{stroke:#000;stroke-width:1.3;marker-end:url(#arrow)}
+.r{stroke-dasharray:8 5}.e{stroke-dasharray:2 4}
+</style>
+<rect width="1000" height="452" fill="#fff"/>
+<text x="30" y="39" text-anchor="start" class="title">協力プレイのマッチングと入室</text>
+<line x1="30" y1="65" x2="64" y2="65" class="a"/>
+<text x="73" y="70" text-anchor="start" class="legend">要求・操作</text>
+<line x1="180" y1="65" x2="214" y2="65" class="r"/>
+<text x="223" y="70" text-anchor="start" class="legend">応答</text>
+<line x1="300" y1="65" x2="334" y2="65" class="e"/>
+<text x="343" y="70" text-anchor="start" class="legend">サーバー通知</text>
+<rect x="19" y="86" width="232" height="33" fill="#fff" stroke="#000"/>
+<text x="135" y="108" text-anchor="middle" class="actor">ブラウザ（各プレイヤー）</text>
+<line x1="135" y1="119" x2="135" y2="333" class="lane"/>
+<rect x="384" y="86" width="232" height="33" fill="#fff" stroke="#000"/>
+<text x="500" y="108" text-anchor="middle" class="actor">待機ルーム</text>
+<line x1="500" y1="119" x2="500" y2="333" class="lane"/>
+<rect x="749" y="86" width="232" height="33" fill="#fff" stroke="#000"/>
+<text x="865" y="108" text-anchor="middle" class="actor">対戦ルーム</text>
+<line x1="865" y1="119" x2="865" y2="333" class="lane"/>
+<line x1="135" y1="146" x2="500" y2="146" class="a"/>
+<text x="317.5" y="139" text-anchor="middle" class="msg">待機ルームに接続・startSearch</text>
+<line x1="500" y1="183" x2="135" y2="183" class="e"/>
+<text x="317.5" y="176" text-anchor="middle" class="msg">searchAccepted（検索ID・残り時間）</text>
+<line x1="500" y1="220" x2="865" y2="220" class="a"/>
+<text x="682.5" y="213" text-anchor="middle" class="msg">ルーム作成・各プレイヤーの席を予約</text>
+<line x1="500" y1="257" x2="135" y2="257" class="e"/>
+<text x="317.5" y="250" text-anchor="middle" class="msg">matchFound（担当会社・席予約・入室期限）</text>
+<line x1="135" y1="294" x2="865" y2="294" class="a"/>
+<text x="500" y="287" text-anchor="middle" class="msg">運行開始 → consumeSeatReservation（席予約で入室）</text>
+<path d="M30 344H970" stroke="#000" fill="none"/>
+<text x="30" y="368" text-anchor="start" class="note">人同士の場合は両者の入室で開始。担当会社は席予約からサーバーが判定する。</text>
+<text x="30" y="391" text-anchor="start" class="note">検索開始・割り当て時の満室は roomsFull、取消は searchCancelled、入室期限切れは entryExpired。</text>
+<text x="30" y="414" text-anchor="start" class="note">人の相手が60秒以内に見つからず空きがある場合は、Bot相手の席を案内する。</text>
+</svg>
