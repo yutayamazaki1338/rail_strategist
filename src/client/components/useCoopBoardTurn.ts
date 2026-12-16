@@ -14,7 +14,7 @@ import { CoopRequestError } from "../network/roomClient";
 import type { CoopRoomSession } from "../network/roomClient";
 import type { CoopRejection, CoopTurnResolvedMessage } from "../../shared/messages/protocol";
 import type { NodeId, TrainId } from "../../shared/types/board";
-import { isExitReservable, isFacility } from "../../shared/types/board";
+import { isExitReservable, isFacility, listExitReservation } from "../../shared/types/board";
 import type { ClientGameView, CompanyId } from "../../shared/types/game";
 import type { TrainControl } from "../../shared/types/train";
 import { getExitCycle, getTrainCycle, getTrainOrder } from "./boardOrders";
@@ -226,8 +226,9 @@ export function useCoopBoardTurn(session: CoopRoomSession, company: CompanyId) {
       const facility = view?.board.nodes[nodeId];
       if (!view || !facility || !isFacility(facility) || !isExitReservable(facility)) return;
       const cycle = getExitCycle(view.board, facility);
-      const edgeId = cycle[(cycle.indexOf(facility.exitReservation) + 1) % cycle.length] ?? null;
-      dispatch({ type: "editExit", nodeId, edgeId, now: performance.now() });
+      const current = listExitReservation(facility.exitReservation)[0] ?? null;
+      const edgeId = cycle[(cycle.indexOf(current) + 1) % cycle.length] ?? null;
+      dispatch({ type: "editExit", nodeId, edgeIds: edgeId ? [edgeId] : [], now: performance.now() });
     },
     [dispatch],
   );

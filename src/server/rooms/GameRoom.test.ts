@@ -7,7 +7,8 @@ import { joinSoloRoom } from "../../client/network/roomClient";
 import { createPresetGameState } from "../../shared/engine/createPresetGameState";
 import { createFullBoard } from "../../shared/board/fullBoard";
 import { getExitOptions, resolveSampleTurn } from "../../shared/engine/resolveSampleTurn";
-import type { FacilityNode } from "../../shared/types/board";
+import type { DepotNode, FacilityNode } from "../../shared/types/board";
+import { buildExitReservation } from "../../shared/types/board";
 import { collectTurnActions } from "../../shared/engine/turnActions";
 import type {
   CommitTurnRejection,
@@ -41,7 +42,7 @@ const EXIT_EDGE_ID = (() => {
 /** A社の車両基地の出庫予約を1件設定した下書き。 */
 function withExitReservation(state: GameState, edgeId: string | null): GameState {
   const draft = structuredClone(state);
-  (draft.board.nodes[DEPOT_ID] as { exitReservation: string | null }).exitReservation = edgeId;
+  (draft.board.nodes[DEPOT_ID] as DepotNode).exitReservation = buildExitReservation(draft.board, edgeId ? [edgeId] : []);
   return draft;
 }
 
@@ -213,7 +214,7 @@ describe("GameRoom（操作確定と1ターン解決）", () => {
   it("移動候補にないエッジを送ると拒否され、確定状態は変わらない", async () => {
     const { room, fetchState, commit, initial } = await openRoom();
     const actions = collectTurnActions(initial, "A");
-    actions.exitReservations[DEPOT_ID] = "NO-SUCH-EDGE";
+    actions.exitReservations[DEPOT_ID] = ["NO-SUCH-EDGE"];
 
     const reason = await rejectionOf(commit(actions));
     expect(reason.message).toContain("NO-SUCH-EDGE");

@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { createFullBoard } from "../board/fullBoard";
 import type { DepotNode, NodeId, TrainId } from "../types/board";
+import { buildExitReservation, createEmptyExitReservation } from "../types/board";
 import type { GameState } from "../types/game";
 import type { PassengerCounts } from "../types/passenger";
 import { getTotalPassengers } from "../types/passenger";
@@ -12,6 +13,11 @@ import { SAMPLE_PENALTY_VALUES, getExitOptions, getMoveOptions, resolveSampleTur
 import { validatePreset } from "./validatePreset";
 
 const NOW = 0;
+
+/** 拠点から指定ブロックへの出庫を予約した出庫予約。 */
+function reserveTo(state: GameState, depot: DepotNode, blockId: NodeId) {
+  return buildExitReservation(state.board, [getExitOptions(state.board, depot).find((e) => e.to === blockId)!.id]);
+}
 
 function depotOf(state: GameState): DepotNode {
   const node = state.board.nodes[NODE_IDS.depot];
@@ -222,13 +228,13 @@ describe("resolveSampleTurn", () => {
   it("車両基地の出庫予約で出庫でき、盤面に出た列車は進行になり、予約は解除される", () => {
     const s = createInitialSampleBoardState();
     const depot = depotOf(s);
-    depot.exitReservation = getExitOptions(s.board, depot).find((e) => e.to === NODE_IDS.wisterBlue)!.id;
+    depot.exitReservation = reserveTo(s, depot, NODE_IDS.wisterBlue);
     const { state } = resolveSampleTurn(s, undefined, NOW);
     expect(state.trains[TRAIN_IDS.inDepot]?.placement).toEqual({ where: "block", blockId: NODE_IDS.wisterBlue });
     expect(state.trains[TRAIN_IDS.inDepot]?.control).toEqual({ motion: "go", selectedEdgeId: null });
     const after = depotOf(state);
     expect(after.storedTrainIds).toEqual([]);
-    expect(after.exitReservation).toBeNull();
+    expect(after.exitReservation).toEqual(createEmptyExitReservation());
   });
 
   it("出庫は先に入庫した編成から行う", () => {
@@ -237,7 +243,7 @@ describe("resolveSampleTurn", () => {
     // A-T2 を後から入庫した編成として格納する
     s.trains[TRAIN_IDS.atStation]!.placement = { where: "facility", facilityId: NODE_IDS.depot };
     depot.storedTrainIds.push(TRAIN_IDS.atStation);
-    depot.exitReservation = getExitOptions(s.board, depot).find((e) => e.to === NODE_IDS.wisterBlue)!.id;
+    depot.exitReservation = reserveTo(s, depot, NODE_IDS.wisterBlue);
     const { state } = resolveSampleTurn(s, undefined, NOW);
     expect(state.trains[TRAIN_IDS.inDepot]?.placement.where).toBe("block");
     expect(depotOf(state).storedTrainIds).toEqual([TRAIN_IDS.atStation]);
@@ -250,10 +256,10 @@ describe("resolveSampleTurn", () => {
     const t2 = s.trains[TRAIN_IDS.atStation]!;
     t2.placement = { where: "block", blockId: NODE_IDS.wisterBlue };
     t2.control.motion = "stop";
-    depot.exitReservation = getExitOptions(s.board, depot).find((e) => e.to === NODE_IDS.wisterBlue)!.id;
+    depot.exitReservation = reserveTo(s, depot, NODE_IDS.wisterBlue);
     const { state, log } = resolveSampleTurn(s, undefined, NOW);
     expect(state.trains[TRAIN_IDS.inDepot]?.placement).toEqual({ where: "facility", facilityId: NODE_IDS.depot });
-    expect(depotOf(state).exitReservation).toBeNull();
+    expect(depotOf(state).exitReservation).toEqual(createEmptyExitReservation());
     const blocked = log.penaltyEvents.filter((e) => e.kind === "blockedAhead");
     expect(blocked).toEqual([expect.objectContaining({ company: "A", trainId: TRAIN_IDS.inDepot, nodeId: NODE_IDS.depot })]);
   });
@@ -263,7 +269,7 @@ describe("resolveSampleTurn", () => {
     const depot = depotOf(s);
     // 出庫先（ウィスターブルヒース青線）に進行中の列車を置く → 先に進んで空く
     s.trains[TRAIN_IDS.atStation]!.placement = { where: "block", blockId: NODE_IDS.wisterBlue };
-    depot.exitReservation = getExitOptions(s.board, depot).find((e) => e.to === NODE_IDS.wisterBlue)!.id;
+    depot.exitReservation = reserveTo(s, depot, NODE_IDS.wisterBlue);
     const { state, log } = resolveSampleTurn(s, undefined, NOW);
     expect(state.trains[TRAIN_IDS.inDepot]?.placement).toEqual({ where: "block", blockId: NODE_IDS.wisterBlue });
     expect(log.penaltyEvents.filter((e) => e.kind === "blockedAhead")).toHaveLength(0);

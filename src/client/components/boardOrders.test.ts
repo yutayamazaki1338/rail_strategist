@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { DepotNode } from "../../shared/types/board";
+import { buildExitReservation } from "../../shared/types/board";
 import type { GameState } from "../../shared/types/game";
 import { getDefaultEdge, getExitOptions, getIntendedEdge, getMoveOptions } from "../../shared/engine/resolveSampleTurn";
 import { buildClientGameView } from "../../server/engine/clientGameView";
@@ -79,7 +80,7 @@ describe("進路の警告", () => {
     const s = createInitialSampleBoardState();
     const depot = depotOf(s);
     const exit = getExitOptions(s.board, depot)[0]!;
-    depot.exitReservation = exit.id;
+    depot.exitReservation = buildExitReservation(s.board, [exit.id]);
     s.trains[TRAIN_IDS.atStation]!.placement = { where: "block", blockId: exit.to };
     s.trains[TRAIN_IDS.atStation]!.control = { motion: "stop", selectedEdgeId: null };
     expect(computeWarnings(s)).toContainEqual({

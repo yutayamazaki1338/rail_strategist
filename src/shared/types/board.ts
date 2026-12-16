@@ -239,7 +239,23 @@ interface FacilityNodeBase {
 }
 
 /**
- * 出庫予約（車両基地・終点車庫）。プレイヤーが拠点ごとに出庫先を予約する（05_turn_rules.md 2.1章）。
+ * 拠点の出庫予約。方向（出庫先ブロックの路線）ごとに1件まで持つ（docs/17 3章）。
+ * 車両基地は緑線・青線に各1件（計2件）、終点車庫は出庫できる方向の1件。
+ */
+export type ExitReservation = Record<LineColor, EdgeId | null>;
+
+/** 予約なしの出庫予約。 */
+export function createEmptyExitReservation(): ExitReservation {
+  return { green: null, blue: null };
+}
+
+/** 出庫予約の中身（予約中のエッジ）を緑線・青線の順に並べる。 */
+export function listExitReservation(reservation: ExitReservation): EdgeId[] {
+  return LINE_COLORS.flatMap((line) => (reservation[line] === null ? [] : [reservation[line]]));
+}
+
+/**
+ * 出庫予約（車両基地・終点車庫）。プレイヤーが拠点ごとに出庫先を方向ごとに予約する（05_turn_rules.md 2.1章）。
  * - 予約先は、この拠点から出ていく exit エッジ。指示時に占有されているブロックも予約できる。
  * - 出庫する編成は格納順（storedTrainIds の先頭＝先に入庫した編成）。
  * - 出庫先が空かず出庫できなければ、閉塞の減点を加えて予約を解除する（05 3.4章）。
@@ -247,8 +263,8 @@ interface FacilityNodeBase {
 interface ExitReservable {
   /** 格納中の編成（先頭が先に入庫した編成で、次に出庫する）。 */
   storedTrainIds: TrainId[];
-  /** 予約中の出庫エッジ。予約なしなら null。 */
-  exitReservation: EdgeId | null;
+  /** 方向（緑線・青線）ごとの予約中の出庫エッジ。予約なしの方向は null。 */
+  exitReservation: ExitReservation;
 }
 
 /** 車両基地。保有編成の在庫を管理し、収容上限は設けない（05_turn_rules.md 2.2章）。貨物列車は入庫できない。 */
@@ -356,6 +372,19 @@ export interface Board {
   nodes: Record<NodeId, BoardNode>;
   edges: Record<EdgeId, BoardEdge>;
   stations: Record<StationId, Station>;
+}
+
+/**
+ * 出庫予約のエッジの一覧（通信・下書きの形）から、方向ごとの出庫予約を作る。
+ * エッジの路線で方向を決める。盤面にないエッジ・出庫エッジでないものは無視する（検証は applyTurnActions）。
+ */
+export function buildExitReservation(board: Board, edgeIds: readonly EdgeId[]): ExitReservation {
+  const reservation = createEmptyExitReservation();
+  for (const id of edgeIds) {
+    const edge = board.edges[id];
+    if (edge?.kind === "exit") reservation[edge.line] = edge.id;
+  }
+  return reservation;
 }
 
 // ---------------------------------------------------------------------------

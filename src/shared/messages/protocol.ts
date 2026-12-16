@@ -48,8 +48,11 @@ export interface TurnActions {
   turn: TurnNumber;
   /** 盤面上の自社の列車ごとの操作状態。 */
   trains: Record<TrainId, TrainControl>;
-  /** 自社の拠点（車両基地・終点車庫）ごとの出庫予約。予約なしは null。 */
-  exitReservations: Record<NodeId, EdgeId | null>;
+  /**
+   * 自社の拠点（車両基地・終点車庫）ごとの出庫予約（予約する出庫エッジの一覧）。予約なしは空配列。
+   * 車両基地は緑線・青線に各1件まで、終点車庫は1件まで。同じ方向の重複はサーバーが拒否する。
+   */
+  exitReservations: Record<NodeId, EdgeId[]>;
 }
 
 /** `MESSAGE.commitTurn` の応答：解決結果。演出用の途中経過（stages）も含む。 */

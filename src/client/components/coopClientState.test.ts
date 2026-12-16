@@ -166,13 +166,13 @@ describe("操作の下書き", () => {
   it("自社が操作できる列車・拠点以外は編集できない", () => {
     const { state } = operating();
     expect(run(state, { type: "editTrain", trainId: COOP_TRAIN_IDS.bRunning, control: STOP, now: 100 })).toBe(state);
-    expect(run(state, { type: "editExit", nodeId: COOP_NODE_IDS.bDepot, edgeId: null, now: 100 })).toBe(state);
+    expect(run(state, { type: "editExit", nodeId: COOP_NODE_IDS.bDepot, edgeIds: [], now: 100 })).toBe(state);
   });
 
   it("出庫予約も下書きに入る", () => {
     const { state } = operating();
-    const edited = run(state, { type: "editExit", nodeId: COOP_NODE_IDS.aDepot, edgeId: "E-OUT-X", now: 100 });
-    expect(edited.draft!.exitReservations[COOP_NODE_IDS.aDepot]).toBe("E-OUT-X");
+    const edited = run(state, { type: "editExit", nodeId: COOP_NODE_IDS.aDepot, edgeIds: ["E-OUT-X", "E-OUT-Y"], now: 100 });
+    expect(edited.draft!.exitReservations[COOP_NODE_IDS.aDepot]).toEqual(["E-OUT-X", "E-OUT-Y"]);
   });
 
   it("操作フェーズの外では編集できない", () => {

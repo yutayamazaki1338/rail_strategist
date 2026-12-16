@@ -85,7 +85,7 @@ describe("createCoopGameState: 列車と格納編成", () => {
       .flatMap((f) => (f.facilityKind === "cargoBase" ? f.pendingFreightIds : f.storedTrainIds));
     expect(stored.sort()).toEqual([COOP_TRAIN_IDS.aStored, COOP_TRAIN_IDS.bStored]);
     for (const f of Object.values(s.board.nodes).filter(isFacility)) {
-      if (f.facilityKind !== "cargoBase") expect(f.exitReservation).toBeNull();
+      if (f.facilityKind !== "cargoBase") expect(f.exitReservation).toEqual({ green: null, blue: null });
     }
   });
 

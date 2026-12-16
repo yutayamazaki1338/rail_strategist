@@ -5,7 +5,7 @@
 
 import type { BlockNode, Board, FacilityNode, NodeId } from "../../shared/types/board";
 import { getFacilityTrainCount, getNextExitTrainId, isBlock, isExitReservable } from "../../shared/types/board";
-import { getNodeDisplayName, getReservedExitEdge } from "../../shared/engine/resolveSampleTurn";
+import { getNodeDisplayName, getReservedExitEdges } from "../../shared/engine/resolveSampleTurn";
 import type { NodeLayout } from "./boardLayout";
 
 /**
@@ -123,7 +123,7 @@ export function FacilityShape({
       : facility.name;
   const nextId = getNextExitTrainId(facility);
   const reservable = isExitReservable(facility);
-  const reserved = getReservedExitEdge(board, facility);
+  const reserved = getReservedExitEdges(board, facility)[0] ?? null;
   const canPress = reservable && !disabled && (count > 0 || reserved !== null);
   const btnY = y + node.h - 30;
   const fullLabel = reserved

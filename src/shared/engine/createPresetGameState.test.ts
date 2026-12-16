@@ -8,7 +8,8 @@ import { createPresetGameState } from "./createPresetGameState";
 import { getExitOptions, resolveSampleTurn } from "./resolveSampleTurn";
 import { validatePreset } from "./validatePreset";
 import { createFullBoard } from "../board/fullBoard";
-import type { FacilityNode } from "../types/board";
+import type { DepotNode, FacilityNode } from "../types/board";
+import { buildExitReservation } from "../types/board";
 
 const NOW = 1_700_000_000_000;
 
@@ -79,7 +80,7 @@ describe("createPresetGameState: 列車の配分", () => {
         const depot = state.board.nodes[`${company}-DEPOT`] as FacilityNode;
         const edge = getExitOptions(state.board, depot)[0];
         expect(edge).toBeDefined();
-        (depot as { exitReservation: string | null }).exitReservation = edge!.id;
+        (depot as DepotNode).exitReservation = buildExitReservation(state.board, [edge!.id]);
       }
       const resolved = resolveSampleTurn(state, penaltyValues, NOW, 0);
       for (const company of COMPANY_IDS) {

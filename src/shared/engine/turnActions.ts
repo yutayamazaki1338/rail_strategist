@@ -5,7 +5,7 @@
  */
 
 import type { TurnActions } from "../messages/protocol";
-import { isExitReservable, isFacility } from "../types/board";
+import { isExitReservable, isFacility, listExitReservation } from "../types/board";
 import type { CompanyId, GameState, TurnState } from "../types/game";
 import { COMPANY_IDS } from "../types/game";
 import { isPlayerControllable } from "../types/train";
@@ -35,7 +35,7 @@ export function collectTurnActions(state: TurnActionSource, company: CompanyId):
   }
   for (const node of Object.values(board.nodes)) {
     if (!isFacility(node) || !isExitReservable(node) || node.company !== company) continue;
-    actions.exitReservations[node.id] = node.exitReservation;
+    actions.exitReservations[node.id] = listExitReservation(node.exitReservation);
   }
   return actions;
 }

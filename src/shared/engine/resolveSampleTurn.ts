@@ -29,6 +29,7 @@ import type {
 } from "../types/board";
 import {
   canEnterFacility,
+  createEmptyExitReservation,
   canExitFacility,
   canTrainKindEnterFacility,
   getNextExitTrainId,
@@ -36,6 +37,7 @@ import {
   isBlock,
   isExitReservable,
   isFacility,
+  listExitReservation,
 } from "../types/board";
 import type {
   CompanyId,
@@ -177,11 +179,13 @@ export function getIntendedEdge(board: Board, train: Train): BoardEdge | null {
   return getDefaultEdge(board, train);
 }
 
-/** 拠点の出庫予約のエッジ（予約なし・無効なら null）。 */
-export function getReservedExitEdge(board: Board, facility: FacilityNode): ExitEdge | null {
-  if (!isExitReservable(facility) || facility.exitReservation === null) return null;
-  const edge = board.edges[facility.exitReservation];
-  return edge && edge.kind === "exit" && edge.from === facility.id ? edge : null;
+/** 拠点の出庫予約のエッジ（緑線・青線の順。予約なし・無効なものは含めない）。 */
+export function getReservedExitEdges(board: Board, facility: FacilityNode): ExitEdge[] {
+  if (!isExitReservable(facility)) return [];
+  return listExitReservation(facility.exitReservation).flatMap((id) => {
+    const edge = board.edges[id];
+    return edge && edge.kind === "exit" && edge.from === facility.id ? [edge] : [];
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -277,13 +281,13 @@ export function resolveSampleTurn(
     const edge = getIntendedEdge(board, t);
     if (edge) pending.set(t.id, edge);
   }
-  // 拠点の出庫予約（格納順の先頭の編成が出庫する）
+  // 拠点の出庫予約（格納順の先頭の編成が出庫する。上下線の同時出庫は工程3bで扱う）
   for (const node of Object.values(board.nodes)) {
     if (!isFacility(node) || !isExitReservable(node)) continue;
-    const edge = getReservedExitEdge(board, node);
+    const edge = getReservedExitEdges(board, node)[0];
     const trainId = getNextExitTrainId(node);
     if (edge && trainId) pending.set(trainId, edge);
-    else node.exitReservation = null;
+    else node.exitReservation = createEmptyExitReservation();
   }
 
   const moved = new Set<TrainId>();
@@ -304,7 +308,7 @@ export function resolveSampleTurn(
     else {
       removeFromFacility(origin, train.id);
       origin.exitsThisTurn += 1;
-      if (isExitReservable(origin)) origin.exitReservation = null;
+      if (isExitReservable(origin)) origin.exitReservation = createEmptyExitReservation();
     }
 
     const verb = edge.kind === "reversal" ? "引き返し" : edge.kind === "entry" ? "入庫" : edge.kind === "exit" ? "出庫" : "移動";
@@ -367,7 +371,7 @@ export function resolveSampleTurn(
       addPenalty(company, kind, 1, { trainId, nodeId: getTrainNodeId(train) ?? undefined });
       if (origin && isFacility(origin)) {
         // 出庫できなかった：編成は格納したまま、出庫予約を解除する（05 3.4章）
-        if (isExitReservable(origin)) origin.exitReservation = null;
+        if (isExitReservable(origin)) origin.exitReservation = createEmptyExitReservation();
         say("penalty", `${origin.name}：出庫先（${nodeName(board, target.id)}）が空かず、${trainId}を出庫できませんでした（閉塞・予約解除）。`);
       } else {
         say(

@@ -5,7 +5,7 @@
 
 import type { EdgeId } from "../../shared/types/board";
 import { isFacility } from "../../shared/types/board";
-import { getIntendedEdge, getReservedExitEdge } from "../../shared/engine/resolveSampleTurn";
+import { getIntendedEdge, getReservedExitEdges } from "../../shared/engine/resolveSampleTurn";
 import type { BoardLayout } from "./boardLayout";
 import type { BoardTrainsView } from "./boardView";
 import { edgePath } from "./boardLayout";
@@ -36,10 +36,10 @@ export function RouteArrows({
   }
   for (const node of Object.values(board.nodes)) {
     if (!isFacility(node)) continue;
-    const edge = getReservedExitEdge(board, node);
-    if (!edge) continue;
-    const warn = warnEdges.has(edge.id);
-    arrows.push({ id: edge.id, cls: `is-exit${warn ? " is-warn" : ""}`, marker: warn ? "bc-head-warn" : "bc-head" });
+    for (const edge of getReservedExitEdges(board, node)) {
+      const warn = warnEdges.has(edge.id);
+      arrows.push({ id: edge.id, cls: `is-exit${warn ? " is-warn" : ""}`, marker: warn ? "bc-head-warn" : "bc-head" });
+    }
   }
   return (
     <g className="bc-layer-arrows">

@@ -20,7 +20,7 @@ import type {
   TurnActions,
 } from "../../shared/messages/protocol";
 import type { EdgeId, NodeId, TrainId } from "../../shared/types/board";
-import { isFacility } from "../../shared/types/board";
+import { buildExitReservation, isFacility } from "../../shared/types/board";
 import type { ClientGameView, CompanyId } from "../../shared/types/game";
 import type { TrainControl } from "../../shared/types/train";
 
@@ -69,7 +69,7 @@ export type CoopClientAction =
   | { type: "commitAccepted"; accepted: CoopRequestAccepted }
   | { type: "commitRejected"; rejection: CoopRejection | null; now: number }
   | { type: "editTrain"; trainId: TrainId; control: TrainControl; now: number }
-  | { type: "editExit"; nodeId: NodeId; edgeId: EdgeId | null; now: number }
+  | { type: "editExit"; nodeId: NodeId; edgeIds: EdgeId[]; now: number }
   | { type: "resolutionFinished" };
 
 export function createCoopClientState(company: CompanyId): CoopClientState {
@@ -156,9 +156,9 @@ export function getDisplayView(state: CoopClientState): ClientGameView | null {
     const train = view.trains[trainId];
     if (train) train.control = { ...control };
   }
-  for (const [nodeId, edgeId] of Object.entries(draft.exitReservations)) {
+  for (const [nodeId, edgeIds] of Object.entries(draft.exitReservations)) {
     const node = view.board.nodes[nodeId];
-    if (node && isFacility(node) && "exitReservation" in node) node.exitReservation = edgeId;
+    if (node && isFacility(node) && "exitReservation" in node) node.exitReservation = buildExitReservation(view.board, edgeIds);
   }
   return view;
 }
@@ -300,7 +300,7 @@ export function reduceCoopClient(state: CoopClientState, action: CoopClientActio
       if (!canEdit(state, action.now) || !state.draft || !(action.nodeId in state.draft.exitReservations)) return state;
       return {
         ...state,
-        draft: { ...state.draft, exitReservations: { ...state.draft.exitReservations, [action.nodeId]: action.edgeId } },
+        draft: { ...state.draft, exitReservations: { ...state.draft.exitReservations, [action.nodeId]: [...action.edgeIds] } },
       };
   }
 }

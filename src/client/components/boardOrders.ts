@@ -12,7 +12,7 @@ import {
   getIntendedEdge,
   getMoveOptions,
   getNodeDisplayName,
-  getReservedExitEdge,
+  getReservedExitEdges,
 } from "../../shared/engine/resolveSampleTurn";
 import type { BoardTrainsView } from "./boardView";
 
@@ -89,10 +89,11 @@ export function computeWarnings(state: BoardTrainsView): RouteWarning[] {
   }
   for (const node of Object.values(board.nodes)) {
     if (!isFacility(node) || !isExitReservable(node)) continue;
-    const edge = getReservedExitEdge(board, node);
-    if (!edge || !getNextExitTrainId(node)) continue;
-    const other = blocker(edge.to, null);
-    if (other) warnings.push({ edgeId: edge.id, text: `${node.name}の出庫先を、停止中の ${other.id} がふさいでいます。` });
+    if (!getNextExitTrainId(node)) continue;
+    for (const edge of getReservedExitEdges(board, node)) {
+      const other = blocker(edge.to, null);
+      if (other) warnings.push({ edgeId: edge.id, text: `${node.name}の出庫先を、停止中の ${other.id} がふさいでいます。` });
+    }
   }
   return warnings;
 }

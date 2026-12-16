@@ -7,9 +7,18 @@ import { createInitialSampleBoardState, NODE_IDS, TRAIN_IDS } from "../../shared
 import { getExitOptions, getMoveOptions } from "../../shared/engine/resolveSampleTurn";
 import { collectTurnActions } from "../../shared/engine/turnActions";
 import type { TurnActions } from "../../shared/messages/protocol";
-import type { DepotNode } from "../../shared/types/board";
+import type { DepotNode, TerminalGarageNode } from "../../shared/types/board";
+import { buildExitReservation } from "../../shared/types/board";
 import type { GameState } from "../../shared/types/game";
 import { applyTurnActions, TurnActionError } from "./applyTurnActions";
+
+/** 通常プリセットの検証済みの設定（全盤面の初期状態を作るのに使う）。 */
+const preset = (() => {
+  const raw = JSON.parse(readFileSync(new URL("../../../config/presets/normal.json", import.meta.url), "utf8"));
+  const result = validatePreset(raw, createFullBoard());
+  if (!result.ok) throw new Error(result.errors.join("\n"));
+  return result.preset;
+})();
 
 const depotOf = (s: GameState) => s.board.nodes[NODE_IDS.depot] as DepotNode;
 
@@ -24,7 +33,7 @@ describe("collectTurnActions", () => {
     expect(Object.keys(actions.trains).sort()).toEqual(
       [TRAIN_IDS.running, TRAIN_IDS.atStation, TRAIN_IDS.holdingYellow].sort(),
     );
-    expect(actions.exitReservations).toEqual({ [NODE_IDS.depot]: null });
+    expect(actions.exitReservations).toEqual({ [NODE_IDS.depot]: [] });
   });
 
   it("他社の操作は集めない", () => {
@@ -40,11 +49,11 @@ describe("applyTurnActions", () => {
     const draft = structuredClone(s);
     draft.trains[TRAIN_IDS.atStation]!.control = { motion: "stop", selectedEdgeId: null };
     const exit = getExitOptions(draft.board, depotOf(draft))[0]!;
-    depotOf(draft).exitReservation = exit.id;
+    depotOf(draft).exitReservation = buildExitReservation(draft.board, [exit.id]);
 
     const next = applyTurnActions(s, collectTurnActions(draft, "A"), "A");
     expect(next.trains[TRAIN_IDS.atStation]?.control).toEqual({ motion: "stop", selectedEdgeId: null });
-    expect(depotOf(next).exitReservation).toBe(exit.id);
+    expect(depotOf(next).exitReservation).toEqual(buildExitReservation(next.board, [exit.id]));
     expect(s).toEqual(before);
   });
 
@@ -82,19 +91,77 @@ describe("applyTurnActions", () => {
         (s.trains[TRAIN_IDS.running] as { kind: string }).kind = "royal";
       }));
     it("他社の列車・拠点", () => rejects(() => {}, "B"));
-    it("出庫候補にないエッジの予約", () => rejects((_, a) => (a.exitReservations[NODE_IDS.depot] = "NO-SUCH-EDGE")));
-    it("出庫予約できない拠点", () => rejects((_, a) => (a.exitReservations[NODE_IDS.wisterGreen] = null)));
+    it("出庫候補にないエッジの予約", () => rejects((_, a) => (a.exitReservations[NODE_IDS.depot] = ["NO-SUCH-EDGE"])));
+    it("出庫予約できない拠点", () => rejects((_, a) => (a.exitReservations[NODE_IDS.wisterGreen] = [])));
+    it("同じ方向（路線）への重複した予約", () =>
+      rejects((s, a) => {
+        const [first] = getExitOptions(s.board, depotOf(s));
+        a.exitReservations[NODE_IDS.depot] = [first!.id, first!.id];
+      }));
+    it("配列でない出庫予約", () =>
+      rejects((_, a) => ((a.exitReservations as Record<string, unknown>)[NODE_IDS.depot] = "E-OUT-X")));
+  });
+});
+
+describe("車両基地の上下線の出庫予約（docs/17 3章）", () => {
+  const exitOf = (s: GameState, line: "green" | "blue") => getExitOptions(s.board, depotOf(s)).find((e) => e.line === line)!;
+
+  it("緑線・青線の予約を1回の操作に含められ、サーバーが両方を保持する", () => {
+    const s = createInitialSampleBoardState();
+    const green = exitOf(s, "green");
+    const blue = exitOf(s, "blue");
+    const actions = baseActions(s);
+    actions.exitReservations[NODE_IDS.depot] = [green.id, blue.id];
+    const next = applyTurnActions(s, actions, "A");
+    expect(depotOf(next).exitReservation).toEqual({ green: green.id, blue: blue.id });
+    // 送り直した内容が、そのまま集めた操作に戻る
+    expect(collectTurnActions(next, "A").exitReservations[NODE_IDS.depot]).toEqual([green.id, blue.id]);
+  });
+
+  it("片方向だけの予約と、予約なしの操作が成立し、空配列で全解除できる", () => {
+    const s = createInitialSampleBoardState();
+    const green = exitOf(s, "green");
+    const actions = baseActions(s);
+    actions.exitReservations[NODE_IDS.depot] = [green.id];
+    const one = applyTurnActions(s, actions, "A");
+    expect(depotOf(one).exitReservation).toEqual({ green: green.id, blue: null });
+    expect(applyTurnActions(s, baseActions(s), "A")).toEqual(s);
+    actions.exitReservations[NODE_IDS.depot] = [];
+    expect(depotOf(applyTurnActions(one, { ...actions, turn: one.turnState.turn }, "A")).exitReservation).toEqual({ green: null, blue: null });
+  });
+
+  it("同じ方向を2つのエッジで予約すること・他社拠点の予約は拒否され、状態は変わらない", () => {
+    const full = createPresetGameState(preset, { gameId: "g", now: 0, seed: 1, mode: "multi" });
+    // 終点車庫は同じ方向（青線）に本線と待避線の2つの出庫先を持つ。同じ方向を2件予約することはできない
+    const sameLine = getExitOptions(full.board, full.board.nodes["A-GARAGE"] as TerminalGarageNode);
+    expect(new Set(sameLine.map((e) => e.line)).size).toBe(1);
+    expect(sameLine.length).toBeGreaterThan(1);
+    const before = structuredClone(full);
+    const dup: TurnActions = { turn: 1, trains: {}, exitReservations: { "A-GARAGE": [sameLine[0]!.id, sameLine[1]!.id] } };
+    expect(() => applyTurnActions(full, dup, "A")).toThrow("重複");
+    const foreign: TurnActions = { turn: 1, trains: {}, exitReservations: { "B-DEPOT": [] } };
+    expect(() => applyTurnActions(full, foreign, "A")).toThrow("他社");
+    expect(full).toEqual(before);
+  });
+
+  it("接続されていない出庫先（他の拠点の出庫エッジ）の予約を拒否する", () => {
+    const full = createPresetGameState(preset, { gameId: "g", now: 0, seed: 1, mode: "multi" });
+    const foreignEdge = getExitOptions(full.board, full.board.nodes["B-DEPOT"] as DepotNode)[0]!;
+    const actions: TurnActions = { turn: 1, trains: {}, exitReservations: { "A-DEPOT": [foreignEdge.id] } };
+    expect(() => applyTurnActions(full, actions, "A")).toThrow("出庫できません");
+  });
+
+  it("終点車庫の1件の予約が成立する", () => {
+    const full = createPresetGameState(preset, { gameId: "g", now: 0, seed: 1, mode: "multi" });
+    const garage = full.board.nodes["A-GARAGE"] as TerminalGarageNode;
+    const edge = getExitOptions(full.board, garage)[0]!;
+    const actions: TurnActions = { turn: 1, trains: {}, exitReservations: { "A-GARAGE": [edge.id] } };
+    const next = applyTurnActions(full, actions, "A");
+    expect((next.board.nodes["A-GARAGE"] as TerminalGarageNode).exitReservation[edge.line]).toBe(edge.id);
   });
 });
 
 describe("他社所有の編成の入庫制限（docs/17 2章）", () => {
-  const preset = (() => {
-    const raw = JSON.parse(readFileSync(new URL("../../../config/presets/normal.json", import.meta.url), "utf8"));
-    const result = validatePreset(raw, createFullBoard());
-    if (!result.ok) throw new Error(result.errors.join("\n"));
-    return result.preset;
-  })();
-
   /** B社所有の編成を、A社の基地へ入庫できるブロック（A-WIS-G）に置いた全盤面の状態。 */
   function foreignTrainState(): GameState {
     const state = createPresetGameState(preset, { gameId: "g", now: 0, seed: 1, mode: "multi" });

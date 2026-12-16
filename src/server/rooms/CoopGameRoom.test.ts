@@ -589,7 +589,7 @@ describe("不正な要求の拒否", () => {
     const attempts: unknown[] = [
       trainOrder(1, TRAIN_IDS.bRunning, "stop"),
       trainOrder(1, "Z-T9", "stop"),
-      { turn: 1, trains: {}, exitReservations: { [NODE_IDS.bDepot]: null } },
+      { turn: 1, trains: {}, exitReservations: { [NODE_IDS.bDepot]: [] } },
       { turn: 1, trains: { [TRAIN_IDS.aRunning]: { motion: "go", selectedEdgeId: "E-NONE" } }, exitReservations: {} },
       { turn: 1, trains: { [TRAIN_IDS.aRunning]: { motion: "fly", selectedEdgeId: null } }, exitReservations: {} },
       { turn: 1, trains: [], exitReservations: {} },
