@@ -231,12 +231,18 @@ describe("GameRoom（操作確定と1ターン解決）", () => {
       const result = await commit(collectTurnActions(state, "A"));
       expect(result.log.turn).toBe(turn);
       state = result.state;
+      // 指定ターンの前後で発車数が変わる（第4→5：貨物2編成、第9→10：王宮2編成、第14→15：貨物がさらに2編成）
+      const count = (kind: string) => Object.values(state.trains).filter((t) => t.kind === kind).length;
+      const expected = { 4: [0, 0], 5: [2, 0], 9: [2, 0], 10: [2, 2], 14: [2, 2], 15: [4, 2] }[state.turnState.turn];
+      if (expected) expect([count("freight"), count("royal")], `第${state.turnState.turn}ターン`).toEqual(expected);
     }
     expect(state.status).toBe("finished");
     expect(state.turnState.timer.phase).toBe("finished");
     expect(state.turnLogs).toHaveLength(TOTAL_TURNS);
     expect(state.score.teamTotal).toBe(state.score.byCompany.A.total + state.score.byCompany.B.total);
-    expect(state.vehicleStock).toEqual({ royal: 2, freight: 4 });
+    // 特殊列車がすべて発車し、全42編成になっている
+    expect(state.vehicleStock).toEqual({ royal: 0, freight: 0 });
+    expect(Object.keys(state.trains)).toHaveLength(42);
     await room.leave();
   });
 });
