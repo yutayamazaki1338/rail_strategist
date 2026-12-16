@@ -4,7 +4,7 @@ import { createFullBoard } from "../../shared/board/fullBoard";
 import { createPresetGameState } from "../../shared/engine/createPresetGameState";
 import { validatePreset } from "../../shared/engine/validatePreset";
 import { createInitialSampleBoardState, NODE_IDS, TRAIN_IDS } from "../../shared/fixtures/sampleBoardState";
-import { getExitOptions, getMoveOptions } from "../../shared/engine/resolveSampleTurn";
+import { getExitOptions, getMoveOptions, resolveSampleTurn } from "../../shared/engine/resolveSampleTurn";
 import { collectTurnActions } from "../../shared/engine/turnActions";
 import type { TurnActions } from "../../shared/messages/protocol";
 import type { DepotNode, TerminalGarageNode } from "../../shared/types/board";
@@ -149,6 +149,30 @@ describe("車両基地の上下線の出庫予約（docs/17 3章）", () => {
     const foreignEdge = getExitOptions(full.board, full.board.nodes["B-DEPOT"] as DepotNode)[0]!;
     const actions: TurnActions = { turn: 1, trains: {}, exitReservations: { "A-DEPOT": [foreignEdge.id] } };
     expect(() => applyTurnActions(full, actions, "A")).toThrow("出庫できません");
+  });
+
+  it("送った両方向の予約がターン解決で2編成の出庫になり、閉塞した方向は基地に残る", () => {
+    const full = createPresetGameState(preset, { gameId: "g", now: 0, seed: 1, mode: "multi" });
+    const actions: TurnActions = {
+      turn: 1,
+      trains: {},
+      exitReservations: { "A-DEPOT": ["E-OUT-A-DEPOT-A-FW-G2", "E-OUT-A-DEPOT-A-WIS-B"] },
+    };
+    const applied = applyTurnActions(full, actions, "A");
+    const { state } = resolveSampleTurn(applied, undefined, 0);
+    expect(state.trains["A-L01"]!.placement).toEqual({ where: "block", blockId: "A-FW-G2" });
+    expect(state.trains["A-L02"]!.placement).toEqual({ where: "block", blockId: "A-WIS-B" });
+    expect((state.board.nodes["A-DEPOT"] as DepotNode).storedTrainIds).toHaveLength(16);
+
+    // 青線の出庫先を停止中の列車がふさいでいれば、緑線の編成だけが出庫する
+    const blocked = structuredClone(applied);
+    const depot = blocked.board.nodes["A-DEPOT"] as DepotNode;
+    depot.storedTrainIds = depot.storedTrainIds.filter((id) => id !== "A-L03");
+    blocked.trains["A-L03"]!.placement = { where: "block", blockId: "A-WIS-B" };
+    blocked.trains["A-L03"]!.control = { motion: "stop", selectedEdgeId: null };
+    const result = resolveSampleTurn(blocked, undefined, 0).state;
+    expect(result.trains["A-L01"]!.placement).toEqual({ where: "block", blockId: "A-FW-G2" });
+    expect(result.trains["A-L02"]!.placement).toEqual({ where: "facility", facilityId: "A-DEPOT" });
   });
 
   it("終点車庫の1件の予約が成立する", () => {
