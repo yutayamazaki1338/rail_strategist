@@ -103,6 +103,8 @@ export function createPresetGameState(
       { kind: "royal", nextTurn: null },
     ],
     vehicleStock: initialSetup.vehicleStock ? { ...initialSetup.vehicleStock } : undefined,
+    // 発車処理は resolveSampleTurn が行う。次回予定の表示（countdowns）は発車処理と同時に更新する
+    specialSchedule: structuredClone({ freight: preset.freightSchedule, royal: preset.royalSchedule }),
     turnLogs: [],
     startedAt: now,
     endedAt: null,
