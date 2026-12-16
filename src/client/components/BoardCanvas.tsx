@@ -18,7 +18,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { getIntendedEdge, getMoveOptions } from "../../shared/engine/resolveSampleTurn";
 import type { SampleMessage } from "../../shared/engine/resolveSampleTurn";
-import type { NodeId, TrainId } from "../../shared/types/board";
+import type { LineColor, NodeId, TrainId } from "../../shared/types/board";
 import { isFacility } from "../../shared/types/board";
 import type { CompanyId, GameState } from "../../shared/types/game";
 import { COMPANY_IDS } from "../../shared/types/game";
@@ -83,7 +83,7 @@ interface BoardScreenProps {
   primary: PrimaryAction;
   ready: ReadyCard;
   onCycleTrain: (trainId: TrainId) => void;
-  onCycleExit: (nodeId: NodeId) => void;
+  onCycleExit: (nodeId: NodeId, line: LineColor) => void;
   /** 操作残り時間（ms）。サーバー同期の協力プレイだけが渡す。 */
   remainingMs?: number | null;
   /** 同期状況の表示（サーバー同期の協力プレイだけ）。 */
@@ -186,7 +186,7 @@ function BoardScreen({
                         node={nl}
                         blocked={!!fx && AFTER_PENALTY.has(fx.step) && fx.blockedFacilities.has(node.id)}
                         disabled={locked}
-                        onCycleExit={() => onCycleExit(node.id)}
+                        onCycleExit={(line) => onCycleExit(node.id, line)}
                       />
                     );
                   }

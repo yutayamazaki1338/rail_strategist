@@ -123,10 +123,10 @@ function parseTurnActions(raw: unknown): TurnActions | null {
     if (!control) return null;
     trains.push([id, control]);
   }
-  const exitReservations: [string, string | null][] = [];
+  const exitReservations: [string, string[]][] = [];
   for (const [id, value] of Object.entries(raw.exitReservations)) {
-    if (value !== null && typeof value !== "string") return null;
-    exitReservations.push([id, value]);
+    if (!Array.isArray(value) || !value.every((edgeId) => typeof edgeId === "string")) return null;
+    exitReservations.push([id, [...value]]);
   }
   // fromEntries は "__proto__" なども通常の項目として作る
   return {

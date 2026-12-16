@@ -91,8 +91,15 @@ export const BLOCK_CAPACITY = 1;
 /** 各特殊拠点の1ターンあたり入庫上限（拠点単位。05_turn_rules.md 2.1章）。 */
 export const FACILITY_ENTRY_LIMIT_PER_TURN = 1;
 
-/** 各特殊拠点の1ターンあたり出庫上限（拠点単位。05_turn_rules.md 2.1章）。 */
-export const FACILITY_EXIT_LIMIT_PER_TURN = 1;
+/**
+ * 拠点の種別ごとの1ターンあたり出庫上限（docs/17 3章）。
+ * 車両基地は緑線・青線へ各1編成ずつの計2編成、終点車庫・積み込み基地は1編成まで。
+ */
+export const FACILITY_EXIT_LIMIT_PER_TURN: Readonly<Record<FacilityKind, number>> = {
+  depot: 2,
+  terminalGarage: 1,
+  cargoBase: 1,
+};
 
 /** 終点車庫の最大格納編成数（05_turn_rules.md 2.4章）。 */
 export const TERMINAL_GARAGE_CAPACITY = 3;
@@ -232,14 +239,30 @@ interface FacilityNodeBase {
   name: string;
   /** 当該ターンの入庫編成数（0〜FACILITY_ENTRY_LIMIT_PER_TURN）。ターン開始時に 0 へ戻す。 */
   entriesThisTurn: number;
-  /** 当該ターンの出庫編成数（0〜FACILITY_EXIT_LIMIT_PER_TURN）。ターン開始時に 0 へ戻す。 */
+  /** 当該ターンの出庫編成数（0〜getFacilityExitLimit）。ターン開始時に 0 へ戻す。 */
   exitsThisTurn: number;
   /** 2D描画用の座標（任意）。 */
   position?: Point;
 }
 
 /**
- * 出庫予約（車両基地・終点車庫）。プレイヤーが拠点ごとに出庫先を予約する（05_turn_rules.md 2.1章）。
+ * 拠点の出庫予約。方向（出庫先ブロックの路線）ごとに1件まで持つ（docs/17 3章）。
+ * 車両基地は緑線・青線に各1件（計2件）、終点車庫は出庫できる方向の1件。
+ */
+export type ExitReservation = Record<LineColor, EdgeId | null>;
+
+/** 予約なしの出庫予約。 */
+export function createEmptyExitReservation(): ExitReservation {
+  return { green: null, blue: null };
+}
+
+/** 出庫予約の中身（予約中のエッジ）を緑線・青線の順に並べる。 */
+export function listExitReservation(reservation: ExitReservation): EdgeId[] {
+  return LINE_COLORS.flatMap((line) => (reservation[line] === null ? [] : [reservation[line]]));
+}
+
+/**
+ * 出庫予約（車両基地・終点車庫）。プレイヤーが拠点ごとに出庫先を方向ごとに予約する（05_turn_rules.md 2.1章）。
  * - 予約先は、この拠点から出ていく exit エッジ。指示時に占有されているブロックも予約できる。
  * - 出庫する編成は格納順（storedTrainIds の先頭＝先に入庫した編成）。
  * - 出庫先が空かず出庫できなければ、閉塞の減点を加えて予約を解除する（05 3.4章）。
@@ -247,8 +270,8 @@ interface FacilityNodeBase {
 interface ExitReservable {
   /** 格納中の編成（先頭が先に入庫した編成で、次に出庫する）。 */
   storedTrainIds: TrainId[];
-  /** 予約中の出庫エッジ。予約なしなら null。 */
-  exitReservation: EdgeId | null;
+  /** 方向（緑線・青線）ごとの予約中の出庫エッジ。予約なしの方向は null。 */
+  exitReservation: ExitReservation;
 }
 
 /** 車両基地。保有編成の在庫を管理し、収容上限は設けない（05_turn_rules.md 2.2章）。貨物列車は入庫できない。 */
@@ -358,6 +381,19 @@ export interface Board {
   stations: Record<StationId, Station>;
 }
 
+/**
+ * 出庫予約のエッジの一覧（通信・下書きの形）から、方向ごとの出庫予約を作る。
+ * エッジの路線で方向を決める。盤面にないエッジ・出庫エッジでないものは無視する（検証は applyTurnActions）。
+ */
+export function buildExitReservation(board: Board, edgeIds: readonly EdgeId[]): ExitReservation {
+  const reservation = createEmptyExitReservation();
+  for (const id of edgeIds) {
+    const edge = board.edges[id];
+    if (edge?.kind === "exit") reservation[edge.line] = edge.id;
+  }
+  return reservation;
+}
+
 // ---------------------------------------------------------------------------
 // ヘルパー
 // ---------------------------------------------------------------------------
@@ -448,6 +484,11 @@ export function canEnterFacility(facility: FacilityNode): boolean {
 /** このターンにさらに1編成出庫できるか（拠点単位の出庫上限と、出庫できる編成の有無を判定）。 */
 export function canExitFacility(facility: FacilityNode): boolean {
   return (
-    facility.exitsThisTurn < FACILITY_EXIT_LIMIT_PER_TURN && getFacilityTrainCount(facility) > 0
+    facility.exitsThisTurn < getFacilityExitLimit(facility) && getFacilityTrainCount(facility) > 0
   );
+}
+
+/** 拠点が1ターンに出庫できる編成数の上限（車両基地2・終点車庫1・積み込み基地1）。 */
+export function getFacilityExitLimit(facility: FacilityNode): number {
+  return FACILITY_EXIT_LIMIT_PER_TURN[facility.facilityKind];
 }

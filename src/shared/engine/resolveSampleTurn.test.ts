@@ -1,13 +1,27 @@
 import { describe, expect, it } from "vitest";
-import type { DepotNode, NodeId, TrainId } from "../types/board";
+import type { DepotNode, FacilityNode, NodeId, TerminalGarageNode, TrainId } from "../types/board";
+import {
+  buildExitReservation,
+  canExitFacility,
+  createEmptyExitReservation,
+  getFacilityExitLimit,
+  listExitReservation,
+} from "../types/board";
 import type { GameState } from "../types/game";
 import type { PassengerCounts } from "../types/passenger";
 import { getTotalPassengers } from "../types/passenger";
 import type { Train } from "../types/train";
 import { NODE_IDS, STATION_IDS, TRAIN_IDS, createInitialSampleBoardState } from "../fixtures/sampleBoardState";
+import { createPresetGameState } from "./createPresetGameState";
 import { SAMPLE_PENALTY_VALUES, getExitOptions, getMoveOptions, resolveSampleTurn } from "./resolveSampleTurn";
+import { loadPreset } from "../../server/engine/loadPreset";
 
 const NOW = 0;
+
+/** 拠点から指定ブロックへの出庫を予約した出庫予約。 */
+function reserveTo(state: GameState, depot: DepotNode, blockId: NodeId) {
+  return buildExitReservation(state.board, [getExitOptions(state.board, depot).find((e) => e.to === blockId)!.id]);
+}
 
 function depotOf(state: GameState): DepotNode {
   const node = state.board.nodes[NODE_IDS.depot];
@@ -218,13 +232,13 @@ describe("resolveSampleTurn", () => {
   it("車両基地の出庫予約で出庫でき、盤面に出た列車は進行になり、予約は解除される", () => {
     const s = createInitialSampleBoardState();
     const depot = depotOf(s);
-    depot.exitReservation = getExitOptions(s.board, depot).find((e) => e.to === NODE_IDS.wisterBlue)!.id;
+    depot.exitReservation = reserveTo(s, depot, NODE_IDS.wisterBlue);
     const { state } = resolveSampleTurn(s, undefined, NOW);
     expect(state.trains[TRAIN_IDS.inDepot]?.placement).toEqual({ where: "block", blockId: NODE_IDS.wisterBlue });
     expect(state.trains[TRAIN_IDS.inDepot]?.control).toEqual({ motion: "go", selectedEdgeId: null });
     const after = depotOf(state);
     expect(after.storedTrainIds).toEqual([]);
-    expect(after.exitReservation).toBeNull();
+    expect(after.exitReservation).toEqual(createEmptyExitReservation());
   });
 
   it("出庫は先に入庫した編成から行う", () => {
@@ -233,7 +247,7 @@ describe("resolveSampleTurn", () => {
     // A-T2 を後から入庫した編成として格納する
     s.trains[TRAIN_IDS.atStation]!.placement = { where: "facility", facilityId: NODE_IDS.depot };
     depot.storedTrainIds.push(TRAIN_IDS.atStation);
-    depot.exitReservation = getExitOptions(s.board, depot).find((e) => e.to === NODE_IDS.wisterBlue)!.id;
+    depot.exitReservation = reserveTo(s, depot, NODE_IDS.wisterBlue);
     const { state } = resolveSampleTurn(s, undefined, NOW);
     expect(state.trains[TRAIN_IDS.inDepot]?.placement.where).toBe("block");
     expect(depotOf(state).storedTrainIds).toEqual([TRAIN_IDS.atStation]);
@@ -246,10 +260,10 @@ describe("resolveSampleTurn", () => {
     const t2 = s.trains[TRAIN_IDS.atStation]!;
     t2.placement = { where: "block", blockId: NODE_IDS.wisterBlue };
     t2.control.motion = "stop";
-    depot.exitReservation = getExitOptions(s.board, depot).find((e) => e.to === NODE_IDS.wisterBlue)!.id;
+    depot.exitReservation = reserveTo(s, depot, NODE_IDS.wisterBlue);
     const { state, log } = resolveSampleTurn(s, undefined, NOW);
     expect(state.trains[TRAIN_IDS.inDepot]?.placement).toEqual({ where: "facility", facilityId: NODE_IDS.depot });
-    expect(depotOf(state).exitReservation).toBeNull();
+    expect(depotOf(state).exitReservation).toEqual(createEmptyExitReservation());
     const blocked = log.penaltyEvents.filter((e) => e.kind === "blockedAhead");
     expect(blocked).toEqual([expect.objectContaining({ company: "A", trainId: TRAIN_IDS.inDepot, nodeId: NODE_IDS.depot })]);
   });
@@ -259,7 +273,7 @@ describe("resolveSampleTurn", () => {
     const depot = depotOf(s);
     // 出庫先（ウィスターブルヒース青線）に進行中の列車を置く → 先に進んで空く
     s.trains[TRAIN_IDS.atStation]!.placement = { where: "block", blockId: NODE_IDS.wisterBlue };
-    depot.exitReservation = getExitOptions(s.board, depot).find((e) => e.to === NODE_IDS.wisterBlue)!.id;
+    depot.exitReservation = reserveTo(s, depot, NODE_IDS.wisterBlue);
     const { state, log } = resolveSampleTurn(s, undefined, NOW);
     expect(state.trains[TRAIN_IDS.inDepot]?.placement).toEqual({ where: "block", blockId: NODE_IDS.wisterBlue });
     expect(log.penaltyEvents.filter((e) => e.kind === "blockedAhead")).toHaveLength(0);
@@ -343,5 +357,294 @@ describe("プリセットの設定の反映", () => {
     expect(log.penaltyEvents.find((e) => e.kind === "blockedAhead")).toMatchObject({ count: 1, points: 0 });
     expect(state.score.byCompany.A.counts.blockedAhead).toBe(1);
     expect(state.score.byCompany.A.points.blockedAhead).toBe(0);
+  });
+});
+
+/** 通常プリセット（検証済み）。全盤面の初期状態を作るのに使う。 */
+const preset = loadPreset();
+
+describe("車両基地への入庫は編成の所有会社の基地に限る（docs/17 2章）", () => {
+  /** 全盤面の初期状態で、基地の編成を指定のブロックへ進行状態で置く。 */
+  function stateWith(placements: Record<TrainId, NodeId>): GameState {
+    const state = createPresetGameState(preset, { gameId: "g", now: NOW, seed: 1, mode: "multi" });
+    for (const [trainId, blockId] of Object.entries(placements)) {
+      const train = state.trains[trainId]!;
+      const depot = state.board.nodes[`${train.owner}-DEPOT`] as DepotNode;
+      depot.storedTrainIds = depot.storedTrainIds.filter((id) => id !== trainId);
+      train.placement = { where: "block", blockId };
+      train.control = { motion: "go", selectedEdgeId: null };
+    }
+    return state;
+  }
+
+  const depotEdge = (state: GameState, trainId: TrainId, depotId: NodeId) =>
+    getMoveOptions(state.board, state.trains[trainId]!).find((e) => e.kind === "entry" && e.to === depotId);
+
+  it("B社の基地へ入れるのはB社所有の編成だけで、A社所有の編成は直通後も候補から外れる", () => {
+    const state = stateWith({ "A-L01": "B-GRE-B", "B-L01": "B-GE-G1" });
+    expect(depotEdge(state, "A-L01", "B-DEPOT")).toBeUndefined();
+    expect(depotEdge(state, "B-L01", "B-DEPOT")).toBeDefined();
+  });
+
+  it("A社の基地へ入れるのはA社所有の編成だけで、B社所有の編成はA社の区間でも候補から外れる", () => {
+    const state = stateWith({ "A-L01": "A-WIS-G", "B-L01": "A-FW-B2" });
+    expect(depotEdge(state, "B-L01", "A-DEPOT")).toBeUndefined();
+    expect(depotEdge(state, "A-L01", "A-DEPOT")).toBeDefined();
+  });
+
+  it("自社の基地へ入庫すると格納され、他社所有の編成が他社の基地へ進む指示は既定の移動先に置き換わる", () => {
+    const state = stateWith({ "A-L01": "A-WIS-G" });
+    const edge = depotEdge(state, "A-L01", "A-DEPOT")!;
+    state.trains["A-L01"]!.control = { motion: "go", selectedEdgeId: edge.id };
+    const { state: next } = resolveSampleTurn(state, undefined, NOW);
+    expect(next.trains["A-L01"]!.placement).toEqual({ where: "facility", facilityId: "A-DEPOT" });
+    expect((next.board.nodes["A-DEPOT"] as DepotNode).storedTrainIds).toContain("A-L01");
+
+    // B社所有の編成が A社の基地への入庫エッジを指定しても、移動候補にないので既定の移動先へ進む
+    const foreign = stateWith({ "B-L01": "A-WIS-G" });
+    foreign.trains["B-L01"]!.control = { motion: "go", selectedEdgeId: edge.id };
+    const result = resolveSampleTurn(foreign, undefined, NOW).state;
+    expect(result.trains["B-L01"]!.placement.where).toBe("block");
+    expect((result.board.nodes["A-DEPOT"] as DepotNode).storedTrainIds).not.toContain("B-L01");
+  });
+
+  it("王宮列車は所有会社を問わず、到着した車両基地で盤面から消える", () => {
+    const state = stateWith({ "A-L01": "B-GRE-B" });
+    state.trains["R-01"] = {
+      id: "R-01",
+      kind: "royal",
+      owner: "special",
+      placement: { where: "block", blockId: "B-GRE-B" },
+      control: { motion: "go", selectedEdgeId: null },
+    };
+    delete state.trains["A-L01"];
+    const edge = depotEdge(state, "R-01", "B-DEPOT");
+    expect(edge).toBeDefined();
+    state.trains["R-01"]!.control = { motion: "go", selectedEdgeId: edge!.id };
+    const { state: next } = resolveSampleTurn(state, undefined, NOW);
+    expect(next.trains["R-01"]!.placement).toEqual({ where: "offBoard" });
+  });
+});
+
+describe("車両基地・終点車庫の出庫の解決（docs/17 3章）", () => {
+  const GREEN = "A-FW-G2"; // A社車両基地の緑線の出庫先（駅間ブロック）
+  const BLUE = "A-WIS-B"; // 青線の出庫先（ウィスターブルヒースの青線本線）
+
+  const fullState = (): GameState => createPresetGameState(preset, { gameId: "g", now: NOW, seed: 1, mode: "multi" });
+  const depotNode = (s: GameState, id = "A-DEPOT") => s.board.nodes[id] as DepotNode;
+  const exitEdgeId = (depotId: NodeId, blockId: NodeId) => `E-OUT-${depotId}-${blockId}`;
+
+  /** 基地の出庫を、指定した出庫先ブロックについて予約する。 */
+  function reserve(s: GameState, blockIds: NodeId[], depotId = "A-DEPOT"): void {
+    depotNode(s, depotId).exitReservation = buildExitReservation(
+      s.board,
+      blockIds.map((b) => exitEdgeId(depotId, b)),
+    );
+  }
+
+  /** 基地の編成をブロックへ置く（停止中、または進行中）。 */
+  function putOnBlock(s: GameState, trainId: TrainId, blockId: NodeId, motion: "go" | "stop"): void {
+    const train = s.trains[trainId]!;
+    const depot = depotNode(s, `${train.owner}-DEPOT`);
+    depot.storedTrainIds = depot.storedTrainIds.filter((id) => id !== trainId);
+    train.placement = { where: "block", blockId };
+    train.control = { motion, selectedEdgeId: null };
+  }
+
+  /** 基地の在庫を指定の編成だけにする（他の編成は盤面から取り除く）。 */
+  function keepStock(s: GameState, trainIds: TrainId[]): void {
+    const depot = depotNode(s);
+    for (const id of depot.storedTrainIds) if (!trainIds.includes(id)) delete s.trains[id];
+    depot.storedTrainIds = [...trainIds];
+  }
+
+  const blockedEvents = (r: ReturnType<typeof resolveSampleTurn>) => r.log.penaltyEvents.filter((e) => e.kind === "blockedAhead");
+  const placementOf = (r: ReturnType<typeof resolveSampleTurn>, id: TrainId) => r.state.trains[id]!.placement;
+
+  it("在庫が2編成以上あり両方向が空いていれば、異なる2編成が緑線・青線へ1編成ずつ出庫する", () => {
+    const s = fullState();
+    reserve(s, [GREEN, BLUE]);
+    const r = resolveSampleTurn(s, undefined, NOW);
+    // 先に入庫した編成から、緑線・青線の順に割り当てる
+    expect(placementOf(r, "A-L01")).toEqual({ where: "block", blockId: GREEN });
+    expect(placementOf(r, "A-L02")).toEqual({ where: "block", blockId: BLUE });
+    expect(r.state.trains["A-L01"]!.control).toEqual({ motion: "go", selectedEdgeId: null });
+    const depot = depotNode(r.state);
+    expect(depot.storedTrainIds).toHaveLength(16);
+    expect(depot.storedTrainIds).not.toContain("A-L01");
+    expect(depot.storedTrainIds).not.toContain("A-L02");
+    expect(depot.exitsThisTurn).toBe(2);
+    expect(depot.exitReservation).toEqual(createEmptyExitReservation());
+    expect(blockedEvents(r)).toHaveLength(0);
+  });
+
+  it("片方向の出庫先が閉塞していれば、空いている方向だけ出庫する（青線だけ・緑線だけ）", () => {
+    for (const [blocked, open] of [[GREEN, BLUE], [BLUE, GREEN]] as const) {
+      const s = fullState();
+      putOnBlock(s, "A-L03", blocked, "stop");
+      reserve(s, [GREEN, BLUE]);
+      const r = resolveSampleTurn(s, undefined, NOW);
+      const exited = ["A-L01", "A-L02"].filter((id) => r.state.trains[id]!.placement.where === "block");
+      expect(exited).toHaveLength(1);
+      expect(placementOf(r, exited[0]!)).toEqual({ where: "block", blockId: open });
+      // 閉塞した方向の編成は基地に残り、減点は1編成分
+      expect(blockedEvents(r)).toEqual([expect.objectContaining({ company: "A", nodeId: "A-DEPOT" })]);
+      // 18編成 − 先行列車として盤面へ置いた1編成 − 出庫した1編成
+      expect(depotNode(r.state).storedTrainIds).toHaveLength(16);
+      expect(depotNode(r.state).exitReservation).toEqual(createEmptyExitReservation());
+    }
+  });
+
+  it("両方向とも閉塞していれば、どちらの編成も基地に残り、予約は解除される", () => {
+    const s = fullState();
+    putOnBlock(s, "A-L03", GREEN, "stop");
+    putOnBlock(s, "A-L04", BLUE, "stop");
+    reserve(s, [GREEN, BLUE]);
+    const r = resolveSampleTurn(s, undefined, NOW);
+    for (const id of ["A-L01", "A-L02"]) expect(placementOf(r, id)).toEqual({ where: "facility", facilityId: "A-DEPOT" });
+    expect(depotNode(r.state).storedTrainIds.slice(0, 2)).toEqual(["A-L01", "A-L02"]);
+    expect(blockedEvents(r).map((e) => e.trainId).sort()).toEqual(["A-L01", "A-L02"]);
+    expect(depotNode(r.state).exitsThisTurn).toBe(0);
+    expect(depotNode(r.state).exitReservation).toEqual(createEmptyExitReservation());
+  });
+
+  it("先行列車が同じターンに出庫先を空ければ、減点なしで出庫できる", () => {
+    const s = fullState();
+    putOnBlock(s, "A-L03", GREEN, "go"); // 進行中の先行列車
+    reserve(s, [GREEN]);
+    const r = resolveSampleTurn(s, undefined, NOW);
+    expect(placementOf(r, "A-L01")).toEqual({ where: "block", blockId: GREEN });
+    expect(placementOf(r, "A-L03")).not.toEqual({ where: "block", blockId: GREEN });
+    expect(blockedEvents(r)).toHaveLength(0);
+  });
+
+  it("在庫1編成で両方向を予約しても出庫は1編成までで、緑線が空いていれば緑線へ出る", () => {
+    const s = fullState();
+    keepStock(s, ["A-L01"]);
+    reserve(s, [GREEN, BLUE]);
+    const r = resolveSampleTurn(s, undefined, NOW);
+    expect(placementOf(r, "A-L01")).toEqual({ where: "block", blockId: GREEN });
+    const onBoard = Object.values(r.state.trains).filter((t) => t.owner === "A" && t.placement.where === "block");
+    expect(onBoard).toHaveLength(1);
+    const depot = depotNode(r.state);
+    // 在庫・盤面・予約が一致する
+    expect(depot.storedTrainIds).toEqual([]);
+    expect(depot.exitsThisTurn).toBe(1);
+    expect(depot.exitReservation).toEqual(createEmptyExitReservation());
+    expect(blockedEvents(r)).toHaveLength(0);
+  });
+
+  it("在庫1編成で緑線が閉塞していれば、同じ編成が青線へ出る（減点なし）", () => {
+    const s = fullState();
+    putOnBlock(s, "A-L03", GREEN, "stop");
+    keepStock(s, ["A-L01"]);
+    reserve(s, [GREEN, BLUE]);
+    const r = resolveSampleTurn(s, undefined, NOW);
+    expect(placementOf(r, "A-L01")).toEqual({ where: "block", blockId: BLUE });
+    expect(depotNode(r.state).storedTrainIds).toEqual([]);
+    expect(blockedEvents(r)).toHaveLength(0);
+  });
+
+  it("在庫1編成で両方向が閉塞していれば、基地に残り減点は1編成分だけ", () => {
+    const s = fullState();
+    putOnBlock(s, "A-L03", GREEN, "stop");
+    putOnBlock(s, "A-L04", BLUE, "stop");
+    keepStock(s, ["A-L01"]);
+    reserve(s, [GREEN, BLUE]);
+    const r = resolveSampleTurn(s, undefined, NOW);
+    expect(placementOf(r, "A-L01")).toEqual({ where: "facility", facilityId: "A-DEPOT" });
+    expect(depotNode(r.state).storedTrainIds).toEqual(["A-L01"]);
+    expect(blockedEvents(r)).toHaveLength(1);
+    expect(depotNode(r.state).exitReservation).toEqual(createEmptyExitReservation());
+  });
+
+  it("在庫が0の基地の予約は何も起こさず解除される", () => {
+    const s = fullState();
+    keepStock(s, []);
+    reserve(s, [GREEN, BLUE]);
+    const r = resolveSampleTurn(s, undefined, NOW);
+    expect(depotNode(r.state).exitReservation).toEqual(createEmptyExitReservation());
+    expect(blockedEvents(r)).toHaveLength(0);
+  });
+
+  it("出庫上限は車両基地が1ターン2編成、終点車庫と積み込み基地は1編成", () => {
+    const s = fullState();
+    const depot = depotNode(s);
+    const garage = s.board.nodes["A-GARAGE"] as FacilityNode;
+    const cargo = s.board.nodes["A-CARGO"] as FacilityNode;
+    expect([depot, garage, cargo].map(getFacilityExitLimit)).toEqual([2, 1, 1]);
+    expect(canExitFacility(depot)).toBe(true);
+    depot.exitsThisTurn = 1;
+    expect(canExitFacility(depot)).toBe(true);
+    depot.exitsThisTurn = 2;
+    expect(canExitFacility(depot)).toBe(false);
+  });
+
+  it("終点車庫は1ターンに1編成しか出庫できない", () => {
+    const s = fullState();
+    const garage = s.board.nodes["A-GARAGE"] as TerminalGarageNode;
+    const depot = depotNode(s);
+    for (const id of ["A-L01", "A-L02", "A-L03"]) {
+      depot.storedTrainIds = depot.storedTrainIds.filter((t) => t !== id);
+      s.trains[id]!.placement = { where: "facility", facilityId: "A-GARAGE" };
+      garage.storedTrainIds.push(id);
+    }
+    // 終点車庫は出庫できる方向が1つ（青線）で、同じ方向へ2件は予約できない
+    const exits = getExitOptions(s.board, garage);
+    expect(new Set(exits.map((e) => e.line)).size).toBe(1);
+    garage.exitReservation = buildExitReservation(s.board, [exits[0]!.id, exits[1]!.id]);
+    expect(listExitReservation(garage.exitReservation)).toHaveLength(1);
+    const r = resolveSampleTurn(s, undefined, NOW);
+    const after = r.state.board.nodes["A-GARAGE"] as TerminalGarageNode;
+    expect(after.storedTrainIds).toEqual(["A-L02", "A-L03"]);
+    expect(placementOf(r, "A-L01")).toEqual({ where: "block", blockId: exits[1]!.to });
+    expect(after.exitsThisTurn).toBe(1);
+  });
+});
+
+describe("特殊列車の発車の解決（docs/17 4章の暫定仕様）", () => {
+  const stateAtTurn = (turn: number): GameState => {
+    const s = createPresetGameState(preset, { gameId: "g", now: NOW, seed: 1, mode: "multi" });
+    s.turnState.turn = turn;
+    return s;
+  };
+
+  it("第4ターンの解決で第5ターンの貨物列車が発車し、発車の出来事と次回予定を返す", () => {
+    const before = stateAtTurn(4);
+    const snapshot = structuredClone(before);
+    const r = resolveSampleTurn(before, undefined, NOW);
+    expect(before).toEqual(snapshot); // 入力は変更しない
+    expect(r.state.turnState.turn).toBe(5);
+    expect(Object.keys(r.state.trains).filter((id) => id.startsWith("F-"))).toEqual(["F-01", "F-02"]);
+    expect(r.state.countdowns).toEqual([
+      { kind: "freight", nextTurn: 15 },
+      { kind: "royal", nextTurn: 10 },
+    ]);
+    const spawn = r.messages.filter((m) => m.step === "spawn" && m.text.startsWith("F-"));
+    expect(spawn.map((m) => m.text.split("：")[0])).toEqual(["F-01", "F-02", "F-01"]); // 発生2件＋出庫1件
+    // 途中経過（移動後・回収後）には、まだ発車した列車はいない
+    expect(r.stages.afterMove.trains["F-01"]).toBeUndefined();
+    expect(r.stages.afterCollect.trains["F-01"]).toBeUndefined();
+  });
+
+  it("第3ターンの解決では発車せず、予定は残る", () => {
+    const r = resolveSampleTurn(stateAtTurn(3), undefined, NOW);
+    expect(Object.keys(r.state.trains).some((id) => id.startsWith("F-") || id.startsWith("R-"))).toBe(false);
+    expect(r.state.specialSchedule!.freight).toHaveLength(2);
+    expect(r.state.countdowns[0]).toEqual({ kind: "freight", nextTurn: 5 });
+  });
+
+  it("特殊列車の予定を持たない状態（チュートリアルなど）は、次回予定も列車も変わらない", () => {
+    const s = createInitialSampleBoardState(NOW);
+    const r = resolveSampleTurn(s, undefined, NOW);
+    expect(r.state.countdowns).toEqual(s.countdowns);
+    expect(Object.keys(r.state.trains)).toEqual(Object.keys(s.trains));
+  });
+
+  it("最終ターンの解決では新しい発車をしない", () => {
+    const s = stateAtTurn(25);
+    const r = resolveSampleTurn(s, undefined, NOW);
+    expect(r.state.status).toBe("finished");
+    expect(Object.keys(r.state.trains)).toHaveLength(36);
   });
 });

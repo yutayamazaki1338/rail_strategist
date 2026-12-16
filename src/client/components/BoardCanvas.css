@@ -391,6 +391,15 @@ body {
 .bc-exit-btn.is-reserved .bc-exit-btn__body { fill: var(--bc-accent); stroke: #a84f20; }
 .bc-exit-btn.is-reserved .bc-exit-btn__text { fill: #fff; }
 .bc-exit-btn.is-disabled { cursor: default; opacity: 0.55; }
+/* 上下線の出庫ボタン：緑線・青線を枠線の色で見分ける（予約中は塗りつぶしが優先） */
+.bc-exit-btn--green .bc-exit-btn__body { stroke: #2f8f4e; }
+.bc-exit-btn--blue .bc-exit-btn__body { stroke: #2f6fb3; }
+.bc-exit-btn--green .bc-exit-btn__text { fill: #2f8f4e; }
+.bc-exit-btn--blue .bc-exit-btn__text { fill: #2f6fb3; }
+.bc-exit-btn--green.is-reserved .bc-exit-btn__body,
+.bc-exit-btn--blue.is-reserved .bc-exit-btn__body { stroke: #a84f20; }
+.bc-exit-btn--green.is-reserved .bc-exit-btn__text,
+.bc-exit-btn--blue.is-reserved .bc-exit-btn__text { fill: #fff; }
 
 /* ---------- 進行先の矢印 ---------- */
 .bc-arrow {

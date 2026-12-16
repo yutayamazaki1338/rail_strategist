@@ -1,21 +1,14 @@
-import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import type { DifficultyPreset } from "../types/game";
 import { COMPANY_IDS, TOTAL_TURNS, VEHICLE_TOTALS, getTotalVehicles } from "../types/game";
 import { DECK_KINDS } from "../types/passenger";
 import type { Train } from "../types/train";
 import { createPresetGameState } from "./createPresetGameState";
-import { validatePreset } from "./validatePreset";
-import { createFullBoard } from "../board/fullBoard";
+import { getExitOptions, resolveSampleTurn } from "./resolveSampleTurn";
+import { loadPreset } from "../../server/engine/loadPreset";
+import type { DepotNode, FacilityNode } from "../types/board";
+import { buildExitReservation } from "../types/board";
 
 const NOW = 1_700_000_000_000;
-
-function loadPreset(): DifficultyPreset {
-  const raw = JSON.parse(readFileSync(new URL("../../../config/presets/normal.json", import.meta.url), "utf8"));
-  const result = validatePreset(raw, createFullBoard());
-  if (!result.ok) throw new Error(result.errors.join("\n"));
-  return result.preset;
-}
 
 const make = (overrides: Partial<Parameters<typeof createPresetGameState>[1]> = {}, preset = loadPreset()) =>
   createPresetGameState(preset, { gameId: "room-1", now: NOW, seed: 123, mode: "multi", ...overrides });
@@ -24,37 +17,30 @@ const trainsOf = (trains: Record<string, Train>, company: "A" | "B", where: "blo
   Object.values(trains).filter((t) => t.owner === company && t.placement.where === where);
 
 describe("createPresetGameState: 列車の配分", () => {
-  it("各社の駅構内10編成・車両基地8編成・終点車庫0編成になる", () => {
+  it("各社の普通列車18編成がすべて自社の車両基地に入り、駅構内・線路上・終点車庫は空になる", () => {
     const state = make();
     for (const company of COMPANY_IDS) {
-      expect(trainsOf(state.trains, company, "block")).toHaveLength(10);
+      expect(trainsOf(state.trains, company, "block")).toHaveLength(0);
       const inFacility = trainsOf(state.trains, company, "facility");
-      expect(inFacility).toHaveLength(8);
+      expect(inFacility).toHaveLength(18);
       expect(inFacility.every((t) => t.placement.where === "facility" && t.placement.facilityId === `${company}-DEPOT`)).toBe(true);
       expect(state.board.nodes[`${company}-GARAGE`]).toMatchObject({ storedTrainIds: [] });
     }
+    expect(Object.values(state.trains).every((t) => t.placement.where === "facility")).toBe(true);
   });
 
-  it("車両総数42・初期配置36・未登場6が一致する", () => {
+  it("車両総数42・初期配置36・未登場6の内訳に重複や欠落がない", () => {
     const state = make();
     const stock = state.vehicleStock!;
     expect(Object.keys(state.trains)).toHaveLength(36);
     expect(stock).toEqual({ royal: 2, freight: 4 });
     expect(Object.keys(state.trains).length + stock.royal + stock.freight).toBe(getTotalVehicles());
+    expect(Object.values(state.trains).every((t) => t.kind === "local")).toBe(true);
     for (const company of COMPANY_IDS) {
-      expect(Object.values(state.trains).filter((t) => t.owner === company)).toHaveLength(VEHICLE_TOTALS.local[company]);
+      const ids = Object.values(state.trains).filter((t) => t.owner === company).map((t) => t.id);
+      expect(ids).toHaveLength(VEHICLE_TOTALS.local[company]);
+      expect(new Set(ids).size).toBe(ids.length);
     }
-  });
-
-  it("各社の5駅の緑線・青線の本線に1編成ずつ、進行状態で置かれる", () => {
-    const state = make();
-    const blockTrains = Object.values(state.trains).filter((t) => t.placement.where === "block");
-    const blocks = blockTrains.map((t) => (t.placement.where === "block" ? t.placement.blockId : ""));
-    expect(new Set(blocks).size).toBe(20);
-    for (const id of ["A-FLI-G-MAIN", "A-ASH-B", "B-RAV-B-MAIN", "B-THO-G"]) expect(blocks).toContain(id);
-    expect(blockTrains.every((t) => t.control.motion === "go" && t.control.selectedEdgeId === null)).toBe(true);
-    // 待避線・駅間・直通境界は空
-    expect(blocks.some((id) => id.includes("BORDER"))).toBe(false);
   });
 
   it("格納リストが列車の位置と一致し、格納中の編成は停止状態", () => {
@@ -62,8 +48,36 @@ describe("createPresetGameState: 列車の配分", () => {
     for (const company of COMPANY_IDS) {
       const depot = state.board.nodes[`${company}-DEPOT`] as { storedTrainIds: string[] };
       const stored = trainsOf(state.trains, company, "facility").map((t) => t.id);
+      expect(depot.storedTrainIds).toHaveLength(18);
       expect([...depot.storedTrainIds].sort()).toEqual(stored.sort());
       expect(stored.every((id) => state.trains[id]!.control.motion === "stop")).toBe(true);
+    }
+  });
+
+  it("ソロと人同士の協力プレイで、参加者以外の初期配置が同じになる", () => {
+    const solo = make({ mode: "solo" });
+    const multi = make({ mode: "multi" });
+    expect(solo.trains).toEqual(multi.trains);
+    expect(solo.board).toEqual(multi.board);
+    expect(solo.vehicleStock).toEqual(multi.vehicleStock);
+  });
+
+  it("第1ターンから、各社の車両基地で既存の出庫予約が解決される", () => {
+    const { penaltyValues } = loadPreset();
+    for (const mode of ["solo", "multi"] as const) {
+      const state = make({ mode });
+      for (const company of COMPANY_IDS) {
+        const depot = state.board.nodes[`${company}-DEPOT`] as FacilityNode;
+        const edge = getExitOptions(state.board, depot)[0];
+        expect(edge).toBeDefined();
+        (depot as DepotNode).exitReservation = buildExitReservation(state.board, [edge!.id]);
+      }
+      const resolved = resolveSampleTurn(state, penaltyValues, NOW, 0);
+      for (const company of COMPANY_IDS) {
+        expect(trainsOf(resolved.state.trains, company, "block")).toHaveLength(1);
+        const depot = resolved.state.board.nodes[`${company}-DEPOT`] as { storedTrainIds: string[] };
+        expect(depot.storedTrainIds).toHaveLength(17);
+      }
     }
   });
 });
@@ -108,6 +122,44 @@ describe("createPresetGameState: 初期値", () => {
   });
 });
 
+describe("createPresetGameState: 特殊列車の発車予定", () => {
+  it("プリセットの日程を状態へ渡し、プリセットとは独立している", () => {
+    const preset = loadPreset();
+    const state = make({}, preset);
+    expect(state.specialSchedule).toEqual({ freight: preset.freightSchedule, royal: preset.royalSchedule });
+    expect(state.specialSchedule!.freight.map((s) => s.timing)).toEqual([
+      { type: "atTurn", turn: 5 },
+      { type: "atTurn", turn: 15 },
+    ]);
+    expect(state.specialSchedule!.royal.every((s) => s.timing.type === "atTurn" && s.timing.turn === 10)).toBe(true);
+
+    state.specialSchedule!.freight.pop();
+    expect(preset.freightSchedule).toHaveLength(2);
+    expect(make({}, preset).specialSchedule!.freight).toHaveLength(2);
+  });
+
+  it("運行画面の次回予定は、貨物列車が第5ターン・王宮列車が第10ターンで始まる（ソロ・協力とも）", () => {
+    for (const mode of ["solo", "multi"] as const) {
+      expect(make({ mode }).countdowns).toEqual([
+        { kind: "freight", nextTurn: 5 },
+        { kind: "royal", nextTurn: 10 },
+      ]);
+    }
+  });
+
+  it("日程が空のプリセットは予定なしで始まる", () => {
+    const preset = loadPreset();
+    preset.freightSchedule = [];
+    preset.royalSchedule = [];
+    const state = make({}, preset);
+    expect(state.specialSchedule).toEqual({ freight: [], royal: [] });
+    expect(state.countdowns).toEqual([
+      { kind: "freight", nextTurn: null },
+      { kind: "royal", nextTurn: null },
+    ]);
+  });
+});
+
 describe("createPresetGameState: 山札", () => {
   it("各社31枚（通常16・緑5・青5・黄5）で、自社の駅のカードだけを持つ", () => {
     const state = make();
@@ -146,12 +198,12 @@ describe("createPresetGameState: 再現性と独立性", () => {
     const a = make({ gameId: "room-a" });
     const b = make({ gameId: "room-b" });
     expect(a.gameId).not.toBe(b.gameId);
-    a.trains["A-L01"]!.control.motion = "stop";
+    a.trains["A-L01"]!.control.motion = "go";
     (a.board.nodes["A-DEPOT"] as { storedTrainIds: string[] }).storedTrainIds.pop();
     a.decks.A.normal.drawPile.pop();
     a.board.stations["A-ST-FLINT"]!.waiting.green = 3;
-    expect(b.trains["A-L01"]!.control.motion).toBe("go");
-    expect((b.board.nodes["A-DEPOT"] as { storedTrainIds: string[] }).storedTrainIds).toHaveLength(8);
+    expect(b.trains["A-L01"]!.control.motion).toBe("stop");
+    expect((b.board.nodes["A-DEPOT"] as { storedTrainIds: string[] }).storedTrainIds).toHaveLength(18);
     expect(b.decks.A.normal.drawPile).toHaveLength(16);
     expect(b.board.stations["A-ST-FLINT"]!.waiting.green).toBe(0);
   });
@@ -161,9 +213,9 @@ describe("createPresetGameState: 再現性と独立性", () => {
     const before = JSON.stringify(preset);
     const state = make({}, preset);
     expect(JSON.stringify(preset)).toBe(before);
-    state.trains["A-L01"]!.control.motion = "stop";
+    state.trains["A-L01"]!.control.motion = "go";
     state.vehicleStock!.royal = 0;
-    expect(preset.initialSetup.trains[0]!.control.motion).toBe("go");
+    expect(preset.initialSetup.trains[0]!.control.motion).toBe("stop");
     expect(preset.initialSetup.vehicleStock!.royal).toBe(2);
   });
 

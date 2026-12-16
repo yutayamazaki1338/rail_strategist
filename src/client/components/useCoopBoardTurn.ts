@@ -13,8 +13,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CoopRequestError } from "../network/roomClient";
 import type { CoopRoomSession } from "../network/roomClient";
 import type { CoopRejection, CoopTurnResolvedMessage } from "../../shared/messages/protocol";
-import type { NodeId, TrainId } from "../../shared/types/board";
-import { isExitReservable, isFacility } from "../../shared/types/board";
+import type { LineColor, NodeId, TrainId } from "../../shared/types/board";
+import { isExitReservable, isFacility, listExitReservation } from "../../shared/types/board";
 import type { ClientGameView, CompanyId } from "../../shared/types/game";
 import type { TrainControl } from "../../shared/types/train";
 import { getExitCycle, getTrainCycle, getTrainOrder } from "./boardOrders";
@@ -221,13 +221,15 @@ export function useCoopBoardTurn(session: CoopRoomSession, company: CompanyId) {
   );
 
   const cycleExit = useCallback(
-    (nodeId: NodeId) => {
+    (nodeId: NodeId, line: LineColor) => {
       const view = getDisplayView(stateRef.current);
       const facility = view?.board.nodes[nodeId];
       if (!view || !facility || !isFacility(facility) || !isExitReservable(facility)) return;
-      const cycle = getExitCycle(view.board, facility);
-      const edgeId = cycle[(cycle.indexOf(facility.exitReservation) + 1) % cycle.length] ?? null;
-      dispatch({ type: "editExit", nodeId, edgeId, now: performance.now() });
+      // 指定した方向だけを切り替え、もう一方の方向の予約は保つ
+      const cycle = getExitCycle(view.board, facility, line);
+      const edgeId = cycle[(cycle.indexOf(facility.exitReservation[line]) + 1) % cycle.length] ?? null;
+      const reservation = { ...facility.exitReservation, [line]: edgeId };
+      dispatch({ type: "editExit", nodeId, edgeIds: listExitReservation(reservation), now: performance.now() });
     },
     [dispatch],
   );

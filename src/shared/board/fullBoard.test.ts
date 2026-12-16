@@ -166,7 +166,7 @@ describe("特殊拠点の入出庫元（04 2.2章・3〜4章）", () => {
       if (f.facilityKind === "cargoBase") expect(f.pendingFreightIds).toEqual([]);
       else {
         expect(f.storedTrainIds).toEqual([]);
-        expect(f.exitReservation).toBeNull();
+        expect(f.exitReservation).toEqual({ green: null, blue: null });
       }
     }
   });

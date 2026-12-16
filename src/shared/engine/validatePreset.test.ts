@@ -18,6 +18,12 @@ function errorsOf(mutate: (preset: Json) => void): string[] {
   return result.ok ? [] : result.errors;
 }
 
+/** 先頭の編成（A-L01）を駅構内の本線に進行状態で置く（初期配置は全編成が基地なので、ブロック配置の検証用に使う）。 */
+const placeOnBlock = (p: Json, index = 0, blockId = "A-FLI-G-MAIN"): void => {
+  p.initialSetup.trains[index].placement = { where: "block", blockId };
+  p.initialSetup.trains[index].control.motion = "go";
+};
+
 const hasError = (errors: string[], fragment: string): boolean => errors.some((e) => e.includes(fragment));
 
 describe("validatePreset: 正常系", () => {
@@ -36,8 +42,8 @@ describe("validatePreset: 正常系", () => {
     expect(trains.length + stock).toBe(getTotalVehicles());
     for (const company of ["A", "B"] as const) {
       const own = trains.filter((t) => t.owner === company);
-      expect(own.filter((t) => t.placement.where === "block")).toHaveLength(10);
-      expect(own.filter((t) => t.placement.where === "facility")).toHaveLength(8);
+      expect(own.filter((t) => t.placement.where === "block")).toHaveLength(0);
+      expect(own.filter((t) => t.placement.where === "facility" && t.placement.facilityId === `${company}-DEPOT`)).toHaveLength(18);
       expect(own).toHaveLength(VEHICLE_TOTALS.local[company]);
     }
   });
@@ -48,8 +54,8 @@ describe("validatePreset: 正常系", () => {
     const result = validatePreset(raw, board);
     expect(JSON.stringify(raw)).toBe(before);
     if (!result.ok) throw new Error("正常なはずのプリセットが拒否されました");
-    result.preset.initialSetup.trains[0]!.control.motion = "stop";
-    expect(raw.initialSetup.trains[0].control.motion).toBe("go");
+    result.preset.initialSetup.trains[0]!.control.motion = "go";
+    expect(raw.initialSetup.trains[0].control.motion).toBe("stop");
   });
 
   it("減点値・ドロー枚数・待機乗客を設定で変えられる", () => {
@@ -87,12 +93,69 @@ describe("validatePreset: 構造の異常", () => {
     expect(hasError(errorsOf((p) => (p.deck.normalDrawsPerTurn = -2)), "normalDrawsPerTurn")).toBe(true);
   });
 
-  it("未対応の設定（操作時間の変更・特殊列車の出現）を明示的に拒否する", () => {
+  it("未対応の設定（操作時間の変更・周期的な特殊列車の出現）を明示的に拒否する", () => {
     expect(hasError(errorsOf((p) => (p.operationTimeLimitSec = 30)), "operationTimeLimitSec")).toBe(true);
-    expect(
-      hasError(errorsOf((p) => p.freightSchedule.push({ timing: { type: "atTurn", turn: 3 }, originId: "A-CARGO", destinationId: "B-CARGO" })), "freightSchedule"),
-    ).toBe(true);
-    expect(hasError(errorsOf((p) => p.royalSchedule.push({ timing: { type: "atTurn", turn: 3 }, spawnBlockId: "A-FLI-G-MAIN" })), "royalSchedule")).toBe(true);
+    expect(hasError(errorsOf((p) => (p.freightSchedule[0].timing = { type: "every", interval: 5 })), "atTurn")).toBe(true);
+    expect(hasError(errorsOf((p) => (p.royalSchedule[0].timing = { type: "every", interval: 5 })), "atTurn")).toBe(true);
+  });
+});
+
+describe("validatePreset: 特殊列車の出現スケジュール", () => {
+  it("通常プリセットは貨物列車を第5・第15ターン、王宮列車を第10ターンに発車する日程を持つ", () => {
+    const result = validatePreset(loadNormal(), board);
+    if (!result.ok) throw new Error(result.errors.join("\n"));
+    const { freightSchedule, royalSchedule } = result.preset;
+    expect(freightSchedule.map((s) => s.timing)).toEqual([
+      { type: "atTurn", turn: 5 },
+      { type: "atTurn", turn: 15 },
+    ]);
+    expect(royalSchedule.map((s) => s.timing)).toEqual([
+      { type: "atTurn", turn: 10 },
+      { type: "atTurn", turn: 10 },
+    ]);
+    // 編成数の合計は未登場ストック（貨物4・王宮2）と一致する
+    expect(freightSchedule.reduce((sum, s) => sum + s.count, 0)).toBe(4);
+    expect(royalSchedule).toHaveLength(2);
+  });
+
+  it("スケジュールなし（空）も受理する", () => {
+    expect(errorsOf((p) => ((p.freightSchedule = []), (p.royalSchedule = [])))).toEqual([]);
+  });
+
+  it("範囲外・整数でないターンを拒否する（第1ターンは前のターンがないため指定できない）", () => {
+    for (const turn of [1, 0, -3, 26, 5.5, "5", null]) {
+      expect(hasError(errorsOf((p) => (p.freightSchedule[0].timing.turn = turn)), "freightSchedule[0].timing.turn"), `freight ${turn}`).toBe(true);
+      expect(hasError(errorsOf((p) => (p.royalSchedule[0].timing.turn = turn)), "royalSchedule[0].timing.turn"), `royal ${turn}`).toBe(true);
+    }
+    // 最終ターンまでの範囲内なら受理する
+    expect(errorsOf((p) => (p.freightSchedule[0].timing.turn = 2))).toEqual([]);
+    expect(errorsOf((p) => (p.freightSchedule[0].timing.turn = 25))).toEqual([]);
+  });
+
+  it("存在しない参照先・種別の違う参照先を拒否する", () => {
+    // 貨物列車：積み込み基地のみ
+    expect(hasError(errorsOf((p) => (p.freightSchedule[0].originId = "A-DEPOT")), "freightSchedule[0].originId")).toBe(true);
+    expect(hasError(errorsOf((p) => (p.freightSchedule[0].destinationId = "NO-NODE")), "freightSchedule[0].destinationId")).toBe(true);
+    expect(hasError(errorsOf((p) => (p.freightSchedule[0].destinationId = p.freightSchedule[0].originId)), "別の積み込み基地")).toBe(true);
+    // 王宮列車：出現はブロック、目的地は車両基地
+    expect(hasError(errorsOf((p) => (p.royalSchedule[0].spawnBlockId = "A-DEPOT")), "royalSchedule[0].spawnBlockId")).toBe(true);
+    expect(hasError(errorsOf((p) => (p.royalSchedule[0].spawnBlockId = "NO-BLOCK")), "royalSchedule[0].spawnBlockId")).toBe(true);
+    expect(hasError(errorsOf((p) => (p.royalSchedule[0].destinationId = "A-CARGO")), "royalSchedule[0].destinationId")).toBe(true);
+    expect(hasError(errorsOf((p) => (p.royalSchedule[0].destinationId = "A-GARAGE")), "royalSchedule[0].destinationId")).toBe(true);
+  });
+
+  it("不正な編成数と、未登場ストックを超える編成数を拒否する", () => {
+    for (const count of [0, -1, 1.5, "2", undefined]) {
+      expect(hasError(errorsOf((p) => (p.freightSchedule[0].count = count)), "freightSchedule[0].count"), `count ${count}`).toBe(true);
+    }
+    expect(hasError(errorsOf((p) => (p.freightSchedule[0].count = 3)), "未登場ストック")).toBe(true);
+    expect(hasError(errorsOf((p) => p.royalSchedule.push({ ...p.royalSchedule[0] })), "未登場ストック")).toBe(true);
+  });
+
+  it("配列でない・オブジェクトでない予定を拒否する", () => {
+    expect(hasError(errorsOf((p) => (p.freightSchedule = {})), "freightSchedule")).toBe(true);
+    expect(hasError(errorsOf((p) => delete p.royalSchedule), "royalSchedule")).toBe(true);
+    expect(hasError(errorsOf((p) => (p.freightSchedule[0] = "x")), "freightSchedule[0]")).toBe(true);
   });
 });
 
@@ -112,17 +175,20 @@ describe("validatePreset: 初期配置の異常", () => {
   });
 
   it("存在しないブロック・拠点を拒否する", () => {
-    expect(hasError(errorsOf((p) => (p.initialSetup.trains[0].placement.blockId = "NO-BLOCK")), "存在しないブロック")).toBe(true);
+    expect(hasError(errorsOf((p) => placeOnBlock(p, 0, "NO-BLOCK")), "存在しないブロック")).toBe(true);
     expect(hasError(errorsOf((p) => (p.initialSetup.trains[10].placement.facilityId = "NO-FACILITY")), "存在しない拠点")).toBe(true);
   });
 
   it("同じブロックの重複占有を拒否する", () => {
-    const errors = errorsOf((p) => (p.initialSetup.trains[1].placement.blockId = p.initialSetup.trains[0].placement.blockId));
+    const errors = errorsOf((p) => {
+      placeOnBlock(p, 0);
+      placeOnBlock(p, 1);
+    });
     expect(hasError(errors, "重複して占有")).toBe(true);
   });
 
   it("会社と配置先の不一致を拒否する", () => {
-    expect(hasError(errorsOf((p) => (p.initialSetup.trains[0].placement.blockId = "B-LAR-G-MAIN")), "配置できません")).toBe(true);
+    expect(hasError(errorsOf((p) => placeOnBlock(p, 0, "B-LAR-G-MAIN")), "配置できません")).toBe(true);
     expect(hasError(errorsOf((p) => (p.initialSetup.trains[10].placement.facilityId = "B-DEPOT")), "配置できません")).toBe(true);
   });
 

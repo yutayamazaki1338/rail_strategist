@@ -34,7 +34,7 @@ import type {
   StationTrack,
   TerminalGarageNode,
 } from "../types/board";
-import { TERMINAL_GARAGE_CAPACITY } from "../types/board";
+import { TERMINAL_GARAGE_CAPACITY, createEmptyExitReservation } from "../types/board";
 import { createEmptyPassengerCounts } from "../types/passenger";
 
 // ---------------------------------------------------------------------------
@@ -382,7 +382,7 @@ export function createFullBoard(): Board {
     const common = { id, kind: "facility" as const, company, entriesThisTurn: 0, exitsThisTurn: 0, position };
     const node: DepotNode | CargoBaseNode =
       facility.kind === "depot"
-        ? { ...common, facilityKind: "depot", name: `${company}社車両基地`, storedTrainIds: [], exitReservation: null }
+        ? { ...common, facilityKind: "depot", name: `${company}社車両基地`, storedTrainIds: [], exitReservation: createEmptyExitReservation() }
         : {
             ...common,
             facilityKind: "cargoBase",
@@ -421,7 +421,7 @@ export function createFullBoard(): Board {
       entriesThisTurn: 0,
       exitsThisTurn: 0,
       storedTrainIds: [],
-      exitReservation: null,
+      exitReservation: createEmptyExitReservation(),
       capacity: TERMINAL_GARAGE_CAPACITY,
       position: pos(x, ROW.garage),
     };

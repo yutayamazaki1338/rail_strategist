@@ -13,6 +13,8 @@ import type {
   CoopTurnResolvedMessage,
   TurnActions,
 } from "../../shared/messages/protocol";
+import { getExitOptions } from "../../shared/engine/resolveSampleTurn";
+import type { DepotNode } from "../../shared/types/board";
 import type { CompanyId } from "../../shared/types/game";
 import { COMPANY_IDS, TOTAL_TURNS } from "../../shared/types/game";
 import type { CoopClientAction, CoopClientState } from "./coopClientState";
@@ -166,13 +168,42 @@ describe("操作の下書き", () => {
   it("自社が操作できる列車・拠点以外は編集できない", () => {
     const { state } = operating();
     expect(run(state, { type: "editTrain", trainId: COOP_TRAIN_IDS.bRunning, control: STOP, now: 100 })).toBe(state);
-    expect(run(state, { type: "editExit", nodeId: COOP_NODE_IDS.bDepot, edgeId: null, now: 100 })).toBe(state);
+    expect(run(state, { type: "editExit", nodeId: COOP_NODE_IDS.bDepot, edgeIds: [], now: 100 })).toBe(state);
   });
 
   it("出庫予約も下書きに入る", () => {
     const { state } = operating();
-    const edited = run(state, { type: "editExit", nodeId: COOP_NODE_IDS.aDepot, edgeId: "E-OUT-X", now: 100 });
-    expect(edited.draft!.exitReservations[COOP_NODE_IDS.aDepot]).toBe("E-OUT-X");
+    const edited = run(state, { type: "editExit", nodeId: COOP_NODE_IDS.aDepot, edgeIds: ["E-OUT-X", "E-OUT-Y"], now: 100 });
+    expect(edited.draft!.exitReservations[COOP_NODE_IDS.aDepot]).toEqual(["E-OUT-X", "E-OUT-Y"]);
+  });
+
+  it("車両基地の緑線・青線の予約が下書きと表示に両方保たれ、片方向だけ解除できる", () => {
+    const { state } = operating();
+    const depot = getDisplayView(state)!.board.nodes[COOP_NODE_IDS.aDepot] as DepotNode;
+    const [green, blue] = (["green", "blue"] as const).map((line) => getExitOptions(getDisplayView(state)!.board, depot).find((e) => e.line === line)!.id);
+    const both = run(state, { type: "editExit", nodeId: COOP_NODE_IDS.aDepot, edgeIds: [green!, blue!], now: 100 });
+    const shown = getDisplayView(both)!.board.nodes[COOP_NODE_IDS.aDepot] as DepotNode;
+    expect(shown.exitReservation).toEqual({ green, blue });
+    expect(prepareCommit(both, 100)!.exitReservations[COOP_NODE_IDS.aDepot]).toEqual([green, blue]);
+
+    // 青線だけ解除すると、緑線の予約は残る。確定状態は変わらない
+    const greenOnly = run(both, { type: "editExit", nodeId: COOP_NODE_IDS.aDepot, edgeIds: [green!], now: 100 });
+    const left = getDisplayView(greenOnly)!.board.nodes[COOP_NODE_IDS.aDepot] as DepotNode;
+    expect(left.exitReservation).toEqual({ green, blue: null });
+    expect((both.confirmed!.board.nodes[COOP_NODE_IDS.aDepot] as DepotNode).exitReservation).toEqual({ green: null, blue: null });
+  });
+
+  it("Ready 待ち・操作確定後は、出庫予約を変更できない", () => {
+    const session = newSession();
+    const ready = run(createCoopClientState("A"), received(stateMsg(session, "A")));
+    expect(canEdit(ready, 100)).toBe(false);
+    expect(run(ready, { type: "editExit", nodeId: COOP_NODE_IDS.aDepot, edgeIds: ["E-OUT-X"], now: 100 })).toBe(ready);
+
+    const { state } = operating();
+    const sent = run(state, { type: "commitSent", now: 100 });
+    expect(run(sent, { type: "editExit", nodeId: COOP_NODE_IDS.aDepot, edgeIds: ["E-OUT-X"], now: 100 })).toBe(sent);
+    const accepted = run(sent, { type: "commitAccepted", accepted: { turn: 1, revision: 9 } });
+    expect(run(accepted, { type: "editExit", nodeId: COOP_NODE_IDS.aDepot, edgeIds: [], now: 100 })).toBe(accepted);
   });
 
   it("操作フェーズの外では編集できない", () => {

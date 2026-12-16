@@ -37,6 +37,7 @@ import type {
   StationTrack,
   TrainId,
 } from "../types/board";
+import { createEmptyExitReservation } from "../types/board";
 import type { GameState, UnixTimeMs } from "../types/game";
 import {
   OPERATION_TIME_LIMIT_SEC,
@@ -258,7 +259,7 @@ export function createSampleBoard(): Board {
     entriesThisTurn: 0,
     exitsThisTurn: 0,
     storedTrainIds: [TRAIN_IDS.inDepot],
-    exitReservation: null,
+    exitReservation: createEmptyExitReservation(),
     position: pos(COL.fw2 + 0.5, ROW.facility),
   };
 

@@ -20,6 +20,7 @@ import {
   createEmptyPassengerCounts,
   filterSpecsByCompany,
 } from "../types/passenger";
+import { computeSpawnCountdowns } from "./specialTrains";
 import { shuffleInitialDecks } from "./startGame";
 
 export interface CreatePresetGameStateOptions {
@@ -79,6 +80,8 @@ export function createPresetGameState(
     facility.storedTrainIds.push(train.id);
   }
 
+  const specialSchedule = structuredClone({ freight: preset.freightSchedule, royal: preset.royalSchedule });
+
   const initial: GameState = {
     gameId,
     status: mode === "solo" ? "playing" : "matching",
@@ -98,11 +101,10 @@ export function createPresetGameState(
     rngState: 0,
     requests: { A: createEmptyRequestState(), B: createEmptyRequestState() },
     score: createEmptyScoreState(),
-    countdowns: [
-      { kind: "freight", nextTurn: null },
-      { kind: "royal", nextTurn: null },
-    ],
+    // 運行画面の次回の発車予定。以降は発車処理（resolveSampleTurn）が解決のたびに更新する
+    countdowns: computeSpawnCountdowns(specialSchedule, 1),
     vehicleStock: initialSetup.vehicleStock ? { ...initialSetup.vehicleStock } : undefined,
+    specialSchedule,
     turnLogs: [],
     startedAt: now,
     endedAt: null,

@@ -59,16 +59,29 @@ function getPositionCompany(board: Board, train: Train): CompanyId | null {
   return (nodeId ? board.nodes[nodeId]?.company : undefined) ?? null;
 }
 
-/** 閲覧会社に公開する列車。公開エッジにない移動先の選択は null にする。 */
+/** 閲覧会社に公開しない拠点を指す貨物列車の発生元・目的地の表示値（相手会社の拠点IDは配信しない）。 */
+export const HIDDEN_NODE_ID = "";
+
+/**
+ * 閲覧会社に公開する列車。公開エッジにない移動先の選択は null にする。
+ * 相手会社の拠点を指す情報は配信しない：王宮列車の目的地（システムが決める）は含めず、
+ * 貨物列車の発生元・目的地が閲覧会社に公開されていない拠点なら HIDDEN_NODE_ID にする。
+ */
 function buildClientTrains(state: GameState, clientBoard: Board, viewer: CompanyId): Record<TrainId, Train> {
   const trains: Record<TrainId, Train> = {};
   for (const train of Object.values(state.trains)) {
     if (getPositionCompany(state.board, train) !== viewer) continue;
     const selected: EdgeId | null = train.control.selectedEdgeId;
-    trains[train.id] = structuredClone({
+    const copy: Train = structuredClone({
       ...train,
       control: { ...train.control, selectedEdgeId: selected && selected in clientBoard.edges ? selected : null },
     });
+    if (copy.kind === "royal") delete copy.destinationId;
+    if (copy.kind === "freight") {
+      if (!(copy.originId in clientBoard.nodes)) copy.originId = HIDDEN_NODE_ID;
+      if (!(copy.destinationId in clientBoard.nodes)) copy.destinationId = HIDDEN_NODE_ID;
+    }
+    trains[train.id] = copy;
   }
   return trains;
 }

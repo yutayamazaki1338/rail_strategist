@@ -3,8 +3,8 @@
  * 描画には依存しない。移動の候補は有向エッジ（resolveSampleTurn.ts の関数）だけで判定する。
  */
 
-import type { Board, EdgeId, FacilityNode, NodeId, TrainId } from "../../shared/types/board";
-import { getNextExitTrainId, isBlock, isExitReservable, isFacility } from "../../shared/types/board";
+import type { Board, EdgeId, FacilityNode, LineColor, NodeId, TrainId } from "../../shared/types/board";
+import { LINE_COLORS, getNextExitTrainId, isBlock, isExitReservable, isFacility } from "../../shared/types/board";
 import type { Train } from "../../shared/types/train";
 import {
   getDefaultEdge,
@@ -12,7 +12,7 @@ import {
   getIntendedEdge,
   getMoveOptions,
   getNodeDisplayName,
-  getReservedExitEdge,
+  getReservedExitEdges,
 } from "../../shared/engine/resolveSampleTurn";
 import type { BoardTrainsView } from "./boardView";
 
@@ -45,9 +45,15 @@ export function describeOrder(board: Board, order: TrainOrder): string {
   return edge ? `${EDGE_VERB[edge.kind]}（${getNodeDisplayName(board, edge.to)}）` : "—";
 }
 
-/** 出庫ボタンで巡回する予約の並び：予約なし → 出庫先1 → 出庫先2 → 予約なし。 */
-export function getExitCycle(board: Board, facility: FacilityNode): (EdgeId | null)[] {
-  return [null, ...getExitOptions(board, facility).map((e) => e.id)];
+/** 拠点から出庫できる方向（出庫先ブロックの路線）。車両基地は緑線・青線、終点車庫は片方だけ。 */
+export function getExitLines(board: Board, facility: FacilityNode): LineColor[] {
+  const options = getExitOptions(board, facility);
+  return LINE_COLORS.filter((line) => options.some((e) => e.line === line));
+}
+
+/** 方向ごとの出庫ボタンで巡回する予約の並び：予約なし → その方向の出庫先1 → 出庫先2 → 予約なし。 */
+export function getExitCycle(board: Board, facility: FacilityNode, line: LineColor): (EdgeId | null)[] {
+  return [null, ...getExitOptions(board, facility).filter((e) => e.line === line).map((e) => e.id)];
 }
 
 // ---------------------------------------------------------------------------
@@ -89,10 +95,11 @@ export function computeWarnings(state: BoardTrainsView): RouteWarning[] {
   }
   for (const node of Object.values(board.nodes)) {
     if (!isFacility(node) || !isExitReservable(node)) continue;
-    const edge = getReservedExitEdge(board, node);
-    if (!edge || !getNextExitTrainId(node)) continue;
-    const other = blocker(edge.to, null);
-    if (other) warnings.push({ edgeId: edge.id, text: `${node.name}の出庫先を、停止中の ${other.id} がふさいでいます。` });
+    if (!getNextExitTrainId(node)) continue;
+    for (const edge of getReservedExitEdges(board, node)) {
+      const other = blocker(edge.to, null);
+      if (other) warnings.push({ edgeId: edge.id, text: `${node.name}の出庫先を、停止中の ${other.id} がふさいでいます。` });
+    }
   }
   return warnings;
 }

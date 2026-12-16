@@ -5,7 +5,10 @@ import { Client } from "@colyseus/sdk";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { joinSoloRoom } from "../../client/network/roomClient";
 import { createPresetGameState } from "../../shared/engine/createPresetGameState";
-import { resolveSampleTurn } from "../../shared/engine/resolveSampleTurn";
+import { createFullBoard } from "../../shared/board/fullBoard";
+import { getExitOptions, resolveSampleTurn } from "../../shared/engine/resolveSampleTurn";
+import type { DepotNode, FacilityNode } from "../../shared/types/board";
+import { buildExitReservation } from "../../shared/types/board";
 import { collectTurnActions } from "../../shared/engine/turnActions";
 import type {
   CommitTurnRejection,
@@ -29,15 +32,19 @@ let url = "";
 
 const PRESET = loadPreset();
 
-/** 初期配置で、ブロックに置かれている編成のID。 */
-function trainAt(blockId: string): string {
-  const train = PRESET.initialSetup.trains.find((t) => t.placement.where === "block" && t.placement.blockId === blockId);
-  if (!train) throw new Error(`初期配置にブロック ${blockId} の編成がありません`);
-  return train.id;
-}
+/** 検証に使うA社の車両基地と、その出庫先（フリントン・ベイ側の先頭の出庫エッジ）。 */
+const DEPOT_ID = "A-DEPOT";
+const EXIT_EDGE_ID = (() => {
+  const board = createFullBoard();
+  return getExitOptions(board, board.nodes[DEPOT_ID] as FacilityNode)[0]!.id;
+})();
 
-/** 検証に使うA社の編成（フリントン・ベイ 緑線本線と青線本線）。 */
-const TRAIN_IDS = { atStation: trainAt("A-FLI-G-MAIN"), other: trainAt("A-FLI-B-MAIN") } as const;
+/** A社の車両基地の出庫予約を1件設定した下書き。 */
+function withExitReservation(state: GameState, edgeId: string | null): GameState {
+  const draft = structuredClone(state);
+  (draft.board.nodes[DEPOT_ID] as DepotNode).exitReservation = buildExitReservation(draft.board, edgeId ? [edgeId] : []);
+  return draft;
+}
 
 beforeAll(async () => {
   await gameServer.listen(0);
@@ -91,8 +98,9 @@ describe("GameRoom（ソロ入室）", () => {
     expect(state).toMatchObject({ mode: "solo", status: "playing", difficulty: "normal" });
     expect(state.participants.B.kind).toBe("bot");
 
-    // 駅構内の20編成と車両基地の16編成、未登場ストック（王宮2・貨物4）
+    // 各社の車両基地の18編成（駅構内・線路上は空）、未登場ストック（王宮2・貨物4）
     expect(Object.keys(state.trains)).toHaveLength(36);
+    expect(Object.values(state.trains).every((t) => t.placement.where === "facility")).toBe(true);
     expect(state.vehicleStock).toEqual({ royal: 2, freight: 4 });
     // 山札はシャッフルされているが、カードの内訳は設定のカード表どおり（各社31枚）
     const ids = (cards: { id: string }[]) => cards.map((c) => c.id).sort();
@@ -112,11 +120,13 @@ describe("GameRoom（ソロ入室）", () => {
 
   it("接続ラッパーの commitTurn で、下書きの操作が解決されて次のターンが返る", async () => {
     const session = await joinSoloRoom(url);
-    const draft = structuredClone(session.initialState);
-    draft.trains[TRAIN_IDS.atStation]!.control = { motion: "stop", selectedEdgeId: null };
+    const draft = withExitReservation(session.initialState, EXIT_EDGE_ID);
 
     const result = await session.commitTurn(draft);
     expect(result.state.turnState.turn).toBe(2);
+    // 第1ターンの出庫予約が解決され、A社の編成が1つ盤面に出る
+    const onBoard = Object.values(result.state.trains).filter((t) => t.owner === "A" && t.placement.where === "block");
+    expect(onBoard).toHaveLength(1);
     // 送ったのと同じ下書き（ターン1）をもう一度送ると、画面に出せるメッセージで拒否される
     await expect(session.commitTurn(draft)).rejects.toThrow("操作が受け付けられませんでした");
 
@@ -165,9 +175,8 @@ describe("GameRoom（操作確定と1ターン解決）", () => {
   it("操作を送ると、サーバーが解決した盤面と次のターン番号が返る", async () => {
     const { room, fetchState, commit, initial } = await openRoom();
 
-    // 列車を停止に切り替えた下書きから、操作を取り出して送る
-    const draft = structuredClone(initial);
-    draft.trains[TRAIN_IDS.atStation]!.control = { motion: "stop", selectedEdgeId: null };
+    // 車両基地の出庫を予約した下書きから、操作を取り出して送る
+    const draft = withExitReservation(initial, EXIT_EDGE_ID);
     const actions = collectTurnActions(draft, "A");
     const result = await commit(actions);
 
@@ -205,7 +214,7 @@ describe("GameRoom（操作確定と1ターン解決）", () => {
   it("移動候補にないエッジを送ると拒否され、確定状態は変わらない", async () => {
     const { room, fetchState, commit, initial } = await openRoom();
     const actions = collectTurnActions(initial, "A");
-    actions.trains[TRAIN_IDS.other] = { motion: "go", selectedEdgeId: "NO-SUCH-EDGE" };
+    actions.exitReservations[DEPOT_ID] = ["NO-SUCH-EDGE"];
 
     const reason = await rejectionOf(commit(actions));
     expect(reason.message).toContain("NO-SUCH-EDGE");
@@ -222,12 +231,18 @@ describe("GameRoom（操作確定と1ターン解決）", () => {
       const result = await commit(collectTurnActions(state, "A"));
       expect(result.log.turn).toBe(turn);
       state = result.state;
+      // 指定ターンの前後で発車数が変わる（第4→5：貨物2編成、第9→10：王宮2編成、第14→15：貨物がさらに2編成）
+      const count = (kind: string) => Object.values(state.trains).filter((t) => t.kind === kind).length;
+      const expected = { 4: [0, 0], 5: [2, 0], 9: [2, 0], 10: [2, 2], 14: [2, 2], 15: [4, 2] }[state.turnState.turn];
+      if (expected) expect([count("freight"), count("royal")], `第${state.turnState.turn}ターン`).toEqual(expected);
     }
     expect(state.status).toBe("finished");
     expect(state.turnState.timer.phase).toBe("finished");
     expect(state.turnLogs).toHaveLength(TOTAL_TURNS);
     expect(state.score.teamTotal).toBe(state.score.byCompany.A.total + state.score.byCompany.B.total);
-    expect(state.vehicleStock).toEqual({ royal: 2, freight: 4 });
+    // 特殊列車がすべて発車し、全42編成になっている
+    expect(state.vehicleStock).toEqual({ royal: 0, freight: 0 });
+    expect(Object.keys(state.trains)).toHaveLength(42);
     await room.leave();
   });
 });

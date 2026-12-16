@@ -138,10 +138,13 @@ describe("操作の受付判定", () => {
       他社の列車: stopOf(1, B_TRAIN),
       存在しない列車: stopOf(1, "Z-T9"),
       行けない移動先: { turn: 1, trains: { [A_TRAIN]: { motion: "go", selectedEdgeId: "E-NONE" } }, exitReservations: {} },
-      他社の拠点の出庫予約: { turn: 1, trains: {}, exitReservations: { [COOP_NODE_IDS.bDepot]: null } },
+      他社の拠点の出庫予約: { turn: 1, trains: {}, exitReservations: { [COOP_NODE_IDS.bDepot]: [] } },
       motion不正: { turn: 1, trains: { [A_TRAIN]: { motion: "fly", selectedEdgeId: edge.id } }, exitReservations: {} },
       selectedEdgeId不正: { turn: 1, trains: { [A_TRAIN]: { motion: "go", selectedEdgeId: 5 } }, exitReservations: {} },
       予約値不正: { turn: 1, trains: {}, exitReservations: { [COOP_NODE_IDS.aDepot]: 5 } },
+      予約が文字列: { turn: 1, trains: {}, exitReservations: { [COOP_NODE_IDS.aDepot]: "E-OUT-X" } },
+      予約の要素が数値: { turn: 1, trains: {}, exitReservations: { [COOP_NODE_IDS.aDepot]: [5] } },
+      存在しない出庫先の重複予約: { turn: 1, trains: {}, exitReservations: { [COOP_NODE_IDS.aDepot]: ["E-NONE", "E-NONE"] } },
       trains欠落: { turn: 1, exitReservations: {} },
       trainsが配列: { turn: 1, trains: [], exitReservations: {} },
       null: null,
@@ -501,7 +504,9 @@ describe("プリセット設定の反映", () => {
     session.start(T0);
     for (let i = 0; i < TOTAL_TURNS; i++) playTurn(session, T0 + i * 1000);
     expect(session.state.status).toBe("finished");
-    expect(session.state.vehicleStock).toEqual({ royal: 2, freight: 4 });
-    expect(Object.keys(session.state.trains)).toHaveLength(36);
+    // 貨物列車4編成・王宮列車2編成がすべて発車し、全42編成が盤面・拠点に出ている（予定は残らない）
+    expect(session.state.vehicleStock).toEqual({ royal: 0, freight: 0 });
+    expect(Object.keys(session.state.trains)).toHaveLength(42);
+    expect(session.state.specialSchedule).toEqual({ freight: [], royal: [] });
   });
 });

@@ -269,6 +269,98 @@ rail_strategist/
 
 合計：**23時間（目安：8時間作業で約2.9日、確認待ち・バランス調整時間を除く）**。工数は仮見積もりであり、実装やテストの状況により見直す。工程1〜3は設計書整備、工程4以降は未実施。既存の正式盤面生成・フィクスチャ、通信仕様は原則再利用する。特殊列車の未確定出現ルールや初期設定編集UIは対象外。
 
+## 運行開始・入出庫・特別列車で変更するファイル
+
+[17 運行開始・入出庫・特別列車の設計](17_train_dispatch_design.md) の実装工程。対象ブランチは `dev-train-dispatch-rules`。
+
+### ファイル単位の工程表
+
+**全77工程、対象は47ファイル。** 1工程で編集または新規作成するファイルは1つ。機能区分は関連する工程をまとめるための目印で、同じファイルを別の工程で変更する場合は、それぞれを1工程と数える。
+
+既存の実装差分をファイル単位に整理した。今後この表に作業を追加するときも、対象ファイル、変更内容、実装順を1ファイルずつ記載する。操作確認やコマンド実行だけの作業は、ファイルを変更する工程数に含めない。
+
+| 工程 | 機能区分 | 対象ファイル | 変更内容 |
+| --- | --- | --- | --- |
+| 1 | 設計 | `docs/03_file_structure.md` | 対象ファイルと実装順を整理する。 |
+| 2 | 設計 | `docs/17_train_dispatch_design.md` | 既存の運行ルールと今回の実装仕様を整理する。 |
+| 3 | 設計 | `docs/README.md` | 設計書一覧に今回の設計を追加する。 |
+| 4 | 1 初期配置 | `config/presets/normal.json` | 各社18編成を自社の車両基地に格納する。 |
+| 5 | 1 初期配置 | `src/server/rooms/CoopGameRoom.test.ts` | 初期配置に対応する既存のテストデータと期待値を更新する。 |
+| 6 | 1 初期配置 | `src/server/rooms/GameRoom.test.ts` | 初期配置に対応する既存のテストデータと期待値を更新する。 |
+| 7 | 1 初期配置 | `src/shared/engine/createPresetGameState.test.ts` | 初期配置に対応する既存のテストデータと期待値を更新する。 |
+| 8 | 1 初期配置 | `src/shared/engine/validatePreset.test.ts` | 初期配置に対応する既存のテストデータと期待値を更新する。 |
+| 9 | 2 入庫制限 | `src/server/engine/applyTurnActions.test.ts` | 入庫制限に対応する既存のテストデータと期待値を更新する。 |
+| 10 | 2 入庫制限 | `src/shared/engine/resolveSampleTurn.test.ts` | 入庫制限に対応する既存のテストデータと期待値を更新する。 |
+| 11 | 2 入庫制限 | `src/shared/engine/resolveSampleTurn.ts` | 他社所有編成の車両基地への入庫を禁止。 |
+| 12 | 3a 予約の型・送受信 | `src/client/components/BoardNodes.tsx` | 上下線の予約形式に合わせて既存の処理を更新する。 |
+| 13 | 3a 予約の型・送受信 | `src/client/components/BoardRouteArrows.tsx` | 上下線の予約状態に合わせて出庫矢印を描画する。 |
+| 14 | 3a 予約の型・送受信 | `src/client/components/boardOrders.test.ts` | 予約の型・送受信に対応する既存のテストデータと期待値を更新する。 |
+| 15 | 3a 予約の型・送受信 | `src/client/components/boardOrders.ts` | 上下線の予約形式に合わせて既存の処理を更新する。 |
+| 16 | 3a 予約の型・送受信 | `src/client/components/coopClientState.test.ts` | 予約の型・送受信に対応する既存のテストデータと期待値を更新する。 |
+| 17 | 3a 予約の型・送受信 | `src/client/components/coopClientState.ts` | 協力プレイの下書きに上下線の予約を保持する。 |
+| 18 | 3a 予約の型・送受信 | `src/client/components/useBoardTurn.ts` | 上下線の予約形式に合わせて既存の処理を更新する。 |
+| 19 | 3a 予約の型・送受信 | `src/client/components/useCoopBoardTurn.ts` | 上下線の予約形式に合わせて既存の処理を更新する。 |
+| 20 | 3a 予約の型・送受信 | `src/server/engine/applyTurnActions.test.ts` | 予約の型・送受信に対応する既存のテストデータと期待値を更新する。 |
+| 21 | 3a 予約の型・送受信 | `src/server/engine/applyTurnActions.ts` | 拠点と出庫先を検証して予約を適用する。 |
+| 22 | 3a 予約の型・送受信 | `src/server/engine/coopSession.test.ts` | 予約の型・送受信に対応する既存のテストデータと期待値を更新する。 |
+| 23 | 3a 予約の型・送受信 | `src/server/engine/coopSession.ts` | 協力セッションの予約データ検証を更新する。 |
+| 24 | 3a 予約の型・送受信 | `src/server/rooms/CoopGameRoom.test.ts` | 予約の型・送受信に対応する既存のテストデータと期待値を更新する。 |
+| 25 | 3a 予約の型・送受信 | `src/server/rooms/GameRoom.test.ts` | 予約の型・送受信に対応する既存のテストデータと期待値を更新する。 |
+| 26 | 3a 予約の型・送受信 | `src/shared/board/fullBoard.test.ts` | 予約の型・送受信に対応する既存のテストデータと期待値を更新する。 |
+| 27 | 3a 予約の型・送受信 | `src/shared/board/fullBoard.ts` | 上下線の予約形式に合わせて既存の処理を更新する。 |
+| 28 | 3a 予約の型・送受信 | `src/shared/engine/createPresetGameState.test.ts` | 予約の型・送受信に対応する既存のテストデータと期待値を更新する。 |
+| 29 | 3a 予約の型・送受信 | `src/shared/engine/resolveSampleTurn.test.ts` | 予約の型・送受信に対応する既存のテストデータと期待値を更新する。 |
+| 30 | 3a 予約の型・送受信 | `src/shared/engine/resolveSampleTurn.ts` | 上下線の予約形式に合わせて既存の処理を更新する。 |
+| 31 | 3a 予約の型・送受信 | `src/shared/engine/turnActions.ts` | 上下線の出庫予約を操作データに取り込む。 |
+| 32 | 3a 予約の型・送受信 | `src/shared/fixtures/coopGameState.test.ts` | 予約の型・送受信に対応する既存のテストデータと期待値を更新する。 |
+| 33 | 3a 予約の型・送受信 | `src/shared/fixtures/sampleBoardState.ts` | 上下線の予約形式に合わせて既存の処理を更新する。 |
+| 34 | 3a 予約の型・送受信 | `src/shared/messages/protocol.ts` | 上下線の出庫予約の通信形式を定義する。 |
+| 35 | 3a 予約の型・送受信 | `src/shared/types/board.ts` | 上下線の出庫予約を保持する型を定義する。 |
+| 36 | 3b 出庫のターン解決 | `src/shared/types/board.ts` | 拠点別の出庫上限を追加し車両基地を1ターン2編成にする。 |
+| 37 | 3b 出庫のターン解決 | `src/shared/engine/resolveSampleTurn.ts` | 上下線の出庫を方向ごとに解決する。 |
+| 38 | 設計補足 | `docs/03_file_structure.md` | 対象ファイルと実装順を整理する。 |
+| 39 | 設計補足 | `docs/17_train_dispatch_design.md` | 既存の運行ルールと今回の実装仕様を整理する。 |
+| 40 | 3b 出庫のターン解決 | `src/shared/engine/resolveSampleTurn.test.ts` | 上下線の同時出庫・閉塞・在庫1編成での出庫をテストする。 |
+| 41 | 3b 出庫のターン解決 | `src/server/engine/applyTurnActions.test.ts` | 予約の適用からターン解決まで両方向の出庫を通して検証する。 |
+| 42 | 3c 出庫の画面操作 | `src/client/components/boardOrders.ts` | 出庫予約の巡回を方向ごとにし出庫できる方向の一覧を追加する。 |
+| 43 | 3c 出庫の画面操作 | `src/client/components/BoardNodes.tsx` | 車両基地に緑線・青線の出庫ボタンを並べ方向ごとに予約を切り替える。 |
+| 44 | 3c 出庫の画面操作 | `src/client/components/BoardCanvas.tsx` | 出庫ボタンの操作に方向を渡す。 |
+| 45 | 3c 出庫の画面操作 | `src/client/components/useBoardTurn.ts` | ソロの出庫予約を方向ごとに切り替えて他方向を保つ。 |
+| 46 | 3c 出庫の画面操作 | `src/client/components/useCoopBoardTurn.ts` | 協力プレイの出庫予約を方向ごとに切り替えて下書きに保つ。 |
+| 47 | 3c 出庫の画面操作 | `src/client/components/BoardCanvas.css` | 上下線の出庫ボタンを枠線の色で見分けられるようにする。 |
+| 48 | 3c 出庫の画面操作 | `src/client/components/boardOrders.test.ts` | 方向ごとの出庫予約の巡回と片方向だけの解除をテストする。 |
+| 49 | 3c 出庫の画面操作 | `src/client/components/coopClientState.test.ts` | 協力プレイの両方向の予約保持と操作不可フェーズをテストする。 |
+| 50 | 4a 発車設定・初期状態 | `src/shared/types/game.ts` | 貨物の編成数・王宮の目的地と未発車の特殊列車予定を型に追加する。 |
+| 51 | 4a 発車設定・初期状態 | `src/shared/types/train.ts` | 王宮列車に向かう車両基地を持たせる。 |
+| 52 | 4a 発車設定・初期状態 | `src/shared/engine/validatePreset.ts` | 特殊列車の発車日程と参照先・編成数をプリセット検証で確かめる。 |
+| 53 | 4a 発車設定・初期状態 | `src/shared/engine/createPresetGameState.ts` | 特殊列車の発車予定を初期状態へ渡す。 |
+| 54 | 4a 発車設定・初期状態 | `config/presets/normal.json` | 貨物列車（第5・第15ターン）と王宮列車（第10ターン）の暫定日程を設定する。 |
+| 55 | 4a 発車設定・初期状態 | `src/shared/engine/validatePreset.test.ts` | 発車日程のターン・参照先・編成数の検証をテストする。 |
+| 56 | 4a 発車設定・初期状態 | `src/shared/engine/createPresetGameState.test.ts` | 初期状態の発車予定と次回予定なしをテストする。 |
+| 57 | 4a 発車設定・初期状態 | `src/server/engine/loadPreset.test.ts` | プリセット読み込みで発車日程と不正日程の拒否をテストする。 |
+| 58 | 4a 発車設定・初期状態 | `docs/17_train_dispatch_design.md` | 特別列車の暫定仕様を設計書に明記する。 |
+| 59 | 4b 発車処理・表示 | `src/shared/engine/specialTrains.ts` | 特殊列車の発車・貨物の出庫・王宮列車の経路選択の処理を追加する。 |
+| 60 | 4b 発車処理・表示 | `src/shared/engine/specialTrains.test.ts` | 特殊列車の発車ターン・二重処理・占有時の持ち越し・自動進行をテストする。 |
+| 61 | 4b 発車処理・表示 | `src/shared/engine/resolveSampleTurn.ts` | ターン解決で特殊列車を発車させ次回予定を更新する。 |
+| 62 | 4b 発車処理・表示 | `src/shared/engine/createPresetGameState.ts` | 初期状態の次回の発車予定を日程から求める。 |
+| 63 | 4b 発車処理・表示 | `src/server/engine/clientGameView.ts` | 相手会社の拠点を指す特殊列車の目的地を配信しない。 |
+| 64 | 4b 発車処理・表示 | `src/shared/engine/resolveSampleTurn.test.ts` | ターン解決での発車・出来事・次回予定の更新をテストする。 |
+| 65 | 4b 発車処理・表示 | `src/shared/engine/createPresetGameState.test.ts` | 初期状態の次回予定を第5・第10ターンとしてテストする。 |
+| 66 | 4b 発車処理・表示 | `src/server/engine/clientGameView.test.ts` | 王宮列車・貨物列車の目的地の秘匿をテストする。 |
+| 67 | 4b 発車処理・表示 | `src/server/engine/coopSession.test.ts` | 25ターン後に全42編成が発車済みになることをテストする。 |
+| 68 | 4b 発車処理・表示 | `src/server/rooms/GameRoom.test.ts` | ソロで発車ターンの前後に特殊列車の編成数が変わることをテストする。 |
+| 69 | 4b 発車処理・表示 | `src/server/rooms/CoopGameRoom.test.ts` | 協力プレイの配信に発車予定を含めないことをテストする。 |
+| 70 | 5 通し確認・文書更新 | `src/server/rooms/dispatchFlow.test.ts` | 第1ターンの出庫から第15ターンの貨物列車の発車までをソロと協力プレイで通して検証する。 |
+| 71 | 5 通し確認・文書更新 | `docs/05_turn_rules.md` | 出庫上限・入庫制限・上下線の出庫解決を運行ルールに反映する。 |
+| 72 | 5 通し確認・文書更新 | `docs/08_operation_screen.md` | 車両基地の上下線の出庫ボタンと特殊列車の発車表示を運行画面仕様に反映する。 |
+| 73 | 5 通し確認・文書更新 | `docs/14_coop_sync_design.md` | 協力プレイの出庫予約の送信形式と特殊列車の非公開情報を同期設計に反映する。 |
+| 74 | 5 通し確認・文書更新 | `docs/16_game_initial_setup_design.md` | 初期配置を各社の車両基地18編成に改め特殊列車の日程の扱いを更新する。 |
+| 75 | 5 通し確認・文書更新 | `docs/01_requirements..md` | 貨物列車・王宮列車の未確定事項を暫定仕様の実装済みとして記載する。 |
+| 76 | 5 通し確認・文書更新 | `docs/17_train_dispatch_design.md` | 運行ルールの実装結果と確認範囲を設計書に記載する。 |
+| 77 | 5 通し確認・文書更新 | `README.md` | 初期配置・出庫・入庫制限・発車日程の説明をREADMEに反映する。 |
+
+当初の実装・検証の概算は **15〜24時間**。通し確認では型チェックと全テストを実行し、ソロと人同士の協力プレイで、第1ターンの出庫から第15ターンの貨物列車発車まで確認する。
+
 ## 運行画面の構成
 
 運行画面は `src/client/components/BoardCanvas.tsx` を入口とする。`BoardCanvas` は画面を組み立てるだけで、描画の中身・ターン進行・座標計算はそれぞれのファイルに分けている。スタイルはすべて `BoardCanvas.css` の `bc-` クラスを使う。

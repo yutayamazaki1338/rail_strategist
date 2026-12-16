@@ -6,13 +6,14 @@
  * - 列車が存在しない、操作対象外（王宮列車）、盤面上にいない、他社のブロックにいる
  * - 選んだエッジが、その列車の移動候補（getMoveOptions）に含まれない
  * - 拠点が存在しない、出庫予約できない、他社の拠点、予約したエッジが出庫候補（getExitOptions）に含まれない
+ * - 同じ拠点で同じ方向（出庫先の路線）へ2件以上予約している
  *
  * 含まれない列車・拠点は前ターンの状態を引き継ぐ。入力の状態は変更せず、新しい状態を返す。
  */
 
 import { getExitOptions, getMoveOptions } from "../../shared/engine/resolveSampleTurn";
 import type { TurnActions } from "../../shared/messages/protocol";
-import { isExitReservable, isFacility } from "../../shared/types/board";
+import { buildExitReservation, isExitReservable, isFacility } from "../../shared/types/board";
 import type { CompanyId, GameState } from "../../shared/types/game";
 import { isPlayerControllable } from "../../shared/types/train";
 
@@ -48,16 +49,23 @@ export function applyTurnActions(prev: GameState, actions: TurnActions, company:
     train.control = { motion: control.motion, selectedEdgeId: edgeId };
   }
 
-  for (const [nodeId, edgeId] of Object.entries(actions.exitReservations)) {
+  for (const [nodeId, edgeIds] of Object.entries(actions.exitReservations)) {
     const node = board.nodes[nodeId];
     if (!node || !isFacility(node) || !isExitReservable(node)) {
       throw new TurnActionError(`拠点 ${nodeId} は出庫予約できません`);
     }
     if (node.company !== company) throw new TurnActionError(`拠点 ${nodeId} は他社の拠点です`);
-    if (edgeId !== null && !getExitOptions(board, node).some((e) => e.id === edgeId)) {
-      throw new TurnActionError(`拠点 ${nodeId} からエッジ ${edgeId} へは出庫できません`);
+    if (!Array.isArray(edgeIds)) throw new TurnActionError(`拠点 ${nodeId} の出庫予約が不正です`);
+    const options = getExitOptions(board, node);
+    const lines = new Set<string>();
+    for (const edgeId of edgeIds) {
+      const edge = options.find((e) => e.id === edgeId);
+      if (!edge) throw new TurnActionError(`拠点 ${nodeId} からエッジ ${edgeId} へは出庫できません`);
+      if (lines.has(edge.line)) throw new TurnActionError(`拠点 ${nodeId} の同じ方向へ重複して出庫を予約しています`);
+      lines.add(edge.line);
     }
-    node.exitReservation = edgeId;
+    // 送られた内容で予約を置き換える（空配列で全解除）
+    node.exitReservation = buildExitReservation(board, edgeIds);
   }
 
   return state;

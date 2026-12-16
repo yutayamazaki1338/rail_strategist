@@ -11,16 +11,16 @@
   },
   "initialSetup": {
     "trains": [
-      {"id":"A-L01","kind":"local","owner":"A","placement":{"where":"block","blockId":"A-FLI-G-MAIN"},"control":{"motion":"go","selectedEdgeId":null},"yellowPassengers":0},
-      {"id":"A-L02","kind":"local","owner":"A","placement":{"where":"block","blockId":"A-FLI-B-MAIN"},"control":{"motion":"go","selectedEdgeId":null},"yellowPassengers":0},
-      {"id":"A-L03","kind":"local","owner":"A","placement":{"where":"block","blockId":"A-ASH-G"},"control":{"motion":"go","selectedEdgeId":null},"yellowPassengers":0},
-      {"id":"A-L04","kind":"local","owner":"A","placement":{"where":"block","blockId":"A-ASH-B"},"control":{"motion":"go","selectedEdgeId":null},"yellowPassengers":0},
-      {"id":"A-L05","kind":"local","owner":"A","placement":{"where":"block","blockId":"A-FEN-G-MAIN"},"control":{"motion":"go","selectedEdgeId":null},"yellowPassengers":0},
-      {"id":"A-L06","kind":"local","owner":"A","placement":{"where":"block","blockId":"A-FEN-B-MAIN"},"control":{"motion":"go","selectedEdgeId":null},"yellowPassengers":0},
-      {"id":"A-L07","kind":"local","owner":"A","placement":{"where":"block","blockId":"A-WIS-G"},"control":{"motion":"go","selectedEdgeId":null},"yellowPassengers":0},
-      {"id":"A-L08","kind":"local","owner":"A","placement":{"where":"block","blockId":"A-WIS-B"},"control":{"motion":"go","selectedEdgeId":null},"yellowPassengers":0},
-      {"id":"A-L09","kind":"local","owner":"A","placement":{"where":"block","blockId":"A-BEX-G-MAIN"},"control":{"motion":"go","selectedEdgeId":null},"yellowPassengers":0},
-      {"id":"A-L10","kind":"local","owner":"A","placement":{"where":"block","blockId":"A-BEX-B-MAIN"},"control":{"motion":"go","selectedEdgeId":null},"yellowPassengers":0},
+      {"id":"A-L01","kind":"local","owner":"A","placement":{"where":"facility","facilityId":"A-DEPOT"},"control":{"motion":"stop","selectedEdgeId":null},"yellowPassengers":0},
+      {"id":"A-L02","kind":"local","owner":"A","placement":{"where":"facility","facilityId":"A-DEPOT"},"control":{"motion":"stop","selectedEdgeId":null},"yellowPassengers":0},
+      {"id":"A-L03","kind":"local","owner":"A","placement":{"where":"facility","facilityId":"A-DEPOT"},"control":{"motion":"stop","selectedEdgeId":null},"yellowPassengers":0},
+      {"id":"A-L04","kind":"local","owner":"A","placement":{"where":"facility","facilityId":"A-DEPOT"},"control":{"motion":"stop","selectedEdgeId":null},"yellowPassengers":0},
+      {"id":"A-L05","kind":"local","owner":"A","placement":{"where":"facility","facilityId":"A-DEPOT"},"control":{"motion":"stop","selectedEdgeId":null},"yellowPassengers":0},
+      {"id":"A-L06","kind":"local","owner":"A","placement":{"where":"facility","facilityId":"A-DEPOT"},"control":{"motion":"stop","selectedEdgeId":null},"yellowPassengers":0},
+      {"id":"A-L07","kind":"local","owner":"A","placement":{"where":"facility","facilityId":"A-DEPOT"},"control":{"motion":"stop","selectedEdgeId":null},"yellowPassengers":0},
+      {"id":"A-L08","kind":"local","owner":"A","placement":{"where":"facility","facilityId":"A-DEPOT"},"control":{"motion":"stop","selectedEdgeId":null},"yellowPassengers":0},
+      {"id":"A-L09","kind":"local","owner":"A","placement":{"where":"facility","facilityId":"A-DEPOT"},"control":{"motion":"stop","selectedEdgeId":null},"yellowPassengers":0},
+      {"id":"A-L10","kind":"local","owner":"A","placement":{"where":"facility","facilityId":"A-DEPOT"},"control":{"motion":"stop","selectedEdgeId":null},"yellowPassengers":0},
       {"id":"A-L11","kind":"local","owner":"A","placement":{"where":"facility","facilityId":"A-DEPOT"},"control":{"motion":"stop","selectedEdgeId":null},"yellowPassengers":0},
       {"id":"A-L12","kind":"local","owner":"A","placement":{"where":"facility","facilityId":"A-DEPOT"},"control":{"motion":"stop","selectedEdgeId":null},"yellowPassengers":0},
       {"id":"A-L13","kind":"local","owner":"A","placement":{"where":"facility","facilityId":"A-DEPOT"},"control":{"motion":"stop","selectedEdgeId":null},"yellowPassengers":0},
@@ -29,16 +29,16 @@
       {"id":"A-L16","kind":"local","owner":"A","placement":{"where":"facility","facilityId":"A-DEPOT"},"control":{"motion":"stop","selectedEdgeId":null},"yellowPassengers":0},
       {"id":"A-L17","kind":"local","owner":"A","placement":{"where":"facility","facilityId":"A-DEPOT"},"control":{"motion":"stop","selectedEdgeId":null},"yellowPassengers":0},
       {"id":"A-L18","kind":"local","owner":"A","placement":{"where":"facility","facilityId":"A-DEPOT"},"control":{"motion":"stop","selectedEdgeId":null},"yellowPassengers":0},
-      {"id":"B-L01","kind":"local","owner":"B","placement":{"where":"block","blockId":"B-LAR-G-MAIN"},"control":{"motion":"go","selectedEdgeId":null},"yellowPassengers":0},
-      {"id":"B-L02","kind":"local","owner":"B","placement":{"where":"block","blockId":"B-LAR-B-MAIN"},"control":{"motion":"go","selectedEdgeId":null},"yellowPassengers":0},
-      {"id":"B-L03","kind":"local","owner":"B","placement":{"where":"block","blockId":"B-GRE-G"},"control":{"motion":"go","selectedEdgeId":null},"yellowPassengers":0},
-      {"id":"B-L04","kind":"local","owner":"B","placement":{"where":"block","blockId":"B-GRE-B"},"control":{"motion":"go","selectedEdgeId":null},"yellowPassengers":0},
-      {"id":"B-L05","kind":"local","owner":"B","placement":{"where":"block","blockId":"B-ELM-G-MAIN"},"control":{"motion":"go","selectedEdgeId":null},"yellowPassengers":0},
-      {"id":"B-L06","kind":"local","owner":"B","placement":{"where":"block","blockId":"B-ELM-B-MAIN"},"control":{"motion":"go","selectedEdgeId":null},"yellowPassengers":0},
-      {"id":"B-L07","kind":"local","owner":"B","placement":{"where":"block","blockId":"B-THO-G"},"control":{"motion":"go","selectedEdgeId":null},"yellowPassengers":0},
-      {"id":"B-L08","kind":"local","owner":"B","placement":{"where":"block","blockId":"B-THO-B"},"control":{"motion":"go","selectedEdgeId":null},"yellowPassengers":0},
-      {"id":"B-L09","kind":"local","owner":"B","placement":{"where":"block","blockId":"B-RAV-G-MAIN"},"control":{"motion":"go","selectedEdgeId":null},"yellowPassengers":0},
-      {"id":"B-L10","kind":"local","owner":"B","placement":{"where":"block","blockId":"B-RAV-B-MAIN"},"control":{"motion":"go","selectedEdgeId":null},"yellowPassengers":0},
+      {"id":"B-L01","kind":"local","owner":"B","placement":{"where":"facility","facilityId":"B-DEPOT"},"control":{"motion":"stop","selectedEdgeId":null},"yellowPassengers":0},
+      {"id":"B-L02","kind":"local","owner":"B","placement":{"where":"facility","facilityId":"B-DEPOT"},"control":{"motion":"stop","selectedEdgeId":null},"yellowPassengers":0},
+      {"id":"B-L03","kind":"local","owner":"B","placement":{"where":"facility","facilityId":"B-DEPOT"},"control":{"motion":"stop","selectedEdgeId":null},"yellowPassengers":0},
+      {"id":"B-L04","kind":"local","owner":"B","placement":{"where":"facility","facilityId":"B-DEPOT"},"control":{"motion":"stop","selectedEdgeId":null},"yellowPassengers":0},
+      {"id":"B-L05","kind":"local","owner":"B","placement":{"where":"facility","facilityId":"B-DEPOT"},"control":{"motion":"stop","selectedEdgeId":null},"yellowPassengers":0},
+      {"id":"B-L06","kind":"local","owner":"B","placement":{"where":"facility","facilityId":"B-DEPOT"},"control":{"motion":"stop","selectedEdgeId":null},"yellowPassengers":0},
+      {"id":"B-L07","kind":"local","owner":"B","placement":{"where":"facility","facilityId":"B-DEPOT"},"control":{"motion":"stop","selectedEdgeId":null},"yellowPassengers":0},
+      {"id":"B-L08","kind":"local","owner":"B","placement":{"where":"facility","facilityId":"B-DEPOT"},"control":{"motion":"stop","selectedEdgeId":null},"yellowPassengers":0},
+      {"id":"B-L09","kind":"local","owner":"B","placement":{"where":"facility","facilityId":"B-DEPOT"},"control":{"motion":"stop","selectedEdgeId":null},"yellowPassengers":0},
+      {"id":"B-L10","kind":"local","owner":"B","placement":{"where":"facility","facilityId":"B-DEPOT"},"control":{"motion":"stop","selectedEdgeId":null},"yellowPassengers":0},
       {"id":"B-L11","kind":"local","owner":"B","placement":{"where":"facility","facilityId":"B-DEPOT"},"control":{"motion":"stop","selectedEdgeId":null},"yellowPassengers":0},
       {"id":"B-L12","kind":"local","owner":"B","placement":{"where":"facility","facilityId":"B-DEPOT"},"control":{"motion":"stop","selectedEdgeId":null},"yellowPassengers":0},
       {"id":"B-L13","kind":"local","owner":"B","placement":{"where":"facility","facilityId":"B-DEPOT"},"control":{"motion":"stop","selectedEdgeId":null},"yellowPassengers":0},
@@ -106,6 +106,12 @@
       {"deck":"yellow","stationId":"B-ST-RAVEN","color":"yellow","copies":1}
     ]
   },
-  "freightSchedule": [],
-  "royalSchedule": []
+  "freightSchedule": [
+    {"timing":{"type":"atTurn","turn":5},"originId":"A-CARGO","destinationId":"B-CARGO","count":2},
+    {"timing":{"type":"atTurn","turn":15},"originId":"B-CARGO","destinationId":"A-CARGO","count":2}
+  ],
+  "royalSchedule": [
+    {"timing":{"type":"atTurn","turn":10},"spawnBlockId":"A-FLI-B-MAIN","destinationId":"B-DEPOT"},
+    {"timing":{"type":"atTurn","turn":10},"spawnBlockId":"B-RAV-G-MAIN","destinationId":"A-DEPOT"}
+  ]
 }
