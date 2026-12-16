@@ -10,7 +10,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { playPenalty, playPhaseChange } from "../audio/gameAudio";
+import { playPenaltyIfOwn, playPhaseChange } from "../audio/gameAudio";
 import { CoopRequestError } from "../network/roomClient";
 import type { CoopRoomSession } from "../network/roomClient";
 import type { CoopRejection, CoopTurnResolvedMessage } from "../../shared/messages/protocol";
@@ -166,9 +166,7 @@ export function useCoopBoardTurn(session: CoopRoomSession, company: CompanyId) {
     at(RESOLUTION_CLOSING_MS + RESOLUTION_STEP_MS * 2, () => {
       show("penalty");
       // 自社に実際に加算された減点があるときだけ、減点表示の段階で1回鳴らす
-      if (current.events.penaltyEvents.some((e) => e.company === company && e.points > 0)) {
-        playOnce(current.turn, "penalty", playPenalty);
-      }
+      playOnce(current.turn, "penalty", () => playPenaltyIfOwn(current.events.penaltyEvents, company));
     });
     at(RESOLUTION_CLOSING_MS + RESOLUTION_STEP_MS * 3, () => show("spawn"));
     at(RESOLUTION_CLOSING_MS + RESOLUTION_STEP_MS * 4 + RESOLUTION_DONE_EXTRA_MS, () => {

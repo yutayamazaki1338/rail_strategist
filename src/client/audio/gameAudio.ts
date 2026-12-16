@@ -6,6 +6,8 @@
  * 読み込み時には window や AudioContext に触れない（テスト環境でも安全）。
  */
 
+import type { CompanyId, PenaltyEvent } from "../../shared/types/game";
+
 /** 専用音を持つボタンに付ける属性。App の共通クリック音はこの属性の内側のボタンでは鳴らさない。 */
 export const EXCLUSIVE_SOUND_ATTR = "data-exclusive-sound";
 
@@ -87,19 +89,18 @@ export function setBgm(track: BgmTrack | null) {
 
 // ---- 効果音 ----
 
-function playFile(file: string) {
+let whistle: HTMLAudioElement | null = null;
+
+/** 汽笛（「次のターンへ進む」「操作を確定する」を押した本人だけ）。要素は使い回し、毎回先頭から鳴らす。 */
+export function playWhistle() {
   if (typeof window === "undefined") return;
   try {
-    const el = new Audio(audioUrl(file));
-    void el.play().catch(() => undefined);
+    whistle ??= new Audio(audioUrl(WHISTLE_FILE));
+    whistle.currentTime = 0;
+    void whistle.play().catch(() => undefined);
   } catch {
     // 再生に失敗しても画面操作は続ける
   }
-}
-
-/** 汽笛（「次のターンへ進む」「操作を確定する」を押した本人だけ）。 */
-export function playWhistle() {
-  playFile(WHISTLE_FILE);
 }
 
 let context: AudioContext | null = null;
@@ -138,7 +139,7 @@ function playTones(tones: Tone[]) {
       const end = start + t.duration;
       osc.type = t.type;
       osc.frequency.setValueAtTime(t.freq, start);
-      if (t.freqEnd) osc.frequency.exponentialRampToValueAtTime(t.freqEnd, end);
+      if (t.freqEnd !== undefined) osc.frequency.exponentialRampToValueAtTime(t.freqEnd, end);
       amp.gain.setValueAtTime(0.0001, start);
       amp.gain.exponentialRampToValueAtTime(t.gain, start + 0.01);
       amp.gain.exponentialRampToValueAtTime(0.0001, end);
@@ -175,4 +176,9 @@ export function playPhaseChange() {
 /** 減点音：短い低い「ブー」。 */
 export function playPenalty() {
   playTones([{ at: 0, freq: 130, freqEnd: 110, duration: 0.35, type: "sawtooth", gain: 0.22 }]);
+}
+
+/** 自社に実際に加算された減点（points > 0）が1件以上あるときだけ、減点音を1回鳴らす。 */
+export function playPenaltyIfOwn(events: readonly PenaltyEvent[], company: CompanyId) {
+  if (events.some((e) => e.company === company && e.points > 0)) playPenalty();
 }

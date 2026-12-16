@@ -18,7 +18,7 @@ import type { TurnResolvedMessage } from "../../shared/messages/protocol";
 import type { LineColor, NodeId, TrainId } from "../../shared/types/board";
 import { isExitReservable, isFacility } from "../../shared/types/board";
 import type { CompanyId, GameState } from "../../shared/types/game";
-import { playPenalty, playPhaseChange } from "../audio/gameAudio";
+import { playPenaltyIfOwn, playPhaseChange } from "../audio/gameAudio";
 import { markOpponentReady, pressReady } from "../mocks/mockMatchmaking";
 import { getExitCycle, getTrainCycle, getTrainOrder } from "./boardOrders";
 import type { ResolutionFx, TurnLog } from "./resolutionFx";
@@ -136,7 +136,7 @@ export function useBoardTurn(
     at(CLOSING_MS + STEP_MS * 2, () => {
       setFx({ ...base, step: "penalty" });
       // 自社に実際に加算された減点があるときだけ、減点表示の段階で1回鳴らす
-      if (result.log.penaltyEvents.some((e) => e.company === player && e.points > 0)) playPenalty();
+      playPenaltyIfOwn(result.log.penaltyEvents, player);
     });
     at(CLOSING_MS + STEP_MS * 3, () => {
       setDisplayOverride(result.state);
