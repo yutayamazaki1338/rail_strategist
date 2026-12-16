@@ -106,6 +106,12 @@
       {"deck":"yellow","stationId":"B-ST-RAVEN","color":"yellow","copies":1}
     ]
   },
-  "freightSchedule": [],
-  "royalSchedule": []
+  "freightSchedule": [
+    {"timing":{"type":"atTurn","turn":5},"originId":"A-CARGO","destinationId":"B-CARGO","count":2},
+    {"timing":{"type":"atTurn","turn":15},"originId":"B-CARGO","destinationId":"A-CARGO","count":2}
+  ],
+  "royalSchedule": [
+    {"timing":{"type":"atTurn","turn":10},"spawnBlockId":"A-FLI-B-MAIN","destinationId":"B-DEPOT"},
+    {"timing":{"type":"atTurn","turn":10},"spawnBlockId":"B-RAV-G-MAIN","destinationId":"A-DEPOT"}
+  ]
 }
