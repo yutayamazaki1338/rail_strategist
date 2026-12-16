@@ -5,8 +5,9 @@ import { isBlock, isFacility } from "../../shared/types/board";
 import type { CompanyId, GameState } from "../../shared/types/game";
 import { COMPANY_IDS, getOtherCompany } from "../../shared/types/game";
 import { DECK_KINDS } from "../../shared/types/passenger";
-import type { LocalTrain, RoyalTrain } from "../../shared/types/train";
+import type { FreightTrain, LocalTrain, RoyalTrain } from "../../shared/types/train";
 import {
+  HIDDEN_NODE_ID,
   buildClientBoard,
   buildClientGameView,
   buildClientTurnResolution,
@@ -124,6 +125,47 @@ describe("buildClientGameView", () => {
     state.trains.R1 = royal;
     expect(buildClientGameView(state, "A").trains.R1).toBeDefined();
     expect(buildClientGameView(state, "B").trains.R1).toBeUndefined();
+  });
+
+  it("王宮列車の目的地（相手会社の車両基地を含む）は配信しない", () => {
+    const state = makeState();
+    state.trains.R1 = {
+      id: "R1",
+      kind: "royal",
+      owner: "special",
+      placement: { where: "block", blockId: "A-AF-B2" },
+      control: { motion: "go", selectedEdgeId: null },
+      destinationId: "B-DEPOT",
+    };
+    const view = buildClientGameView(state, "A");
+    expect(view.trains.R1).toBeDefined();
+    expect("destinationId" in view.trains.R1!).toBe(false);
+    expectNoLeak(view, ["B-DEPOT"]);
+    // 元の状態の目的地は残る（システムの自動進行に使う）
+    expect((state.trains.R1 as RoyalTrain).destinationId).toBe("B-DEPOT");
+  });
+
+  it("貨物列車の発生元・目的地は、閲覧会社に公開されていない拠点なら配信しない", () => {
+    const state = makeState();
+    const freight: FreightTrain = {
+      id: "F1",
+      kind: "freight",
+      owner: "A",
+      placement: { where: "block", blockId: "A-AF-B2" },
+      control: { motion: "go", selectedEdgeId: null },
+      originId: "A-CARGO",
+      destinationId: "B-CARGO",
+      spawnedTurn: 5,
+      deliveredTurn: null,
+    };
+    state.trains.F1 = freight;
+    const sent = buildClientGameView(state, "A").trains.F1 as FreightTrain;
+    expect(sent).toMatchObject({ originId: "A-CARGO", destinationId: HIDDEN_NODE_ID });
+    expectNoLeak(buildClientGameView(state, "A"), ["B-CARGO"]);
+    // 自社の積み込み基地が目的地なら、そのまま見える
+    freight.destinationId = "A-CARGO";
+    freight.originId = "B-CARGO";
+    expect(buildClientGameView(state, "A").trains.F1).toMatchObject({ originId: HIDDEN_NODE_ID, destinationId: "A-CARGO" });
   });
 
   it("公開エッジにない移動先の選択は null にし、公開エッジなら残す", () => {
