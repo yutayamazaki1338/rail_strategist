@@ -157,6 +157,8 @@ export interface FreightTrain extends TrainBase {
 export interface RoyalTrain extends TrainBase {
   kind: "royal";
   owner: "special";
+  /** 向かう車両基地（DepotNode の id）。到着すると盤面から消える。未指定なら既定の移動先で進む。 */
+  destinationId?: NodeId;
 }
 
 /** 列車（kind で判別できる判別共用体）。 */
