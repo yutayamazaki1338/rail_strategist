@@ -10,6 +10,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { playPenalty, playPhaseChange } from "../audio/gameAudio";
 import { CoopRequestError } from "../network/roomClient";
 import type { CoopRoomSession } from "../network/roomClient";
 import type { CoopRejection, CoopTurnResolvedMessage } from "../../shared/messages/protocol";
@@ -135,6 +136,14 @@ export function useCoopBoardTurn(session: CoopRoomSession, company: CompanyId) {
   const [fx, setFx] = useState<ResolutionFx | null>(null);
   const [pendingMessages, setPendingMessages] = useState<SampleMessage[]>([]);
   const [log, setLog] = useState<TurnLog | null>(null);
+  /** 鳴らし済みの解決音（ターン番号と種類）。演出の再実行や同じ通知の再受信で重複して鳴らさない。 */
+  const playedSounds = useRef(new Set<string>());
+  const playOnce = (turn: number, kind: "phase" | "penalty", play: () => void) => {
+    const key = `${turn}:${kind}`;
+    if (playedSounds.current.has(key)) return;
+    playedSounds.current.add(key);
+    play();
+  };
 
   useEffect(() => {
     setStep(null);
@@ -148,9 +157,19 @@ export function useCoopBoardTurn(session: CoopRoomSession, company: CompanyId) {
       setStep(s);
       setFx({ ...base, step: s });
     };
-    at(RESOLUTION_CLOSING_MS, () => show("move"));
+    at(RESOLUTION_CLOSING_MS, () => {
+      show("move");
+      // 解決フェーズへ入った時点（締切による自動解決を含む）で、両者に切り替え音を鳴らす
+      playOnce(current.turn, "phase", playPhaseChange);
+    });
     at(RESOLUTION_CLOSING_MS + RESOLUTION_STEP_MS, () => show("collect"));
-    at(RESOLUTION_CLOSING_MS + RESOLUTION_STEP_MS * 2, () => show("penalty"));
+    at(RESOLUTION_CLOSING_MS + RESOLUTION_STEP_MS * 2, () => {
+      show("penalty");
+      // 自社に実際に加算された減点があるときだけ、減点表示の段階で1回鳴らす
+      if (current.events.penaltyEvents.some((e) => e.company === company && e.points > 0)) {
+        playOnce(current.turn, "penalty", playPenalty);
+      }
+    });
     at(RESOLUTION_CLOSING_MS + RESOLUTION_STEP_MS * 3, () => show("spawn"));
     at(RESOLUTION_CLOSING_MS + RESOLUTION_STEP_MS * 4 + RESOLUTION_DONE_EXTRA_MS, () => {
       beforeByTurn.current.delete(current.turn);
