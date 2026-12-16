@@ -121,7 +121,7 @@ function TurnControls({
         className="bc-next"
         onClick={primary.onClick}
         disabled={primary.disabled}
-        {...(primary.exclusiveSound ? { [EXCLUSIVE_SOUND_ATTR]: "" } : {})}
+        {...{ [EXCLUSIVE_SOUND_ATTR]: primary.exclusiveSound ? "" : undefined }}
       >
         {primary.label}
       </button>
