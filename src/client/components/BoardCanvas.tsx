@@ -23,6 +23,7 @@ import { isFacility } from "../../shared/types/board";
 import type { CompanyId, GameState } from "../../shared/types/game";
 import { COMPANY_IDS } from "../../shared/types/game";
 import { isPlayerControllable } from "../../shared/types/train";
+import { playClick, playSwitch, playWhistle } from "../audio/gameAudio";
 import type { CoopRoomSession } from "../network/roomClient";
 import { computeWarnings } from "./boardOrders";
 import { computeBoardLayout } from "./boardLayout";
@@ -186,7 +187,10 @@ function BoardScreen({
                         node={nl}
                         blocked={!!fx && AFTER_PENALTY.has(fx.step) && fx.blockedFacilities.has(node.id)}
                         disabled={locked}
-                        onCycleExit={(line) => onCycleExit(node.id, line)}
+                        onCycleExit={(line) => {
+                          playClick();
+                          onCycleExit(node.id, line);
+                        }}
                       />
                     );
                   }
@@ -216,7 +220,10 @@ function BoardScreen({
                       y={nl.cy}
                       blocked={!!fx && AFTER_PENALTY.has(fx.step) && fx.blockedTrains.has(train.id)}
                       disabled={locked}
-                      onCycle={() => onCycleTrain(train.id)}
+                      onCycle={() => {
+                        playSwitch();
+                        onCycleTrain(train.id);
+                      }}
                       onHover={(h) => setHoveredTrainId(h ? train.id : null)}
                     />
                   );
@@ -324,7 +331,10 @@ export function BoardCanvas({
       : {
           label: phase === "finished" ? "ゲーム終了" : busy ? "解決中…" : "次のターンへ進む ▶",
           disabled: busy,
-          onClick: next,
+          exclusiveSound: true,
+          onClick: () => {
+            if (next()) playWhistle();
+          },
         };
 
   return (
@@ -371,7 +381,17 @@ function coopPrimary(t: CoopTurn, company: CompanyId): PrimaryAction {
       if (t.canReady) return { label: "準備完了（Ready）", disabled: false, onClick: t.sendReady };
       return wait(t.confirmed?.turnState.readyByCompany[company] ? "準備完了 ✓ 相手待ち" : "送信中…");
     case "operation":
-      if (t.canCommit) return { label: "操作を確定する ▶", disabled: false, onClick: t.sendCommit };
+      if (t.canCommit) {
+        return {
+          label: "操作を確定する ▶",
+          disabled: false,
+          exclusiveSound: true,
+          onClick: () => {
+            playWhistle();
+            t.sendCommit();
+          },
+        };
+      }
       if (t.commit === "pending") return wait("送信中…");
       if (t.commit === "unknown") return wait("確認中…");
       if (t.commit === "accepted" || t.confirmed?.turnState.submittedByCompany[company]) return wait("操作確定済み・相手待ち");

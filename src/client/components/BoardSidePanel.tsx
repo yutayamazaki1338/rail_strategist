@@ -4,6 +4,7 @@
  * ここには表示に必要な値と操作用のコールバックだけを渡す。スタイルは BoardCanvas.css のクラスを使う。
  */
 
+import { EXCLUSIVE_SOUND_ATTR } from "../audio/gameAudio";
 import type { CompanyId, PenaltyKind, RequestState, ScoreState } from "../../shared/types/game";
 import { COMPANY_IDS, PENALTY_KINDS, REQUEST_KINDS } from "../../shared/types/game";
 import { RESOLUTION_STEPS } from "../../shared/engine/resolveSampleTurn";
@@ -15,6 +16,8 @@ import { STEP_LABEL } from "./resolutionFx";
 export interface PrimaryAction {
   label: string;
   disabled: boolean;
+  /** true なら、呼び出し側が専用音（汽笛）を鳴らすので、共通クリック音の対象から外す。 */
+  exclusiveSound?: boolean;
   onClick: () => void;
 }
 
@@ -113,7 +116,13 @@ function TurnControls({
 }) {
   return (
     <>
-      <button type="button" className="bc-next" onClick={primary.onClick} disabled={primary.disabled}>
+      <button
+        type="button"
+        className="bc-next"
+        onClick={primary.onClick}
+        disabled={primary.disabled}
+        {...{ [EXCLUSIVE_SOUND_ATTR]: primary.exclusiveSound ? "" : undefined }}
+      >
         {primary.label}
       </button>
       {onReset && (

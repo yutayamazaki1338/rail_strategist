@@ -18,6 +18,7 @@ import type { TurnResolvedMessage } from "../../shared/messages/protocol";
 import type { LineColor, NodeId, TrainId } from "../../shared/types/board";
 import { isExitReservable, isFacility } from "../../shared/types/board";
 import type { CompanyId, GameState } from "../../shared/types/game";
+import { playPenaltyIfOwn, playPhaseChange } from "../audio/gameAudio";
 import { markOpponentReady, pressReady } from "../mocks/mockMatchmaking";
 import { getExitCycle, getTrainCycle, getTrainOrder } from "./boardOrders";
 import type { ResolutionFx, TurnLog } from "./resolutionFx";
@@ -124,6 +125,7 @@ export function useBoardTurn(
     const at = (ms: number, fn: () => void) => timers.current.push(window.setTimeout(fn, ms));
     at(CLOSING_MS, () => {
       setPhase("resolving");
+      playPhaseChange();
       setDisplayOverride(result.stages.afterMove);
       setFx({ ...base, step: "move" });
     });
@@ -131,7 +133,11 @@ export function useBoardTurn(
       setDisplayOverride(result.stages.afterCollect);
       setFx({ ...base, step: "collect" });
     });
-    at(CLOSING_MS + STEP_MS * 2, () => setFx({ ...base, step: "penalty" }));
+    at(CLOSING_MS + STEP_MS * 2, () => {
+      setFx({ ...base, step: "penalty" });
+      // 自社に実際に加算された減点があるときだけ、減点表示の段階で1回鳴らす
+      playPenaltyIfOwn(result.log.penaltyEvents, player);
+    });
     at(CLOSING_MS + STEP_MS * 3, () => {
       setDisplayOverride(result.state);
       setFx({ ...base, step: "spawn" });

@@ -1,5 +1,7 @@
-import { Suspense, lazy, useRef, useState } from "react";
+import { Suspense, lazy, useEffect, useRef, useState } from "react";
 import type { CompanyId, GameState } from "../shared/types/game";
+import type { BgmTrack } from "./audio/gameAudio";
+import { EXCLUSIVE_SOUND_ATTR, playClick, setBgm } from "./audio/gameAudio";
 import { BoardCanvas, CoopBoardCanvas } from "./components/BoardCanvas";
 import type { CoopRoomHandoff } from "./components/MatchingScreen";
 import { MatchingScreen } from "./components/MatchingScreen";
@@ -42,7 +44,26 @@ export function App() {
   const [screen, setScreen] = useState<Screen>({ name: "title" });
   /** 運行画面で保持中の協力プレイ用接続。退出したら null にし、それ以降に届く通知を無視する。 */
   const coopSessionRef = useRef<CoopRoomSession | null>(null);
+  /** マッチング成立後（運行画面に入るまで無音にする区間）か。マッチング画面から通知される。 */
+  const [matched, setMatched] = useState(false);
   const toTitle = () => setScreen({ name: "title" });
+
+  // 画面に対応するBGMだけを流す（ソロ・プレビュー・入室期限切れは無音。docs/18 1章）
+  const bgm = bgmFor(screen, matched);
+  useEffect(() => {
+    setBgm(bgm);
+  }, [bgm]);
+
+  // 通常のボタンの操作で共通クリック音を鳴らす。専用音のボタン（汽笛）は対象外
+  useEffect(() => {
+    const onClick = (event: MouseEvent) => {
+      const button = event.target instanceof Element ? event.target.closest("button") : null;
+      if (!button || button.disabled || button.closest(`[${EXCLUSIVE_SOUND_ATTR}]`)) return;
+      playClick();
+    };
+    document.addEventListener("click", onClick, true);
+    return () => document.removeEventListener("click", onClick, true);
+  }, []);
 
   const startCoop = (company: CompanyId, handoff: CoopRoomHandoff) => {
     const human = handoff.opponent === "human";
@@ -100,7 +121,7 @@ export function App() {
         />
       );
     case "matching":
-      return <MatchingScreen onCancel={toTitle} onStart={startCoop} />;
+      return <MatchingScreen onCancel={toTitle} onStart={startCoop} onMatchedChange={setMatched} />;
     case "game": {
       if (screen.mode === "coopSync") {
         const { company, session, disconnected } = screen;
@@ -136,6 +157,20 @@ export function App() {
     }
     case "coopExpired":
       return <CoopExpiredScreen onExit={toTitle} />;
+  }
+}
+
+/** 画面に対応するBGM。タイトルとマッチング成立前は同じ曲、成立後は無音、協力プレイの運行画面は運行用の曲。 */
+function bgmFor(screen: Screen, matched: boolean): BgmTrack | null {
+  switch (screen.name) {
+    case "title":
+      return "title";
+    case "matching":
+      return matched ? null : "title";
+    case "game":
+      return screen.mode === "solo" ? null : "coop";
+    default:
+      return null;
   }
 }
 
