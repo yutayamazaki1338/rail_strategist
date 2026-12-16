@@ -504,7 +504,9 @@ describe("プリセット設定の反映", () => {
     session.start(T0);
     for (let i = 0; i < TOTAL_TURNS; i++) playTurn(session, T0 + i * 1000);
     expect(session.state.status).toBe("finished");
-    expect(session.state.vehicleStock).toEqual({ royal: 2, freight: 4 });
-    expect(Object.keys(session.state.trains)).toHaveLength(36);
+    // 貨物列車4編成・王宮列車2編成がすべて発車し、全42編成が盤面・拠点に出ている（予定は残らない）
+    expect(session.state.vehicleStock).toEqual({ royal: 0, freight: 0 });
+    expect(Object.keys(session.state.trains)).toHaveLength(42);
+    expect(session.state.specialSchedule).toEqual({ freight: [], royal: [] });
   });
 });
