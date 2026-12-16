@@ -148,11 +148,11 @@ describe("createPresetGameState: 特殊列車の発車予定", () => {
     expect(make({}, preset).specialSchedule!.freight).toHaveLength(2);
   });
 
-  it("発車処理がつながるまでは、運行画面の次回予定を出さない（予定なし）", () => {
+  it("運行画面の次回予定は、貨物列車が第5ターン・王宮列車が第10ターンで始まる（ソロ・協力とも）", () => {
     for (const mode of ["solo", "multi"] as const) {
       expect(make({ mode }).countdowns).toEqual([
-        { kind: "freight", nextTurn: null },
-        { kind: "royal", nextTurn: null },
+        { kind: "freight", nextTurn: 5 },
+        { kind: "royal", nextTurn: 10 },
       ]);
     }
   });
@@ -161,7 +161,12 @@ describe("createPresetGameState: 特殊列車の発車予定", () => {
     const preset = loadPreset();
     preset.freightSchedule = [];
     preset.royalSchedule = [];
-    expect(make({}, preset).specialSchedule).toEqual({ freight: [], royal: [] });
+    const state = make({}, preset);
+    expect(state.specialSchedule).toEqual({ freight: [], royal: [] });
+    expect(state.countdowns).toEqual([
+      { kind: "freight", nextTurn: null },
+      { kind: "royal", nextTurn: null },
+    ]);
   });
 });
 
