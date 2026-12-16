@@ -91,8 +91,15 @@ export const BLOCK_CAPACITY = 1;
 /** 各特殊拠点の1ターンあたり入庫上限（拠点単位。05_turn_rules.md 2.1章）。 */
 export const FACILITY_ENTRY_LIMIT_PER_TURN = 1;
 
-/** 各特殊拠点の1ターンあたり出庫上限（拠点単位。05_turn_rules.md 2.1章）。 */
-export const FACILITY_EXIT_LIMIT_PER_TURN = 1;
+/**
+ * 拠点の種別ごとの1ターンあたり出庫上限（docs/17 3章）。
+ * 車両基地は緑線・青線へ各1編成ずつの計2編成、終点車庫・積み込み基地は1編成まで。
+ */
+export const FACILITY_EXIT_LIMIT_PER_TURN: Readonly<Record<FacilityKind, number>> = {
+  depot: 2,
+  terminalGarage: 1,
+  cargoBase: 1,
+};
 
 /** 終点車庫の最大格納編成数（05_turn_rules.md 2.4章）。 */
 export const TERMINAL_GARAGE_CAPACITY = 3;
@@ -232,7 +239,7 @@ interface FacilityNodeBase {
   name: string;
   /** 当該ターンの入庫編成数（0〜FACILITY_ENTRY_LIMIT_PER_TURN）。ターン開始時に 0 へ戻す。 */
   entriesThisTurn: number;
-  /** 当該ターンの出庫編成数（0〜FACILITY_EXIT_LIMIT_PER_TURN）。ターン開始時に 0 へ戻す。 */
+  /** 当該ターンの出庫編成数（0〜getFacilityExitLimit）。ターン開始時に 0 へ戻す。 */
   exitsThisTurn: number;
   /** 2D描画用の座標（任意）。 */
   position?: Point;
@@ -477,6 +484,11 @@ export function canEnterFacility(facility: FacilityNode): boolean {
 /** このターンにさらに1編成出庫できるか（拠点単位の出庫上限と、出庫できる編成の有無を判定）。 */
 export function canExitFacility(facility: FacilityNode): boolean {
   return (
-    facility.exitsThisTurn < FACILITY_EXIT_LIMIT_PER_TURN && getFacilityTrainCount(facility) > 0
+    facility.exitsThisTurn < getFacilityExitLimit(facility) && getFacilityTrainCount(facility) > 0
   );
+}
+
+/** 拠点が1ターンに出庫できる編成数の上限（車両基地2・終点車庫1・積み込み基地1）。 */
+export function getFacilityExitLimit(facility: FacilityNode): number {
+  return FACILITY_EXIT_LIMIT_PER_TURN[facility.facilityKind];
 }
