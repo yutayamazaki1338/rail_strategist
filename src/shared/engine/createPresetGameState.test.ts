@@ -132,6 +132,39 @@ describe("createPresetGameState: 初期値", () => {
   });
 });
 
+describe("createPresetGameState: 特殊列車の発車予定", () => {
+  it("プリセットの日程を状態へ渡し、プリセットとは独立している", () => {
+    const preset = loadPreset();
+    const state = make({}, preset);
+    expect(state.specialSchedule).toEqual({ freight: preset.freightSchedule, royal: preset.royalSchedule });
+    expect(state.specialSchedule!.freight.map((s) => s.timing)).toEqual([
+      { type: "atTurn", turn: 5 },
+      { type: "atTurn", turn: 15 },
+    ]);
+    expect(state.specialSchedule!.royal.every((s) => s.timing.type === "atTurn" && s.timing.turn === 10)).toBe(true);
+
+    state.specialSchedule!.freight.pop();
+    expect(preset.freightSchedule).toHaveLength(2);
+    expect(make({}, preset).specialSchedule!.freight).toHaveLength(2);
+  });
+
+  it("発車処理がつながるまでは、運行画面の次回予定を出さない（予定なし）", () => {
+    for (const mode of ["solo", "multi"] as const) {
+      expect(make({ mode }).countdowns).toEqual([
+        { kind: "freight", nextTurn: null },
+        { kind: "royal", nextTurn: null },
+      ]);
+    }
+  });
+
+  it("日程が空のプリセットは予定なしで始まる", () => {
+    const preset = loadPreset();
+    preset.freightSchedule = [];
+    preset.royalSchedule = [];
+    expect(make({}, preset).specialSchedule).toEqual({ freight: [], royal: [] });
+  });
+});
+
 describe("createPresetGameState: 山札", () => {
   it("各社31枚（通常16・緑5・青5・黄5）で、自社の駅のカードだけを持つ", () => {
     const state = make();
