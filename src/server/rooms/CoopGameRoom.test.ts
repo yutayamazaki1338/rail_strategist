@@ -44,10 +44,11 @@ import { MAX_GAME_ROOMS } from "./roomCapacity";
 
 const PRESET = loadPreset();
 
-/** 初期配置で、ブロックに置かれている編成のID。 */
-function trainAt(blockId: string): string {
-  const train = PRESET.initialSetup.trains.find((t) => t.placement.where === "block" && t.placement.blockId === blockId);
-  if (!train) throw new Error(`初期配置にブロック ${blockId} の編成がありません`);
+/** 初期配置で、拠点に格納されている最後の編成のID（先頭の編成とは別の編成を、盤面へ置く検証用に使う）。 */
+function lastStoredIn(facilityId: string): string {
+  const trains = PRESET.initialSetup.trains.filter((t) => t.placement.where === "facility" && t.placement.facilityId === facilityId);
+  const train = trains.at(-1);
+  if (!train) throw new Error(`初期配置に拠点 ${facilityId} の編成がありません`);
   return train.id;
 }
 
@@ -58,11 +59,14 @@ function storedIn(facilityId: string): string {
   return train.id;
 }
 
-/** 検証に使う編成：各社の直通境界へ進める位置の編成と、車両基地に格納された編成。 */
+/**
+ * 検証に使う編成：各社の直通境界へ進める位置の編成と、車両基地に格納された編成。
+ * 初期配置は全編成が車両基地なので、running の2編成は startRunningMatch で駅構内の本線へ置く。
+ */
 const NODE_IDS = { aStart: "A-BEX-B-MAIN", bStart: "B-LAR-G-MAIN", aDepot: "A-DEPOT", bDepot: "B-DEPOT" } as const;
 const TRAIN_IDS = {
-  aRunning: trainAt(NODE_IDS.aStart),
-  bRunning: trainAt(NODE_IDS.bStart),
+  aRunning: lastStoredIn(NODE_IDS.aDepot),
+  bRunning: lastStoredIn(NODE_IDS.bDepot),
   aStored: storedIn(NODE_IDS.aDepot),
   bStored: storedIn(NODE_IDS.bDepot),
 } as const;
@@ -150,6 +154,33 @@ async function startMatch(): Promise<Record<CompanyId, Player>> {
   const byCompany = Object.fromEntries(players.map((p) => [p.company, p])) as Record<CompanyId, Player>;
   expect(Object.keys(byCompany).sort()).toEqual(["A", "B"]);
   return byCompany;
+}
+
+/**
+ * 入室後のルームの確定状態で、各社の車両基地の最後の編成を直通境界へ進める本線に進行状態で置く
+ * （TRAIN_IDS.aRunning / bRunning。基地の格納リストからも外す）。
+ */
+function placeRunningTrains(roomId: string): void {
+  const room = matchMaker.getLocalRoomById(roomId) as unknown as { session?: { state: GameState } } | undefined;
+  const state = room?.session?.state;
+  if (!state) throw new Error(`ルーム ${roomId} の状態が見つかりません`);
+  const placements = [
+    { trainId: TRAIN_IDS.aRunning, depotId: NODE_IDS.aDepot, blockId: NODE_IDS.aStart },
+    { trainId: TRAIN_IDS.bRunning, depotId: NODE_IDS.bDepot, blockId: NODE_IDS.bStart },
+  ];
+  for (const { trainId, depotId, blockId } of placements) {
+    const depot = state.board.nodes[depotId] as { storedTrainIds: string[] };
+    depot.storedTrainIds = depot.storedTrainIds.filter((id) => id !== trainId);
+    state.trains[trainId]!.placement = { where: "block", blockId };
+    state.trains[trainId]!.control = { motion: "go", selectedEdgeId: null };
+  }
+}
+
+/** startMatch のあと、両社の running 編成を盤面へ置いた状態で始める。 */
+async function startRunningMatch(): Promise<Record<CompanyId, Player>> {
+  const players = await startMatch();
+  placeRunningTrains(players.A.room.roomId);
+  return players;
 }
 
 async function request<T = unknown>(player: Player, type: string, payload?: unknown): Promise<Reply<T>> {
@@ -337,13 +368,13 @@ describe("入室と初期状態", () => {
     expectNoLeak(players.B.received, foreignIds("B"));
   });
 
-  it("正式な初期配置（駅構内10編成・車両基地8編成）で始まり、車両ストックや設定は配信されない", async () => {
+  it("正式な初期配置（各社の車両基地18編成・駅構内と線路上は空）で始まり、車両ストックや設定は配信されない", async () => {
     const players = await startMatch();
     for (const company of COMPANY_IDS) {
       const { view } = await initialStateOf(players[company]);
       const own = Object.values(view.trains);
-      expect(own.filter((t) => t.placement.where === "block")).toHaveLength(10);
-      expect(own.filter((t) => t.placement.where === "facility")).toHaveLength(8);
+      expect(own.filter((t) => t.placement.where === "block")).toHaveLength(0);
+      expect(own.filter((t) => t.placement.where === "facility")).toHaveLength(18);
       expect(own.every((t) => t.owner === company)).toBe(true);
       expect(view.difficulty).toBe("normal");
       const json = JSON.stringify(players[company].received);
@@ -421,7 +452,7 @@ describe("Ready・操作フェーズ", () => {
 
 describe("操作確定とターン解決", () => {
   it("両社の操作確定で解決され、結果が会社別に届いて次のターンへ進む", async () => {
-    const players = await startMatch();
+    const players = await startRunningMatch();
     seedWaiting(players.A.room.roomId, "A-ST-BEXLEY", { yellow: 1 });
     await enterOperation(players);
 
@@ -466,7 +497,7 @@ describe("操作確定とターン解決", () => {
   });
 
   it("黄色の乗客を乗せた列車が境界へ入ると受け取る側に渡り、以降は受け取った側だけが操作できる", async () => {
-    const players = await startMatch();
+    const players = await startRunningMatch();
     seedWaiting(players.A.room.roomId, "A-ST-BEXLEY", { yellow: 1 });
     // ターン1：A社が停止して黄色の乗客を回収。ターン2：進行して直通境界（B社が受け取る）へ入る
     await playTurn(players, { A: (turn) => trainOrder(turn, TRAIN_IDS.aRunning, "stop") });
@@ -502,7 +533,7 @@ describe("操作確定とターン解決", () => {
   });
 
   it("締切（実時間60秒）に達すると、未提出の会社は操作状態を引き継いで一度だけ解決される", { timeout: 90_000 }, async () => {
-    const players = await startMatch();
+    const players = await startRunningMatch();
     await enterOperation(players);
     const { endsAt } = players.A.states.at(-1)!.view.turnState.timer;
     expect(endsAt).not.toBeNull();
@@ -551,7 +582,7 @@ describe("不正な要求の拒否", () => {
   });
 
   it("他社の列車・拠点への操作や壊れた操作を、相手の情報を明かさずに拒否し、状態を変えない", async () => {
-    const players = await startMatch();
+    const players = await startRunningMatch();
     await enterOperation(players);
     const before = await initialStateOf(players.A);
 
@@ -579,7 +610,7 @@ describe("不正な要求の拒否", () => {
   });
 
   it("二重提出と、解決後の同じターンへの提出を拒否し、解決は一度だけ行われる", async () => {
-    const players = await startMatch();
+    const players = await startRunningMatch();
     await enterOperation(players);
     accepted(await request(players.A, COOP_MESSAGE.commitTurn, trainOrder(1, TRAIN_IDS.aRunning, "stop")));
     expectRejected(await request(players.A, COOP_MESSAGE.commitTurn, noop(1)), "alreadySubmitted");
@@ -597,7 +628,7 @@ describe("不正な要求の拒否", () => {
 
 describe("情報秘匿", () => {
   it("両社が受け取るすべてのペイロードに、相手の非公開情報（盤面・山札・乱数・ログ・未確定操作）がない", async () => {
-    const players = await startMatch();
+    const players = await startRunningMatch();
     await enterOperation(players);
     accepted(await request(players.A, COOP_MESSAGE.commitTurn, trainOrder(1, TRAIN_IDS.aRunning, "stop")));
     await vi.waitFor(() => expect(players.B.states.at(-1)?.view.turnState.submittedByCompany.A).toBe(true));
@@ -620,8 +651,8 @@ describe("情報秘匿", () => {
 
 describe("複数ルーム", () => {
   it("ルーム間で状態が独立している", async () => {
-    const first = await startMatch();
-    const second = await startMatch();
+    const first = await startRunningMatch();
+    const second = await startRunningMatch();
     expect(first.A.room.roomId).not.toBe(second.A.room.roomId);
     const before = await initialStateOf(second.A);
     await initialStateOf(second.B);
