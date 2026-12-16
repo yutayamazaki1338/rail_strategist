@@ -411,12 +411,42 @@ export interface DeckPresetConfig {
   normalDrawsPerTurn?: number;
 }
 
+/** 未登場の特殊車両のストック（盤面に出ていない王宮列車・貨物列車の編成数）。 */
+export interface VehicleStock {
+  royal: number;
+  freight: number;
+}
+
+/** 車両カードの総数（ゲーム共通の固定条件。初期配置の配分は調整できるが、総数は変えない）。 */
+export interface VehicleTotals {
+  /** 各社の普通列車。 */
+  local: PerCompany<number>;
+  /** 王宮列車（特別仕様車）。 */
+  royal: number;
+  /** 貨物列車。 */
+  freight: number;
+}
+
+/** 車両カードの総数（docs/16 2章）：A社・B社の普通列車18編成ずつ、王宮列車2編成、貨物列車4編成。 */
+export const VEHICLE_TOTALS: VehicleTotals = {
+  local: { A: 18, B: 18 },
+  royal: 2,
+  freight: 4,
+};
+
+/** 車両カードの総数の合計（42）。 */
+export function getTotalVehicles(totals: VehicleTotals = VEHICLE_TOTALS): number {
+  return totals.local.A + totals.local.B + totals.royal + totals.freight;
+}
+
 /** 初期盤面（ゲーム開始時の配置）。 */
 export interface InitialSetup {
   /** 初期配置の列車（ブロック上・車両基地・終点車庫内を含む）。 */
   trains: Train[];
   /** 駅ごとの初期待機乗客（省略した駅は 0 人）。 */
   stationPassengers?: Partial<Record<StationId, PassengerCounts>>;
+  /** 未登場の特殊車両のストック（省略時は未登場なし）。 */
+  vehicleStock?: VehicleStock;
 }
 
 /** 難易度プリセット。 */
@@ -475,6 +505,8 @@ export interface GameState {
   requests: PerCompany<RequestState>;
   score: ScoreState;
   countdowns: SpawnCountdown[];
+  /** 未登場の特殊車両のストック。プリセットから生成した状態のみ持つ（クライアントへは配信しない）。 */
+  vehicleStock?: VehicleStock;
   /** これまでのターンのログ（NFR-05）。 */
   turnLogs: TurnLogRecord[];
   startedAt: UnixTimeMs;

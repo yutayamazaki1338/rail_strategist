@@ -30,6 +30,7 @@ import type {
   CompanyId,
   GamePhase,
   GameState,
+  PenaltyValues,
   PerCompany,
   ResolutionSummary,
   TurnNumber,
@@ -65,7 +66,17 @@ export type SessionEvent =
   | { type: "resolved"; outcome: TurnOutcome }
   | { type: "aborted"; message: CoopAbortedMessage };
 
+/** ルームが保持する、ターン解決に渡す設定（難易度プリセットの値）。省略した項目は解決処理の既定値を使う。 */
+export interface TurnRules {
+  /** 減点要因ごとの減点値。 */
+  penaltyValues?: PenaltyValues;
+  /** 各社が毎ターン引く通常の山札の枚数。 */
+  normalDrawsPerTurn?: number;
+}
+
 export interface CoopSessionOptions {
+  /** ターン解決に渡す設定。セッション作成時に複製して保持するので、あとから呼び出し側が変更しても影響しない。 */
+  turnRules?: TurnRules;
   /** ターン解決の関数。既定は resolveSampleTurn（テストで失敗を注入するために差し替えられる）。 */
   resolve?: typeof resolveSampleTurn;
 }
@@ -137,12 +148,14 @@ export class CoopSession {
   /** 会社ごとの、直近の解決結果のうち公開できる部分。 */
   private lastResolution: PerCompany<ResolutionSummary | null> = { A: null, B: null };
   private readonly resolveTurn: typeof resolveSampleTurn;
+  private readonly turnRules: TurnRules;
 
   /** initial は複製して持つ（呼び出し側の状態は変更しない）。status は matching であること。 */
   constructor(initial: GameState, options: CoopSessionOptions = {}) {
     if (initial.status !== "matching") throw new Error("開始前（matching）の状態を渡してください");
     this.game = structuredClone(initial);
     this.resolveTurn = options.resolve ?? resolveSampleTurn;
+    this.turnRules = structuredClone(options.turnRules ?? {});
   }
 
   /** 確定状態。読み取り専用で、変更しないこと（配信は getStateMessage などで会社別に組み立てる）。 */
@@ -265,7 +278,7 @@ export class CoopSession {
         const actions = this.pending[company];
         if (actions) applied = applyTurnActions(applied, actions, company);
       }
-      const resolution = this.resolveTurn(applied, undefined, now);
+      const resolution = this.resolveTurn(applied, this.turnRules.penaltyValues, now, this.turnRules.normalDrawsPerTurn);
       const summaries: PerCompany<ResolutionSummary> = {
         A: buildResolutionSummary(prev, resolution, "A"),
         B: buildResolutionSummary(prev, resolution, "B"),

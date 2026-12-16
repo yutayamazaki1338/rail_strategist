@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { getMoveOptions } from "../../shared/engine/resolveSampleTurn";
+import { createPresetGameState } from "../../shared/engine/createPresetGameState";
+import { getMoveOptions, resolveSampleTurn } from "../../shared/engine/resolveSampleTurn";
 import { COOP_NODE_IDS, COOP_TRAIN_IDS, createCoopGameState } from "../../shared/fixtures/coopGameState";
 import type { TurnActions } from "../../shared/messages/protocol";
 import type { CompanyId, GameState } from "../../shared/types/game";
@@ -7,6 +8,7 @@ import { COMPANY_IDS, TOTAL_TURNS } from "../../shared/types/game";
 import type { LocalTrain } from "../../shared/types/train";
 import type { CoopResult, SessionEvent } from "./coopSession";
 import { CoopSession } from "./coopSession";
+import { loadPreset } from "./loadPreset";
 
 const T0 = Date.UTC(2026, 0, 1, 0, 0, 0);
 const LIMIT_MS = 60_000;
@@ -438,5 +440,68 @@ describe("入力の保護", () => {
     const state = initialState();
     state.status = "playing";
     expect(() => new CoopSession(state)).toThrow();
+  });
+});
+
+describe("プリセット設定の反映", () => {
+  const rules = {
+    penaltyValues: { overCapacity: 4, blockedAhead: 3, royalTrainStopped: 2, freightNotArrived: 5, yellowNotDelivered: 6 },
+    normalDrawsPerTurn: 3,
+  };
+  const turnDraws = (outcome: ReturnType<typeof expectResolved>, company: CompanyId) =>
+    outcome.resolution.log.spawns.filter((sp) => sp.reason === "turn" && sp.company === company).length;
+
+  function sessionWith(options: ConstructorParameters<typeof CoopSession>[1]): CoopSession {
+    const session = new CoopSession(initialState(), options);
+    session.start(T0);
+    return session;
+  }
+
+  it("ルーム設定の減点値とドロー枚数を、毎ターンの解決処理へ渡す", () => {
+    const resolve = vi.fn(resolveSampleTurn);
+    const session = sessionWith({ turnRules: rules, resolve });
+    playTurn(session, T0);
+    playTurn(session, T0 + 1000);
+    expect(resolve).toHaveBeenCalledTimes(2);
+    for (const call of resolve.mock.calls) {
+      expect(call[1]).toEqual(rules.penaltyValues);
+      expect(call[3]).toBe(3);
+    }
+  });
+
+  it("ドロー枚数の設定が実際の乗客発生に反映される", () => {
+    for (const draws of [0, 1, 3]) {
+      const outcome = playTurn(sessionWith({ turnRules: { normalDrawsPerTurn: draws } }), T0);
+      expect(turnDraws(outcome, "A")).toBe(draws);
+      expect(turnDraws(outcome, "B")).toBe(draws);
+    }
+  });
+
+  it("設定を省略すると既存の既定値（通常ドロー2枚）で解決する", () => {
+    const resolve = vi.fn(resolveSampleTurn);
+    const outcome = playTurn(sessionWith({ resolve }), T0);
+    expect(resolve.mock.calls[0]![1]).toBeUndefined();
+    expect(resolve.mock.calls[0]![3]).toBeUndefined();
+    expect(turnDraws(outcome, "A")).toBe(2);
+  });
+
+  it("作成後に渡した設定オブジェクトを書き換えても、セッションの設定は変わらない", () => {
+    const mutable = { normalDrawsPerTurn: 1 };
+    const session = sessionWith({ turnRules: mutable });
+    mutable.normalDrawsPerTurn = 5;
+    expect(turnDraws(playTurn(session, T0), "A")).toBe(1);
+  });
+
+  it("プリセットから生成した全盤面の状態を、25ターン最後まで同期処理で進められる", () => {
+    const preset = loadPreset();
+    const state = createPresetGameState(preset, { gameId: "room-1", now: T0, seed: 7, mode: "multi" });
+    const session = new CoopSession(state, {
+      turnRules: { penaltyValues: preset.penaltyValues, normalDrawsPerTurn: preset.deck.normalDrawsPerTurn },
+    });
+    session.start(T0);
+    for (let i = 0; i < TOTAL_TURNS; i++) playTurn(session, T0 + i * 1000);
+    expect(session.state.status).toBe("finished");
+    expect(session.state.vehicleStock).toEqual({ royal: 2, freight: 4 });
+    expect(Object.keys(session.state.trains)).toHaveLength(36);
   });
 });

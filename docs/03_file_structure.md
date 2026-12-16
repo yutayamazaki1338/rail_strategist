@@ -235,6 +235,40 @@ rail_strategist/
 
 既存の `useBoardTurn.ts`、`screenPhase.ts`、`BoardRails.tsx`、`BoardStations.tsx`、`BoardTrains.tsx`、ソロ・Bot用モック、サーバー側の `CoopGameRoom.ts`・`coopSession.ts`・`clientGameView.ts`、`protocol.ts` は原則として再利用する。対象外の変更が必要と判明した場合は理由を報告して設計・工程表を見直す。
 
+## ゲーム初期設定・初期配置管理で変更するファイル
+
+[16 ゲーム初期設定・初期配置管理設計](16_game_initial_setup_design.md) の実装用。対象ブランチは `dev-game-initial-setup`。単一難易度の初期設定から最低限遊べる状態を作る。配置編集UIは対象外とし、JSONによる設定管理を採用する。
+
+### 工程1〜23のファイルと変更内容・工数（見積もり）
+
+| 工程 | 機能 | ファイル | 区分 | 変更内容 | 工数（時間） |
+| --- | --- | --- | --- | --- | ---: |
+| 1 | 設計 | `docs/16_game_initial_setup_design.md` | 新規 | 初期配置と単一プリセットの設計。 | 0.5 |
+| 2 | 設計 | `docs/03_file_structure.md` | 変更 | 工程・対象ファイル・工期の定義。 | 0.5 |
+| 3 | 設計 | `docs/README.md` | 変更 | 設計書一覧に追加。 | 0.25 |
+| 4 | 型定義 | `src/shared/types/game.ts` | 変更 | 既存プリセット型に車両ストックの情報を追加。 | 0.75 |
+| 5 | 型テスト | `src/shared/types/game.test.ts` | 変更 | 車両ストック・型補助の検証。 | 0.5 |
+| 6 | 設定 | `config/presets/normal.json` | 新規 | 36編成の初期配置、残り6ストック、山札、暫定値を定義。 | 1 |
+| 7 | 設定検証 | `src/shared/engine/validatePreset.ts` | 新規 | JSON構造、参照ID、車両・乗客・拠点制約を検証。 | 2 |
+| 8 | 設定検証テスト | `src/shared/engine/validatePreset.test.ts` | 新規 | 正常・異常データの検証。 | 1 |
+| 9 | 読み込み | `src/server/engine/loadPreset.ts` | 新規 | サーバーで固定プリセットを読み、検証済み設定を渡す。 | 0.75 |
+| 10 | 読み込みテスト | `src/server/engine/loadPreset.test.ts` | 新規 | ファイル不存在・不正JSON・正常読込を検証。 | 0.5 |
+| 11 | 初期状態生成 | `src/shared/engine/createPresetGameState.ts` | 新規 | 全盤面に配置・格納リスト・山札・ストックを生成。 | 2 |
+| 12 | 初期状態テスト | `src/shared/engine/createPresetGameState.test.ts` | 新規 | 配分・シャッフル・独立性・参加者を検証。 | 1 |
+| 13 | ターン処理 | `src/shared/engine/resolveSampleTurn.ts` | 変更 | プリセットの減点・通常ドローを反映、既存既定値を維持。 | 1.5 |
+| 14 | ターン処理テスト | `src/shared/engine/resolveSampleTurn.test.ts` | 変更 | 設定変更がドローと減点に反映されることを検証。 | 1 |
+| 15 | 同期処理 | `src/server/engine/coopSession.ts` | 変更 | ルーム設定を各ターンの解決処理に渡す。 | 1 |
+| 16 | 同期処理テスト | `src/server/engine/coopSession.test.ts` | 変更 | プリセット反映と既存同期の回帰を検証。 | 0.75 |
+| 17 | 協力ルーム | `src/server/rooms/CoopGameRoom.ts` | 変更 | 人同士のルームでプリセットから状態を生成、Botモック維持。 | 1 |
+| 18 | 協力ルームテスト | `src/server/rooms/CoopGameRoom.test.ts` | 変更 | 初期配置・25ターン・秘匿と同期の回帰。 | 1.5 |
+| 19 | ソロルーム | `src/server/rooms/GameRoom.ts` | 変更 | 固定サンプルからプリセット生成へ切り替え、既存Bot参加者と通信を維持。 | 1 |
+| 20 | ソロルームテスト | `src/server/rooms/GameRoom.test.ts` | 変更 | 正式配置・操作・終了・初期化失敗時の枠解放を検証。 | 1 |
+| 21 | Docker | `Dockerfile` | 変更 | 実行イメージへ設定ファイルを含める。 | 0.5 |
+| 22 | 説明書 | `README.md` | 変更 | 設定ファイルの編集方法・起動方法・対象範囲を明記。 | 0.5 |
+| 23 | 最終検証 | なし（編集なし） | 検証 | 型チェック、全テスト、ビルド、Docker、ソロ・2ブラウザ協力プレイを確認。 | 2.5 |
+
+合計：**23時間（目安：8時間作業で約2.9日、確認待ち・バランス調整時間を除く）**。工数は仮見積もりであり、実装やテストの状況により見直す。工程1〜3は設計書整備、工程4以降は未実施。既存の正式盤面生成・フィクスチャ、通信仕様は原則再利用する。特殊列車の未確定出現ルールや初期設定編集UIは対象外。
+
 ## 運行画面の構成
 
 運行画面は `src/client/components/BoardCanvas.tsx` を入口とする。`BoardCanvas` は画面を組み立てるだけで、描画の中身・ターン進行・座標計算はそれぞれのファイルに分けている。スタイルはすべて `BoardCanvas.css` の `bc-` クラスを使う。

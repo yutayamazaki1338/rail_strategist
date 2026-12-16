@@ -6,13 +6,26 @@ import {
   OPERATION_TIME_LIMIT_SEC,
   REQUEST_KINDS,
   REQUEST_LIMIT_PER_KIND,
+  VEHICLE_TOTALS,
   canSendRequest,
   createEmptyPenaltyCounts,
   createEmptyPenaltySummary,
   createEmptyRequestState,
   getAvailableRequestKinds,
   getTeamPenaltyTotal,
+  getTotalVehicles,
 } from "./game";
+
+describe("車両カードの総数", () => {
+  it("ドキュメントの仕様値（普通18×2・王宮2・貨物4・合計42）と一致する", () => {
+    expect(VEHICLE_TOTALS).toEqual({ local: { A: 18, B: 18 }, royal: 2, freight: 4 });
+    expect(getTotalVehicles()).toBe(42);
+  });
+
+  it("引数で渡した総数を合計する", () => {
+    expect(getTotalVehicles({ local: { A: 1, B: 2 }, royal: 3, freight: 4 })).toBe(10);
+  });
+});
 
 describe("定数", () => {
   it("ドキュメントの仕様値と一致する", () => {

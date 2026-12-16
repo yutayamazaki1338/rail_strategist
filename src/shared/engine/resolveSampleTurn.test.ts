@@ -5,7 +5,7 @@ import type { PassengerCounts } from "../types/passenger";
 import { getTotalPassengers } from "../types/passenger";
 import type { Train } from "../types/train";
 import { NODE_IDS, STATION_IDS, TRAIN_IDS, createInitialSampleBoardState } from "../fixtures/sampleBoardState";
-import { getExitOptions, getMoveOptions, resolveSampleTurn } from "./resolveSampleTurn";
+import { SAMPLE_PENALTY_VALUES, getExitOptions, getMoveOptions, resolveSampleTurn } from "./resolveSampleTurn";
 
 const NOW = 0;
 
@@ -294,5 +294,54 @@ describe("resolveSampleTurn", () => {
       expect(getTotalPassengers(station.waiting)).toBeLessThanOrEqual(station.capacity);
     }
     expect(state.score.byCompany.A.counts.overCapacity).toBeGreaterThan(0);
+  });
+});
+
+describe("プリセットの設定の反映", () => {
+  const turnDraws = (log: { spawns: { reason: string; company: string }[] }, company: string) =>
+    log.spawns.filter((sp) => sp.reason === "turn" && sp.company === company).length;
+
+  it("通常ドロー枚数を指定すると、その枚数だけ毎ターン引く", () => {
+    for (const draws of [0, 1, 3]) {
+      const { log } = resolveSampleTurn(createInitialSampleBoardState(NOW), undefined, NOW, draws);
+      // チュートリアル盤面の山札は A社の駅だけなので、A社で確かめる
+      expect(turnDraws(log, "A")).toBe(draws);
+    }
+  });
+
+  it("通常ドロー枚数を省略すると既定の2枚を引き、明示した場合と同じ結果になる", () => {
+    const s = createInitialSampleBoardState(NOW);
+    const { log } = resolveSampleTurn(s, undefined, NOW);
+    expect(turnDraws(log, "A")).toBe(2);
+    expect(resolveSampleTurn(s, SAMPLE_PENALTY_VALUES, NOW, 2)).toEqual(resolveSampleTurn(s, undefined, NOW));
+  });
+
+  it("減点値の指定が減点イベントと会社別・チームの集計に反映される", () => {
+    const blocked = (values?: typeof SAMPLE_PENALTY_VALUES) => {
+      const s = createInitialSampleBoardState(NOW);
+      const t2 = s.trains[TRAIN_IDS.atStation]!;
+      t2.placement = { where: "block", blockId: NODE_IDS.fwBlue2 };
+      t2.control.motion = "stop";
+      return resolveSampleTurn(s, values, NOW);
+    };
+    const base = blocked();
+    const tripled = blocked({ ...SAMPLE_PENALTY_VALUES, blockedAhead: 3 });
+
+    const event = (r: ReturnType<typeof blocked>) => r.log.penaltyEvents.find((e) => e.kind === "blockedAhead")!;
+    expect(event(base).points).toBe(1);
+    expect(event(tripled)).toMatchObject({ count: 1, points: 3 });
+    expect(tripled.state.score.byCompany.A.points.blockedAhead).toBe(3);
+    expect(tripled.state.score.teamTotal - base.state.score.teamTotal).toBe(2);
+  });
+
+  it("減点値 0 を指定すると、減点イベントは記録されるが点数は加算されない", () => {
+    const s = createInitialSampleBoardState(NOW);
+    const t2 = s.trains[TRAIN_IDS.atStation]!;
+    t2.placement = { where: "block", blockId: NODE_IDS.fwBlue2 };
+    t2.control.motion = "stop";
+    const { log, state } = resolveSampleTurn(s, { ...SAMPLE_PENALTY_VALUES, blockedAhead: 0 }, NOW);
+    expect(log.penaltyEvents.find((e) => e.kind === "blockedAhead")).toMatchObject({ count: 1, points: 0 });
+    expect(state.score.byCompany.A.counts.blockedAhead).toBe(1);
+    expect(state.score.byCompany.A.points.blockedAhead).toBe(0);
   });
 });
