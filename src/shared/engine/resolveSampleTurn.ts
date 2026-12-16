@@ -10,7 +10,8 @@
  * - 出庫予約はターンの解決で解除する（成功しても失敗しても使われなくても、次ターンは予約なし）
  * - 出庫：車両基地は緑線・青線に各1編成（先に入庫した編成から）、終点車庫は1編成。在庫が予約数より少ないときは、
  *   残る1編成が緑線→青線の順に空いている方向へ出る（docs/17 3章）
- * - 積み込み基地からの自動出庫・貨物列車の発生（TBD-02）：未実装
+ * - 貨物列車の発生・積み込み基地からの自動出庫（TBD-02）と王宮列車の出現・経路（TBD-14）：暫定仕様で
+ *   specialTrains.ts が処理する（docs/17 4.1章）。プリセットから作った状態（specialSchedule あり）のみ
  * - 普通列車の入庫：所有会社（owner）の車両基地のみ。直通後も編成の所有会社で判定する
  * - 目的地へ到着した貨物列車（TBD-02）：盤面から外す
  * - 王宮列車の経路（TBD-14）：既定の移動先を使う。車両基地へ入庫したら盤面から外す
@@ -73,6 +74,7 @@ import {
 import type { Train } from "../types/train";
 import { createDefaultControl, createStoredControl } from "../types/train";
 import { shuffle } from "./random";
+import { assignRoyalRoutes, computeSpawnCountdowns, departSpecialTrains } from "./specialTrains";
 
 /** 減点値を指定しないときの既定値（すべて1点。ルームでは難易度プリセットの値を渡す）。 */
 export const SAMPLE_PENALTY_VALUES: PenaltyValues = {
@@ -267,6 +269,8 @@ export function resolveSampleTurn(
   }
 
   // ---- ① 操作反映（移動） ----
+  // 王宮列車はシステムが運行する：目的地の車両基地への最短経路の次のエッジを選ぶ
+  assignRoyalRoutes(state, getMoveOptions);
   const trains = Object.values(state.trains);
   const occupancy = new Map<NodeId, TrainId>();
   for (const t of trains) if (t.placement.where === "block") occupancy.set(t.placement.blockId, t.id);
@@ -494,6 +498,9 @@ export function resolveSampleTurn(
   } else {
     state.turnState.turn = turn + 1;
     state.turnState.timer = { phase: "ready", startedAt: now, endsAt: null, durationSec: null };
+    // 次のターンに発車する特殊列車を盤面に出し、運行画面の次回予定を更新する（docs/17 4章）
+    for (const text of departSpecialTrains(state)) say("spawn", text);
+    if (state.specialSchedule) state.countdowns = computeSpawnCountdowns(state.specialSchedule, state.turnState.turn);
   }
   state.turnState.readyByCompany = { A: false, B: false };
   state.turnState.submittedByCompany = { A: false, B: false };
