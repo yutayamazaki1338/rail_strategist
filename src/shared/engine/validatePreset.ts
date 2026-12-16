@@ -3,13 +3,13 @@
  *
  * 外部から読み込んだ値を `DifficultyPreset` として使えるかを、盤面に照らして確かめる。
  * 不正な設定は理由の一覧つきで拒否し、検証用データへの無言のフォールバックはしない。
- * 未確定のルール（特殊列車の出現スケジュール、操作時間の変更など）は、未対応の設定として拒否する。
+ * 未確定のルール（操作時間の変更、周期的な特殊列車の出現など）は、未対応の設定として拒否する。
  */
 
 import type { Board } from "../types/board";
 import { canTrainKindEnterFacility, getFacilityCapacity, isBlock, isFacility } from "../types/board";
 import type { DifficultyPreset, DifficultyPresetId } from "../types/game";
-import { COMPANY_IDS, OPERATION_TIME_LIMIT_SEC, PENALTY_KINDS, VEHICLE_TOTALS } from "../types/game";
+import { COMPANY_IDS, OPERATION_TIME_LIMIT_SEC, PENALTY_KINDS, TOTAL_TURNS, VEHICLE_TOTALS } from "../types/game";
 import type { DeckCardSpec, PassengerCounts } from "../types/passenger";
 import { DECK_KINDS, PASSENGER_COLORS, getTotalPassengers, isValidCardSpec } from "../types/passenger";
 import type { LocalTrain } from "../types/train";
@@ -52,11 +52,8 @@ export function validatePreset(raw: unknown, board: Board): PresetValidationResu
     }
   }
 
-  // ---- 特殊列車の出現スケジュール（未確定ルールのため空のみ） ----
-  for (const key of ["freightSchedule", "royalSchedule"] as const) {
-    if (!Array.isArray(raw[key])) fail(key, "配列ではありません");
-    else if (raw[key].length > 0) fail(key, "特殊列車の出現は未対応です（空にしてください）");
-  }
+  // ---- 特殊列車の出現スケジュール ----
+  validateSpecialSchedules(raw, board, fail);
 
   // ---- 山札 ----
   if (!isRecord(raw.deck)) fail("deck", "オブジェクトではありません");
@@ -92,6 +89,67 @@ export function validatePreset(raw: unknown, board: Board): PresetValidationResu
 
   if (errors.length > 0) return { ok: false, errors };
   return { ok: true, preset: structuredClone(raw) as unknown as DifficultyPreset };
+}
+
+/**
+ * 特殊列車の出現スケジュールの検証（docs/17 4章）。
+ * 出現は指定ターン（atTurn）のみ。ターンは2〜最終ターン（発車は前のターンの解決で行うため、第1ターンは指定できない）。
+ * 参照先の盤面ノードと、車両ストック（初期配置の vehicleStock）を超えない編成数を確かめる。
+ */
+function validateSpecialSchedules(
+  raw: Record<string, unknown>,
+  board: Board,
+  fail: (path: string, message: string) => void,
+): void {
+  const stock = isRecord(raw.initialSetup) && isRecord(raw.initialSetup.vehicleStock) ? raw.initialSetup.vehicleStock : null;
+
+  const validateTiming = (path: string, timing: unknown): void => {
+    if (!isRecord(timing) || timing.type !== "atTurn") return fail(`${path}.timing`, "出現タイミングは atTurn（指定ターン）のみ対応です");
+    const { turn } = timing;
+    if (typeof turn !== "number" || !Number.isInteger(turn) || turn < 2 || turn > TOTAL_TURNS) {
+      fail(`${path}.timing.turn`, `ターンは2〜${TOTAL_TURNS}の整数にしてください`);
+    }
+  };
+
+  // ---- 貨物列車 ----
+  if (!Array.isArray(raw.freightSchedule)) fail("freightSchedule", "配列ではありません");
+  else {
+    let total = 0;
+    raw.freightSchedule.forEach((spec: unknown, i: number) => {
+      const path = `freightSchedule[${i}]`;
+      if (!isRecord(spec)) return fail(path, "オブジェクトではありません");
+      validateTiming(path, spec.timing);
+      for (const key of ["originId", "destinationId"] as const) {
+        const node = typeof spec[key] === "string" ? board.nodes[spec[key]] : undefined;
+        if (!node || !isFacility(node) || node.facilityKind !== "cargoBase") fail(`${path}.${key}`, "存在しない積み込み基地です");
+      }
+      if (spec.originId === spec.destinationId) fail(path, "発生元と目的地は別の積み込み基地にしてください");
+      if (!isCount(spec.count) || spec.count < 1) fail(`${path}.count`, "編成数は1以上の整数にしてください");
+      else total += spec.count;
+    });
+    if (stock && isCount(stock.freight) && total > stock.freight) {
+      fail("freightSchedule", `貨物列車の編成数の合計（${total}）が未登場ストック（${stock.freight}）を超えています`);
+    }
+  }
+
+  // ---- 王宮列車（1件につき1編成） ----
+  if (!Array.isArray(raw.royalSchedule)) fail("royalSchedule", "配列ではありません");
+  else {
+    raw.royalSchedule.forEach((spec: unknown, i: number) => {
+      const path = `royalSchedule[${i}]`;
+      if (!isRecord(spec)) return fail(path, "オブジェクトではありません");
+      validateTiming(path, spec.timing);
+      const spawn = typeof spec.spawnBlockId === "string" ? board.nodes[spec.spawnBlockId] : undefined;
+      if (!spawn || !isBlock(spawn)) fail(`${path}.spawnBlockId`, "存在しないブロックです");
+      const destination = typeof spec.destinationId === "string" ? board.nodes[spec.destinationId] : undefined;
+      if (!destination || !isFacility(destination) || destination.facilityKind !== "depot") {
+        fail(`${path}.destinationId`, "存在しない車両基地です");
+      }
+    });
+    if (stock && isCount(stock.royal) && raw.royalSchedule.length > stock.royal) {
+      fail("royalSchedule", `王宮列車の編成数（${raw.royalSchedule.length}）が未登場ストック（${stock.royal}）を超えています`);
+    }
+  }
 }
 
 function validateInitialSetup(
