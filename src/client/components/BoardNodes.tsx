@@ -3,10 +3,11 @@
  * BoardCanvas.tsx から切り出した。スタイルは BoardCanvas.css のクラスを使う。
  */
 
-import type { BlockNode, Board, FacilityNode, NodeId } from "../../shared/types/board";
-import { getFacilityTrainCount, getNextExitTrainId, isBlock, isExitReservable } from "../../shared/types/board";
+import type { BlockNode, Board, FacilityNode, LineColor, NodeId } from "../../shared/types/board";
+import { getFacilityTrainCount, isBlock, isExitReservable } from "../../shared/types/board";
 import { getNodeDisplayName, getReservedExitEdges } from "../../shared/engine/resolveSampleTurn";
 import type { NodeLayout } from "./boardLayout";
+import { getExitLines } from "./boardOrders";
 
 /**
  * ブロック。hidden は協力プレイ（サーバー同期）で、直通境界の管轄を区別するときだけ渡す。
@@ -59,7 +60,9 @@ export function BlockShape({
   );
 }
 
-const CYCLE_HINT = "クリックで切り替え：予約なし → 出庫先1 → 出庫先2 → 予約なし（先に入庫した編成から出庫）";
+const CYCLE_HINT = "クリックで切り替え：予約なし → 出庫先 → 予約なし（この方向へ、先に入庫した編成から出庫）";
+
+const LINE_LABEL: Readonly<Record<LineColor, string>> = { green: "緑", blue: "青" };
 
 /** 出庫先の短い名前（幅の狭い終点車庫のボタン用）。駅構内ブロックは「緑／青＋本線／待避」。 */
 function shortTargetName(board: Board, nodeId: NodeId): string {
@@ -89,7 +92,8 @@ export function FacilityShape({
   node: NodeLayout;
   blocked: boolean;
   disabled: boolean;
-  onCycleExit: () => void;
+  /** 方向（緑線・青線）ごとの出庫予約を切り替える。 */
+  onCycleExit: (line: LineColor) => void;
 }) {
   const x = node.cx - node.w / 2;
   const y = node.cy - node.h / 2;
@@ -121,23 +125,34 @@ export function FacilityShape({
     facility.facilityKind === "cargoBase" && !facility.name.startsWith(companyLabel)
       ? `${companyLabel} ${facility.name}`
       : facility.name;
-  const nextId = getNextExitTrainId(facility);
   const reservable = isExitReservable(facility);
-  const reserved = getReservedExitEdges(board, facility)[0] ?? null;
-  const canPress = reservable && !disabled && (count > 0 || reserved !== null);
+  const exitLines = reservable ? getExitLines(board, facility) : [];
+  const reservedEdges = getReservedExitEdges(board, facility);
   const btnY = y + node.h - 30;
-  const fullLabel = reserved
-    ? `出庫 ▸ ${getNodeDisplayName(board, reserved.to)}${nextId ? `（${nextId}）` : ""}`
-    : count > 0
-      ? `出庫：予約なし（次は ${nextId}）`
-      : "出庫：格納編成なし";
-  const buttonText = compact
-    ? reserved
-      ? `出庫▸${shortTargetName(board, reserved.to)}`
+  // 出庫ボタンは出庫できる方向ごとに1つ（車両基地は緑線・青線の2つ、終点車庫は1つ）を横に並べる
+  const gap = 6;
+  const btnW = (node.w - 20 - gap * (exitLines.length - 1)) / Math.max(exitLines.length, 1);
+  const exitButtons = exitLines.map((line, i) => {
+    const reserved = reservedEdges.find((e) => e.line === line) ?? null;
+    const lineName = `${LINE_LABEL[line]}線`;
+    const fullLabel = reserved
+      ? `${lineName}の出庫 ▸ ${getNodeDisplayName(board, reserved.to)}`
       : count > 0
-        ? "予約なし"
-        : "編成なし"
-    : fullLabel;
+        ? `${lineName}の出庫：予約なし`
+        : `${lineName}の出庫：格納編成なし`;
+    const text = compact
+      ? reserved
+        ? `出庫▸${shortTargetName(board, reserved.to)}`
+        : count > 0
+          ? "予約なし"
+          : "編成なし"
+      : reserved
+        ? `${LINE_LABEL[line]}▸${shortTargetName(board, reserved.to)}`
+        : count > 0
+          ? `${LINE_LABEL[line]}：予約なし`
+          : `${LINE_LABEL[line]}：—`;
+    return { line, reserved, lineName, fullLabel, text, bx: x + 10 + i * (btnW + gap), canPress: !disabled && (count > 0 || reserved !== null) };
+  });
   const variant = facility.facilityKind === "cargoBase" ? ` bc-facility--${facility.variant}` : "";
 
   return (
@@ -153,21 +168,24 @@ export function FacilityShape({
         {countLabel}
       </text>
       {reservable ? (
-        <g
-          className={`bc-exit-btn${reserved ? " is-reserved" : ""}${canPress ? "" : " is-disabled"}`}
-          onClick={(e) => {
-            e.stopPropagation();
-            if (canPress) onCycleExit();
-          }}
-          role="button"
-          aria-label={`${name}の出庫予約を切り替える`}
-        >
-          <title>{compact ?`${CYCLE_HINT}（${fullLabel}）` : CYCLE_HINT}</title>
-          <rect x={x + 10} y={btnY} width={node.w - 20} height={22} rx={11} className="bc-exit-btn__body" />
-          <text x={node.cx} y={btnY + 15} textAnchor="middle" className="bc-exit-btn__text">
-            {buttonText}
-          </text>
-        </g>
+        exitButtons.map((b) => (
+          <g
+            key={b.line}
+            className={`bc-exit-btn bc-exit-btn--${b.line}${b.reserved ? " is-reserved" : ""}${b.canPress ? "" : " is-disabled"}`}
+            onClick={(e) => {
+              e.stopPropagation();
+              if (b.canPress) onCycleExit(b.line);
+            }}
+            role="button"
+            aria-label={`${name}の${b.lineName}の出庫予約を切り替える`}
+          >
+            <title>{`${CYCLE_HINT}（${b.fullLabel}）`}</title>
+            <rect x={b.bx} y={btnY} width={btnW} height={22} rx={11} className="bc-exit-btn__body" />
+            <text x={b.bx + btnW / 2} y={btnY + 15} textAnchor="middle" className="bc-exit-btn__text">
+              {b.text}
+            </text>
+          </g>
+        ))
       ) : (
         <text x={node.cx} y={btnY + 15} textAnchor="middle" className="bc-facility__note">
           出庫はシステムが自動で行います
