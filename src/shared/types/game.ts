@@ -380,8 +380,8 @@ export type DifficultyPresetId = "easy" | "normal" | "hard";
 /**
  * 特殊列車（貨物・王宮）の出現タイミング。
  * 発生条件の詳細（TBD-02）が決まったら種別を追加する。
- * - atTurn: 指定ターンに出現する
- * - every:  startTurn から interval ターンごとに出現する
+ * - atTurn: 指定ターンに出現する（プリセットで受理するのはこの種別のみ）
+ * - every:  startTurn から interval ターンごとに出現する（未対応。プリセットの検証で拒否する）
  */
 export type SpawnTiming =
   | { type: "atTurn"; turn: TurnNumber }
@@ -392,15 +392,25 @@ export interface FreightSpawnSpec {
   timing: SpawnTiming;
   /** 発生元の積み込み基地（CargoBaseNode の id）。 */
   originId: NodeId;
-  /** 目的地の積み込み基地（CargoBaseNode の id）。 */
+  /** 目的地の積み込み基地（CargoBaseNode の id。発生元とは別の基地）。 */
   destinationId: NodeId;
+  /** この回に発生する貨物列車の編成数（1以上）。暫定仕様（docs/17 4章）。 */
+  count: number;
 }
 
-/** 王宮列車の出現設定（自動進行の経路などの詳細は未定のため最小限）。 */
+/** 王宮列車の出現設定（1件につき1編成。経路はシステムが目的地へ向けて自動で決める）。 */
 export interface RoyalSpawnSpec {
   timing: SpawnTiming;
   /** 出現するブロック（BlockNode の id）。 */
   spawnBlockId: NodeId;
+  /** 到着して盤面から消える車両基地（DepotNode の id）。暫定仕様（docs/17 4章）。 */
+  destinationId: NodeId;
+}
+
+/** まだ発車していない特殊列車の予定（サーバー専用。発車した予定は取り除く）。 */
+export interface SpecialSchedule {
+  freight: FreightSpawnSpec[];
+  royal: RoyalSpawnSpec[];
 }
 
 /** 山札・乗客発生の設定。 */
@@ -507,6 +517,8 @@ export interface GameState {
   countdowns: SpawnCountdown[];
   /** 未登場の特殊車両のストック。プリセットから生成した状態のみ持つ（クライアントへは配信しない）。 */
   vehicleStock?: VehicleStock;
+  /** 未発車の特殊列車の予定。プリセットから生成した状態のみ持つ（クライアントへは配信しない）。 */
+  specialSchedule?: SpecialSchedule;
   /** これまでのターンのログ（NFR-05）。 */
   turnLogs: TurnLogRecord[];
   startedAt: UnixTimeMs;
