@@ -15,8 +15,8 @@ import { useEffect, useRef, useState } from "react";
 import type { SampleMessage } from "../../shared/engine/resolveSampleTurn";
 import { resolveSampleTurn } from "../../shared/engine/resolveSampleTurn";
 import type { TurnResolvedMessage } from "../../shared/messages/protocol";
-import type { NodeId, TrainId } from "../../shared/types/board";
-import { buildExitReservation, isExitReservable, isFacility, listExitReservation } from "../../shared/types/board";
+import type { LineColor, NodeId, TrainId } from "../../shared/types/board";
+import { isExitReservable, isFacility } from "../../shared/types/board";
 import type { CompanyId, GameState } from "../../shared/types/game";
 import { markOpponentReady, pressReady } from "../mocks/mockMatchmaking";
 import { getExitCycle, getTrainCycle, getTrainOrder } from "./boardOrders";
@@ -89,14 +89,14 @@ export function useBoardTurn(
       train.control = order === "stop" ? { motion: "stop", selectedEdgeId: null } : { motion: "go", selectedEdgeId: order };
     });
 
-  const cycleExit = (facilityId: NodeId) =>
+  /** 拠点の出庫予約を、指定した方向（緑線・青線）だけ切り替える。もう一方の方向の予約は変えない。 */
+  const cycleExit = (facilityId: NodeId, line: LineColor) =>
     update((next) => {
       const facility = next.board.nodes[facilityId];
       if (!facility || !isFacility(facility) || !isExitReservable(facility)) return;
-      const cycle = getExitCycle(next.board, facility);
-      const index = cycle.indexOf(listExitReservation(facility.exitReservation)[0] ?? null);
-      const edgeId = cycle[(index + 1) % cycle.length] ?? null;
-      facility.exitReservation = buildExitReservation(next.board, edgeId ? [edgeId] : []);
+      const cycle = getExitCycle(next.board, facility, line);
+      const index = cycle.indexOf(facility.exitReservation[line]);
+      facility.exitReservation = { ...facility.exitReservation, [line]: cycle[(index + 1) % cycle.length] ?? null };
     });
 
   /** 解決結果を4段階の演出で見せてから、次のターンの状態にする。before は解決前の状態。 */
