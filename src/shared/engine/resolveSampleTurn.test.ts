@@ -1,11 +1,15 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { createFullBoard } from "../board/fullBoard";
 import type { DepotNode, NodeId, TrainId } from "../types/board";
 import type { GameState } from "../types/game";
 import type { PassengerCounts } from "../types/passenger";
 import { getTotalPassengers } from "../types/passenger";
 import type { Train } from "../types/train";
 import { NODE_IDS, STATION_IDS, TRAIN_IDS, createInitialSampleBoardState } from "../fixtures/sampleBoardState";
+import { createPresetGameState } from "./createPresetGameState";
 import { SAMPLE_PENALTY_VALUES, getExitOptions, getMoveOptions, resolveSampleTurn } from "./resolveSampleTurn";
+import { validatePreset } from "./validatePreset";
 
 const NOW = 0;
 
@@ -343,5 +347,75 @@ describe("プリセットの設定の反映", () => {
     expect(log.penaltyEvents.find((e) => e.kind === "blockedAhead")).toMatchObject({ count: 1, points: 0 });
     expect(state.score.byCompany.A.counts.blockedAhead).toBe(1);
     expect(state.score.byCompany.A.points.blockedAhead).toBe(0);
+  });
+});
+
+describe("車両基地への入庫は編成の所有会社の基地に限る（docs/17 2章）", () => {
+  const preset = (() => {
+    const raw = JSON.parse(readFileSync(new URL("../../../config/presets/normal.json", import.meta.url), "utf8"));
+    const result = validatePreset(raw, createFullBoard());
+    if (!result.ok) throw new Error(result.errors.join("\n"));
+    return result.preset;
+  })();
+
+  /** 全盤面の初期状態で、基地の編成を指定のブロックへ進行状態で置く。 */
+  function stateWith(placements: Record<TrainId, NodeId>): GameState {
+    const state = createPresetGameState(preset, { gameId: "g", now: NOW, seed: 1, mode: "multi" });
+    for (const [trainId, blockId] of Object.entries(placements)) {
+      const train = state.trains[trainId]!;
+      const depot = state.board.nodes[`${train.owner}-DEPOT`] as DepotNode;
+      depot.storedTrainIds = depot.storedTrainIds.filter((id) => id !== trainId);
+      train.placement = { where: "block", blockId };
+      train.control = { motion: "go", selectedEdgeId: null };
+    }
+    return state;
+  }
+
+  const depotEdge = (state: GameState, trainId: TrainId, depotId: NodeId) =>
+    getMoveOptions(state.board, state.trains[trainId]!).find((e) => e.kind === "entry" && e.to === depotId);
+
+  it("B社の基地へ入れるのはB社所有の編成だけで、A社所有の編成は直通後も候補から外れる", () => {
+    const state = stateWith({ "A-L01": "B-GRE-B", "B-L01": "B-GE-G1" });
+    expect(depotEdge(state, "A-L01", "B-DEPOT")).toBeUndefined();
+    expect(depotEdge(state, "B-L01", "B-DEPOT")).toBeDefined();
+  });
+
+  it("A社の基地へ入れるのはA社所有の編成だけで、B社所有の編成はA社の区間でも候補から外れる", () => {
+    const state = stateWith({ "A-L01": "A-WIS-G", "B-L01": "A-FW-B2" });
+    expect(depotEdge(state, "B-L01", "A-DEPOT")).toBeUndefined();
+    expect(depotEdge(state, "A-L01", "A-DEPOT")).toBeDefined();
+  });
+
+  it("自社の基地へ入庫すると格納され、他社所有の編成が他社の基地へ進む指示は既定の移動先に置き換わる", () => {
+    const state = stateWith({ "A-L01": "A-WIS-G" });
+    const edge = depotEdge(state, "A-L01", "A-DEPOT")!;
+    state.trains["A-L01"]!.control = { motion: "go", selectedEdgeId: edge.id };
+    const { state: next } = resolveSampleTurn(state, undefined, NOW);
+    expect(next.trains["A-L01"]!.placement).toEqual({ where: "facility", facilityId: "A-DEPOT" });
+    expect((next.board.nodes["A-DEPOT"] as DepotNode).storedTrainIds).toContain("A-L01");
+
+    // B社所有の編成が A社の基地への入庫エッジを指定しても、移動候補にないので既定の移動先へ進む
+    const foreign = stateWith({ "B-L01": "A-WIS-G" });
+    foreign.trains["B-L01"]!.control = { motion: "go", selectedEdgeId: edge.id };
+    const result = resolveSampleTurn(foreign, undefined, NOW).state;
+    expect(result.trains["B-L01"]!.placement.where).toBe("block");
+    expect((result.board.nodes["A-DEPOT"] as DepotNode).storedTrainIds).not.toContain("B-L01");
+  });
+
+  it("王宮列車は所有会社を問わず、到着した車両基地で盤面から消える", () => {
+    const state = stateWith({ "A-L01": "B-GRE-B" });
+    state.trains["R-01"] = {
+      id: "R-01",
+      kind: "royal",
+      owner: "special",
+      placement: { where: "block", blockId: "B-GRE-B" },
+      control: { motion: "go", selectedEdgeId: null },
+    };
+    delete state.trains["A-L01"];
+    const edge = depotEdge(state, "R-01", "B-DEPOT");
+    expect(edge).toBeDefined();
+    state.trains["R-01"]!.control = { motion: "go", selectedEdgeId: edge!.id };
+    const { state: next } = resolveSampleTurn(state, undefined, NOW);
+    expect(next.trains["R-01"]!.placement).toEqual({ where: "offBoard" });
   });
 });

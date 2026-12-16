@@ -1,4 +1,8 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { createFullBoard } from "../../shared/board/fullBoard";
+import { createPresetGameState } from "../../shared/engine/createPresetGameState";
+import { validatePreset } from "../../shared/engine/validatePreset";
 import { createInitialSampleBoardState, NODE_IDS, TRAIN_IDS } from "../../shared/fixtures/sampleBoardState";
 import { getExitOptions, getMoveOptions } from "../../shared/engine/resolveSampleTurn";
 import { collectTurnActions } from "../../shared/engine/turnActions";
@@ -80,5 +84,39 @@ describe("applyTurnActions", () => {
     it("他社の列車・拠点", () => rejects(() => {}, "B"));
     it("出庫候補にないエッジの予約", () => rejects((_, a) => (a.exitReservations[NODE_IDS.depot] = "NO-SUCH-EDGE")));
     it("出庫予約できない拠点", () => rejects((_, a) => (a.exitReservations[NODE_IDS.wisterGreen] = null)));
+  });
+});
+
+describe("他社所有の編成の入庫制限（docs/17 2章）", () => {
+  const preset = (() => {
+    const raw = JSON.parse(readFileSync(new URL("../../../config/presets/normal.json", import.meta.url), "utf8"));
+    const result = validatePreset(raw, createFullBoard());
+    if (!result.ok) throw new Error(result.errors.join("\n"));
+    return result.preset;
+  })();
+
+  /** B社所有の編成を、A社の基地へ入庫できるブロック（A-WIS-G）に置いた全盤面の状態。 */
+  function foreignTrainState(): GameState {
+    const state = createPresetGameState(preset, { gameId: "g", now: 0, seed: 1, mode: "multi" });
+    const depot = state.board.nodes["B-DEPOT"] as DepotNode;
+    depot.storedTrainIds = depot.storedTrainIds.filter((id) => id !== "B-L01");
+    state.trains["B-L01"]!.placement = { where: "block", blockId: "A-WIS-G" };
+    state.trains["B-L01"]!.control = { motion: "go", selectedEdgeId: null };
+    return state;
+  }
+
+  it("操作データで他社の基地への入庫エッジを直接指定しても拒否される（協力プレイでは直通後の編成を受け取った会社が操作する）", () => {
+    const state = foreignTrainState();
+    const entry = Object.values(state.board.edges).find((e) => e.kind === "entry" && e.from === "A-WIS-G" && e.to === "A-DEPOT")!;
+    const actions: TurnActions = { turn: 1, trains: { "B-L01": { motion: "go", selectedEdgeId: entry.id } }, exitReservations: {} };
+    expect(() => applyTurnActions(state, actions, "A")).toThrow(TurnActionError);
+  });
+
+  it("自社所有の編成なら同じ入庫エッジを指定できる", () => {
+    const state = foreignTrainState();
+    state.trains["B-L01"]!.owner = "A";
+    const entry = Object.values(state.board.edges).find((e) => e.kind === "entry" && e.from === "A-WIS-G" && e.to === "A-DEPOT")!;
+    const actions: TurnActions = { turn: 1, trains: { "B-L01": { motion: "go", selectedEdgeId: entry.id } }, exitReservations: {} };
+    expect(applyTurnActions(state, actions, "A").trains["B-L01"]?.control.selectedEdgeId).toBe(entry.id);
   });
 });

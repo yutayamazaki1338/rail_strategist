@@ -9,6 +9,7 @@
  * - 玉突きで止まった列車（TBD-13）：「停止」を選んでいた列車のみ回収し、移動に失敗した列車は回収しない
  * - 出庫予約は1回の出庫で解除する（成功しても失敗しても、次ターンは予約なし）
  * - 積み込み基地からの自動出庫・貨物列車の発生（TBD-02）：未実装
+ * - 普通列車の入庫：所有会社（owner）の車両基地のみ。直通後も編成の所有会社で判定する
  * - 目的地へ到着した貨物列車（TBD-02）：盤面から外す
  * - 王宮列車の経路（TBD-14）：既定の移動先を使う。車両基地へ入庫したら盤面から外す
  * - 減点値（TBD-03）・通常ドロー枚数（TBD-08）：引数で渡されたプリセットの値を使う。
@@ -118,6 +119,15 @@ export function getTrainNodeId(train: Train): NodeId | null {
 }
 
 /**
+ * 列車が拠点へ入庫できるか（拠点の種別の制約に加え、普通列車は所有会社の車両基地にだけ入庫できる）。
+ * 直通で他社の区間にいても、編成の所有会社（owner）で判定する。王宮列車は owner が special のため対象外。
+ */
+export function canTrainEnterFacility(facility: FacilityNode, train: Train): boolean {
+  if (!canTrainKindEnterFacility(facility, train.kind)) return false;
+  return !(train.kind === "local" && facility.facilityKind === "depot" && facility.company !== train.owner);
+}
+
+/**
  * ブロック上の列車が現在位置から選べる移動先エッジ（有向エッジのみで判定）。
  * 拠点内の編成は列車ごとに指示しないため空（出庫は getExitOptions と拠点の出庫予約で扱う）。
  */
@@ -127,7 +137,7 @@ export function getMoveOptions(board: Board, train: Train): BoardEdge[] {
     const target = board.nodes[edge.to];
     if (!target) return false;
     if (isFacility(target)) {
-      if (!canTrainKindEnterFacility(target, train.kind)) return false;
+      if (!canTrainEnterFacility(target, train)) return false;
       // 積み込み基地へは目的地の貨物列車のみ入庫できる
       if (target.facilityKind === "cargoBase") return train.kind === "freight" && train.destinationId === target.id;
     }
@@ -285,7 +295,7 @@ export function resolveSampleTurn(
     if (isFacility(origin) && !canExitFacility(origin)) return false;
     if (isBlock(target)) {
       if (occupancy.has(target.id)) return false;
-    } else if (!canEnterFacility(target) || !canTrainKindEnterFacility(target, train.kind)) {
+    } else if (!canEnterFacility(target) || !canTrainEnterFacility(target, train)) {
       return false;
     }
 
