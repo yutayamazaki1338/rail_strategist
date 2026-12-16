@@ -124,11 +124,24 @@ function createCoopRelay() {
 export function MatchingScreen({
   onCancel,
   onStart,
+  onMatchedChange,
 }: {
   onCancel: () => void;
   onStart: (company: CompanyId, handoff: CoopRoomHandoff) => void;
+  /** マッチング成立後（成立・入室期限切れの表示中）かどうかが変わったときに通知する。画面を離れるときは false を通知する。 */
+  onMatchedChange?: (matched: boolean) => void;
 }) {
   const [view, dispatch] = useReducer(reducer, { status: "connecting" });
+  const matched = view.status === "matched" || view.status === "expired";
+  const onMatchedChangeRef = useRef(onMatchedChange);
+  useEffect(() => {
+    onMatchedChangeRef.current = onMatchedChange;
+  });
+  useEffect(() => {
+    onMatchedChangeRef.current?.(matched);
+  }, [matched]);
+  // 画面を離れたら、前回の成立状態を残さない
+  useEffect(() => () => onMatchedChangeRef.current?.(false), []);
   /** 残り時間の計算に使う現在時刻（performance.now()）。 */
   const [now, setNow] = useState(() => performance.now());
   // 非同期の完了時に、最新の表示を参照する
