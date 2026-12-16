@@ -278,7 +278,7 @@ function seedWaiting(roomId: string, stationId: string, waiting: Partial<Passeng
 }
 
 /** 秘匿対象の項目名（乱数・ログ・山札の中身・車両ストック・設定・生の確定状態）。 */
-const FORBIDDEN_FRAGMENTS = ['"rngState"', '"turnLogs"', '"decks"', '"vehicleStock"', '"penaltyValues"', '"composition"', '"drawPile":[', '"discardPile":[', '"log"', '"messages"'];
+const FORBIDDEN_FRAGMENTS = ['"rngState"', '"turnLogs"', '"decks"', '"vehicleStock"', '"specialSchedule"', '"penaltyValues"', '"composition"', '"drawPile":[', '"discardPile":[', '"log"', '"messages"'];
 
 function expectNoLeak(payloads: unknown[], ids: string[]): void {
   const json = JSON.stringify(payloads);
@@ -378,7 +378,7 @@ describe("入室と初期状態", () => {
       expect(own.every((t) => t.owner === company)).toBe(true);
       expect(view.difficulty).toBe("normal");
       const json = JSON.stringify(players[company].received);
-      for (const fragment of ["vehicleStock", "penaltyValues", "normalDrawsPerTurn"]) expect(json).not.toContain(fragment);
+      for (const fragment of ["vehicleStock", "specialSchedule", "penaltyValues", "normalDrawsPerTurn"]) expect(json).not.toContain(fragment);
     }
   });
 
