@@ -280,11 +280,11 @@ rail_strategist/
 | 3a | 出庫予約の型・送受信 | `src/shared/types/board.ts`、`src/shared/messages/protocol.ts`、`src/shared/engine/turnActions.ts`、`src/server/engine/applyTurnActions.ts`、`src/server/engine/coopSession.ts` | 1拠点1件の予約を、車両基地で上下線各1件を扱える形に変更する。共通型の変更に伴い `src/shared/board/fullBoard.ts` と既存フィクスチャも確認する。 | 2–3 |
 | 3b | 出庫のターン解決 | `src/shared/engine/resolveSampleTurn.ts`、`src/shared/engine/resolveSampleTurn.test.ts`、`src/server/engine/applyTurnActions.test.ts` | 方向ごとに占有と在庫を判定し、閉塞・在庫不足・同一編成の二重出庫を検証する。 | 2–3 |
 | 3c | 出庫予約の画面操作 | `src/client/components/BoardNodes.tsx`、`BoardRouteArrows.tsx`、`boardOrders.ts`、`useBoardTurn.ts`、`useCoopBoardTurn.ts`、`coopClientState.ts` | 方向ごとに予約・解除し、両方向の矢印と確定操作をソロ・協力プレイに反映する。 | 2–3 |
-| 4a | 特別列車の設定・初期状態 | `src/shared/types/game.ts`、`src/shared/engine/validatePreset.ts`、`src/shared/engine/createPresetGameState.ts`、`config/presets/normal.json` | 元資料の発車条件を確認後、日程と盤面参照を検証し、初期状態へ渡す。 | 2–3 |
+| 4a | 特別列車の設定・初期状態 | `src/shared/types/game.ts`、`src/shared/engine/validatePreset.ts`、`src/shared/engine/createPresetGameState.ts`、`config/presets/normal.json` | 17の発車日程、05の運行ルール、08の発生ステップを参照し、日程と盤面参照を検証して初期状態へ渡す。通常プリセットに必要な未確定項目は17の4章で整理する。 | 2–3 |
 | 4b | 発車処理・表示 | `src/shared/engine/resolveSampleTurn.ts`、`src/server/engine/clientGameView.ts`、`src/client/components/BoardTopBar.tsx` と関連テスト | 指定ターンに発車を解決し、発車結果と次回予定を画面へ反映する。 | 3–5 |
 | 5 | 通し確認・文書更新 | `README.md`、`docs/05_turn_rules.md`、`docs/08_operation_screen.md`、`docs/14_coop_sync_design.md`、`docs/16_game_initial_setup_design.md` | ソロと人同士の協力プレイで初期状態から第15ターンまで確認し、旧仕様の記述を更新する。 | 2–3 |
 
-実装・検証の概算は **15〜24時間**。元資料の確認待ちとゲームバランス調整は見積もりの対象外。工程4aの資料確認は工程1〜3と並行できる。
+実装・検証の概算は **15〜24時間**。未確定項目の判断待ちとゲームバランス調整は見積もりの対象外。工程4aの関連設計書の確認は工程1〜3と並行できる。
 
 ## 運行画面の構成
 
