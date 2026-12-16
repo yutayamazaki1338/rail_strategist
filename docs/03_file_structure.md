@@ -269,6 +269,23 @@ rail_strategist/
 
 合計：**23時間（目安：8時間作業で約2.9日、確認待ち・バランス調整時間を除く）**。工数は仮見積もりであり、実装やテストの状況により見直す。工程1〜3は設計書整備、工程4以降は未実施。既存の正式盤面生成・フィクスチャ、通信仕様は原則再利用する。特殊列車の未確定出現ルールや初期設定編集UIは対象外。
 
+## 運行開始・入出庫・特別列車で変更するファイル
+
+[17 運行開始・入出庫・特別列車の設計](17_train_dispatch_design.md) の実装工程。対象ブランチは `dev-train-dispatch-rules`。
+
+| 工程 | 機能 | ファイル | 変更内容 | 工数（時間） |
+| --- | --- | --- | --- | ---: |
+| 1 | 初期配置 | `config/presets/normal.json`、`src/shared/engine/createPresetGameState.test.ts`、`src/shared/engine/validatePreset.test.ts` | 各社18編成を自社の車両基地に置き、盤面と終点車庫が空で開始することを確認する。 | 1–2 |
+| 2 | 入庫制限 | `src/shared/engine/resolveSampleTurn.ts`、`src/shared/engine/resolveSampleTurn.test.ts`、`src/server/engine/applyTurnActions.test.ts` | 共通の移動候補で普通列車の所有会社を確認し、他社基地への入庫を防ぐ。 | 1–2 |
+| 3a | 出庫予約の型・送受信 | `src/shared/types/board.ts`、`src/shared/messages/protocol.ts`、`src/shared/engine/turnActions.ts`、`src/server/engine/applyTurnActions.ts`、`src/server/engine/coopSession.ts` | 1拠点1件の予約を、車両基地で上下線各1件を扱える形に変更する。共通型の変更に伴い `src/shared/board/fullBoard.ts` と既存フィクスチャも確認する。 | 2–3 |
+| 3b | 出庫のターン解決 | `src/shared/engine/resolveSampleTurn.ts`、`src/shared/engine/resolveSampleTurn.test.ts`、`src/server/engine/applyTurnActions.test.ts` | 方向ごとに占有と在庫を判定し、閉塞・在庫不足・同一編成の二重出庫を検証する。 | 2–3 |
+| 3c | 出庫予約の画面操作 | `src/client/components/BoardNodes.tsx`、`BoardRouteArrows.tsx`、`boardOrders.ts`、`useBoardTurn.ts`、`useCoopBoardTurn.ts`、`coopClientState.ts` | 方向ごとに予約・解除し、両方向の矢印と確定操作をソロ・協力プレイに反映する。 | 2–3 |
+| 4a | 特別列車の設定・初期状態 | `src/shared/types/game.ts`、`src/shared/engine/validatePreset.ts`、`src/shared/engine/createPresetGameState.ts`、`config/presets/normal.json` | 元資料の発車条件を確認後、日程と盤面参照を検証し、初期状態へ渡す。 | 2–3 |
+| 4b | 発車処理・表示 | `src/shared/engine/resolveSampleTurn.ts`、`src/server/engine/clientGameView.ts`、`src/client/components/BoardTopBar.tsx` と関連テスト | 指定ターンに発車を解決し、発車結果と次回予定を画面へ反映する。 | 3–5 |
+| 5 | 通し確認・文書更新 | `README.md`、`docs/05_turn_rules.md`、`docs/08_operation_screen.md`、`docs/14_coop_sync_design.md`、`docs/16_game_initial_setup_design.md` | ソロと人同士の協力プレイで初期状態から第15ターンまで確認し、旧仕様の記述を更新する。 | 2–3 |
+
+実装・検証の概算は **15〜24時間**。元資料の確認待ちとゲームバランス調整は見積もりの対象外。工程4aの資料確認は工程1〜3と並行できる。
+
 ## 運行画面の構成
 
 運行画面は `src/client/components/BoardCanvas.tsx` を入口とする。`BoardCanvas` は画面を組み立てるだけで、描画の中身・ターン進行・座標計算はそれぞれのファイルに分けている。スタイルはすべて `BoardCanvas.css` の `bc-` クラスを使う。
