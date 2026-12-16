@@ -1,8 +1,5 @@
-import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { createFullBoard } from "../../shared/board/fullBoard";
 import { createPresetGameState } from "../../shared/engine/createPresetGameState";
-import { validatePreset } from "../../shared/engine/validatePreset";
 import { createInitialSampleBoardState, NODE_IDS, TRAIN_IDS } from "../../shared/fixtures/sampleBoardState";
 import { getExitOptions, getMoveOptions, resolveSampleTurn } from "../../shared/engine/resolveSampleTurn";
 import { collectTurnActions } from "../../shared/engine/turnActions";
@@ -11,14 +8,10 @@ import type { DepotNode, TerminalGarageNode } from "../../shared/types/board";
 import { buildExitReservation } from "../../shared/types/board";
 import type { GameState } from "../../shared/types/game";
 import { applyTurnActions, TurnActionError } from "./applyTurnActions";
+import { loadPreset } from "./loadPreset";
 
 /** 通常プリセットの検証済みの設定（全盤面の初期状態を作るのに使う）。 */
-const preset = (() => {
-  const raw = JSON.parse(readFileSync(new URL("../../../config/presets/normal.json", import.meta.url), "utf8"));
-  const result = validatePreset(raw, createFullBoard());
-  if (!result.ok) throw new Error(result.errors.join("\n"));
-  return result.preset;
-})();
+const preset = loadPreset();
 
 const depotOf = (s: GameState) => s.board.nodes[NODE_IDS.depot] as DepotNode;
 

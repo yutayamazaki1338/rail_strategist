@@ -1,24 +1,14 @@
-import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import type { DifficultyPreset } from "../types/game";
 import { COMPANY_IDS, TOTAL_TURNS, VEHICLE_TOTALS, getTotalVehicles } from "../types/game";
 import { DECK_KINDS } from "../types/passenger";
 import type { Train } from "../types/train";
 import { createPresetGameState } from "./createPresetGameState";
 import { getExitOptions, resolveSampleTurn } from "./resolveSampleTurn";
-import { validatePreset } from "./validatePreset";
-import { createFullBoard } from "../board/fullBoard";
+import { loadPreset } from "../../server/engine/loadPreset";
 import type { DepotNode, FacilityNode } from "../types/board";
 import { buildExitReservation } from "../types/board";
 
 const NOW = 1_700_000_000_000;
-
-function loadPreset(): DifficultyPreset {
-  const raw = JSON.parse(readFileSync(new URL("../../../config/presets/normal.json", import.meta.url), "utf8"));
-  const result = validatePreset(raw, createFullBoard());
-  if (!result.ok) throw new Error(result.errors.join("\n"));
-  return result.preset;
-}
 
 const make = (overrides: Partial<Parameters<typeof createPresetGameState>[1]> = {}, preset = loadPreset()) =>
   createPresetGameState(preset, { gameId: "room-1", now: NOW, seed: 123, mode: "multi", ...overrides });

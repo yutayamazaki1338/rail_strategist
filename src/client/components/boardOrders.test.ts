@@ -1,7 +1,4 @@
-import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { createFullBoard } from "../../shared/board/fullBoard";
-import { validatePreset } from "../../shared/engine/validatePreset";
 import type { DepotNode } from "../../shared/types/board";
 import type { FacilityNode } from "../../shared/types/board";
 import { buildExitReservation } from "../../shared/types/board";
@@ -13,16 +10,12 @@ import { COOP_NODE_IDS, COOP_TRAIN_IDS, createCoopGameState } from "../../shared
 import { NODE_IDS, TRAIN_IDS, createInitialSampleBoardState } from "../../shared/fixtures/sampleBoardState";
 import { fromClientGameView } from "./boardView";
 import { computeWarnings, describeOrder, getExitCycle, getExitLines, getTrainCycle, getTrainOrder } from "./boardOrders";
+import { loadPreset } from "../../server/engine/loadPreset";
 
 const depotOf = (s: GameState) => s.board.nodes[NODE_IDS.depot] as DepotNode;
 
 /** 通常プリセット（検証済み）。終点車庫など全盤面の拠点の確認に使う。 */
-const preset = (() => {
-  const raw = JSON.parse(readFileSync(new URL("../../../config/presets/normal.json", import.meta.url), "utf8"));
-  const result = validatePreset(raw, createFullBoard());
-  if (!result.ok) throw new Error(result.errors.join("\n"));
-  return result.preset;
-})();
+const preset = loadPreset();
 
 describe("列車の指示の切り替え", () => {
   it("並びは「既定の進行先 → 停止 → 残りの進行先」になる", () => {

@@ -6,15 +6,12 @@
  *   （通信を含む25ターンの進行は CoopGameRoom.test.ts が確かめる）。
  */
 
-import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { Client } from "@colyseus/sdk";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createFullBoard } from "../../shared/board/fullBoard";
 import { createPresetGameState } from "../../shared/engine/createPresetGameState";
 import { collectTurnActions } from "../../shared/engine/turnActions";
-import { validatePreset } from "../../shared/engine/validatePreset";
 import type { InitialStateMessage, TurnActions, TurnResolvedMessage } from "../../shared/messages/protocol";
 import { GAME_ROOM, MESSAGE } from "../../shared/messages/protocol";
 import type { DepotNode } from "../../shared/types/board";
@@ -23,13 +20,9 @@ import { COMPANY_IDS } from "../../shared/types/game";
 import type { Train } from "../../shared/types/train";
 import { CoopSession } from "../engine/coopSession";
 import { createGameServer } from "../gameServer";
+import { loadPreset } from "../engine/loadPreset";
 
-const preset = (() => {
-  const raw = JSON.parse(readFileSync(new URL("../../../config/presets/normal.json", import.meta.url), "utf8"));
-  const result = validatePreset(raw, createFullBoard());
-  if (!result.ok) throw new Error(result.errors.join(String.fromCharCode(10)));
-  return result.preset;
-})();
+const preset = loadPreset();
 
 /** 各社の車両基地の、緑線・青線の出庫先（出庫予約に使うエッジ）。 */
 const EXIT_EDGES = {

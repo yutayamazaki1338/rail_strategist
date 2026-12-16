@@ -125,8 +125,7 @@ export function FacilityShape({
     facility.facilityKind === "cargoBase" && !facility.name.startsWith(companyLabel)
       ? `${companyLabel} ${facility.name}`
       : facility.name;
-  const reservable = isExitReservable(facility);
-  const exitLines = reservable ? getExitLines(board, facility) : [];
+  const exitLines = isExitReservable(facility) ? getExitLines(board, facility) : [];
   const reservedEdges = getReservedExitEdges(board, facility);
   const btnY = y + node.h - 30;
   // 出庫ボタンは出庫できる方向ごとに1つ（車両基地は緑線・青線の2つ、終点車庫は1つ）を横に並べる
@@ -167,7 +166,7 @@ export function FacilityShape({
       <text x={text.countX} y={text.countY} textAnchor={text.countAnchor} className="bc-facility__count">
         {countLabel}
       </text>
-      {reservable ? (
+      {exitLines.length > 0 ? (
         exitButtons.map((b) => (
           <g
             key={b.line}

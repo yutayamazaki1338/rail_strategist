@@ -1,6 +1,4 @@
-import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { createFullBoard } from "../board/fullBoard";
 import type { DepotNode, FacilityNode, NodeId, TerminalGarageNode, TrainId } from "../types/board";
 import {
   buildExitReservation,
@@ -16,7 +14,7 @@ import type { Train } from "../types/train";
 import { NODE_IDS, STATION_IDS, TRAIN_IDS, createInitialSampleBoardState } from "../fixtures/sampleBoardState";
 import { createPresetGameState } from "./createPresetGameState";
 import { SAMPLE_PENALTY_VALUES, getExitOptions, getMoveOptions, resolveSampleTurn } from "./resolveSampleTurn";
-import { validatePreset } from "./validatePreset";
+import { loadPreset } from "../../server/engine/loadPreset";
 
 const NOW = 0;
 
@@ -363,12 +361,7 @@ describe("プリセットの設定の反映", () => {
 });
 
 /** 通常プリセット（検証済み）。全盤面の初期状態を作るのに使う。 */
-const preset = (() => {
-  const raw = JSON.parse(readFileSync(new URL("../../../config/presets/normal.json", import.meta.url), "utf8"));
-  const result = validatePreset(raw, createFullBoard());
-  if (!result.ok) throw new Error(result.errors.join("\n"));
-  return result.preset;
-})();
+const preset = loadPreset();
 
 describe("車両基地への入庫は編成の所有会社の基地に限る（docs/17 2章）", () => {
   /** 全盤面の初期状態で、基地の編成を指定のブロックへ進行状態で置く。 */

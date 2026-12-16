@@ -1,22 +1,15 @@
-import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { createFullBoard } from "../board/fullBoard";
 import type { CargoBaseNode, DepotNode, NodeId } from "../types/board";
 import type { GameState } from "../types/game";
 import type { FreightTrain, RoyalTrain, Train } from "../types/train";
 import { createPresetGameState } from "./createPresetGameState";
 import { getMoveOptions, resolveSampleTurn } from "./resolveSampleTurn";
 import { assignRoyalRoutes, computeSpawnCountdowns, departSpecialTrains } from "./specialTrains";
-import { validatePreset } from "./validatePreset";
+import { loadPreset } from "../../server/engine/loadPreset";
 
 const NOW = 0;
 
-const preset = (() => {
-  const raw = JSON.parse(readFileSync(new URL("../../../config/presets/normal.json", import.meta.url), "utf8"));
-  const result = validatePreset(raw, createFullBoard());
-  if (!result.ok) throw new Error(result.errors.join(String.fromCharCode(10)));
-  return result.preset;
-})();
+const preset = loadPreset();
 
 const initialState = (): GameState => createPresetGameState(preset, { gameId: "g", now: NOW, seed: 1, mode: "multi" });
 

@@ -101,11 +101,8 @@ export function departSpecialTrains(state: GameState): string[] {
   const waitingRoyal: RoyalSpawnSpec[] = [];
   for (const spec of schedule.royal) {
     const spawn = board.nodes[spec.spawnBlockId];
-    if (scheduledTurn(spec) > dueTurn || !spawn || !isBlock(spawn)) {
-      waitingRoyal.push(spec);
-      continue;
-    }
-    if (occupied.has(spawn.id) || stock.royal <= 0) {
+    // 期日前・出現位置が占有されている・ストックがないときは、予定を残して次ターン以降に再試行する
+    if (scheduledTurn(spec) > dueTurn || !spawn || !isBlock(spawn) || occupied.has(spawn.id) || stock.royal <= 0) {
       waitingRoyal.push(spec);
       continue;
     }

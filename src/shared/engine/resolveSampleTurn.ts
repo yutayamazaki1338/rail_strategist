@@ -127,7 +127,7 @@ export function getTrainNodeId(train: Train): NodeId | null {
  * 列車が拠点へ入庫できるか（拠点の種別の制約に加え、普通列車は所有会社の車両基地にだけ入庫できる）。
  * 直通で他社の区間にいても、編成の所有会社（owner）で判定する。王宮列車は owner が special のため対象外。
  */
-export function canTrainEnterFacility(facility: FacilityNode, train: Train): boolean {
+function canTrainEnterFacility(facility: FacilityNode, train: Train): boolean {
   if (!canTrainKindEnterFacility(facility, train.kind)) return false;
   return !(train.kind === "local" && facility.facilityKind === "depot" && facility.company !== train.owner);
 }
