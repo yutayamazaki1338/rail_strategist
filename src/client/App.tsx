@@ -102,10 +102,7 @@ export function App() {
       return (
         <TitleMenu
           onSolo={() => setScreen({ name: "joining" })}
-          onCoop={() => {
-            setMatched(false);
-            setScreen({ name: "matching" });
-          }}
+          onCoop={() => setScreen({ name: "matching" })}
           onPreview={BoardDesignPreview ? () => setScreen({ name: "boardPreview" }) : undefined}
         />
       );
