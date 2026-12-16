@@ -608,3 +608,50 @@ describe("車両基地・終点車庫の出庫の解決（docs/17 3章）", () =
     expect(after.exitsThisTurn).toBe(1);
   });
 });
+
+describe("特殊列車の発車の解決（docs/17 4章の暫定仕様）", () => {
+  const stateAtTurn = (turn: number): GameState => {
+    const s = createPresetGameState(preset, { gameId: "g", now: NOW, seed: 1, mode: "multi" });
+    s.turnState.turn = turn;
+    return s;
+  };
+
+  it("第4ターンの解決で第5ターンの貨物列車が発車し、発車の出来事と次回予定を返す", () => {
+    const before = stateAtTurn(4);
+    const snapshot = structuredClone(before);
+    const r = resolveSampleTurn(before, undefined, NOW);
+    expect(before).toEqual(snapshot); // 入力は変更しない
+    expect(r.state.turnState.turn).toBe(5);
+    expect(Object.keys(r.state.trains).filter((id) => id.startsWith("F-"))).toEqual(["F-01", "F-02"]);
+    expect(r.state.countdowns).toEqual([
+      { kind: "freight", nextTurn: 15 },
+      { kind: "royal", nextTurn: 10 },
+    ]);
+    const spawn = r.messages.filter((m) => m.step === "spawn" && m.text.startsWith("F-"));
+    expect(spawn.map((m) => m.text.split("：")[0])).toEqual(["F-01", "F-02", "F-01"]); // 発生2件＋出庫1件
+    // 途中経過（移動後・回収後）には、まだ発車した列車はいない
+    expect(r.stages.afterMove.trains["F-01"]).toBeUndefined();
+    expect(r.stages.afterCollect.trains["F-01"]).toBeUndefined();
+  });
+
+  it("第3ターンの解決では発車せず、予定は残る", () => {
+    const r = resolveSampleTurn(stateAtTurn(3), undefined, NOW);
+    expect(Object.keys(r.state.trains).some((id) => id.startsWith("F-") || id.startsWith("R-"))).toBe(false);
+    expect(r.state.specialSchedule!.freight).toHaveLength(2);
+    expect(r.state.countdowns[0]).toEqual({ kind: "freight", nextTurn: 5 });
+  });
+
+  it("特殊列車の予定を持たない状態（チュートリアルなど）は、次回予定も列車も変わらない", () => {
+    const s = createInitialSampleBoardState(NOW);
+    const r = resolveSampleTurn(s, undefined, NOW);
+    expect(r.state.countdowns).toEqual(s.countdowns);
+    expect(Object.keys(r.state.trains)).toEqual(Object.keys(s.trains));
+  });
+
+  it("最終ターンの解決では新しい発車をしない", () => {
+    const s = stateAtTurn(25);
+    const r = resolveSampleTurn(s, undefined, NOW);
+    expect(r.state.status).toBe("finished");
+    expect(Object.keys(r.state.trains)).toHaveLength(36);
+  });
+});
