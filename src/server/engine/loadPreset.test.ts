@@ -29,6 +29,22 @@ describe("loadPreset", () => {
     expect(preset.initialSetup.vehicleStock).toEqual({ royal: 2, freight: 4 });
   });
 
+  it("特殊列車の発車日程（貨物：第5・第15ターン、王宮：第10ターン）を読み込む", () => {
+    const preset = loadPreset();
+    const turns = (schedule: { timing: { type: string; turn?: number } }[]) => schedule.map((s) => s.timing.turn);
+    expect(turns(preset.freightSchedule)).toEqual([5, 15]);
+    expect(turns(preset.royalSchedule)).toEqual([10, 10]);
+  });
+
+  it("不正な発車日程は、理由を示して読み込みを拒否する", () => {
+    const json = JSON.parse(readFileSync(DEFAULT_PRESET_PATH, "utf8"));
+    json.freightSchedule[0].timing.turn = 1;
+    json.royalSchedule[0].destinationId = "A-CARGO";
+    const path = writeTemp("bad-schedule.json", JSON.stringify(json));
+    expect(() => loadPreset(path)).toThrow("freightSchedule[0].timing.turn");
+    expect(() => loadPreset(path)).toThrow("royalSchedule[0].destinationId");
+  });
+
   it("呼び出しごとに独立した設定を返す", () => {
     const first = loadPreset();
     first.penaltyValues.blockedAhead = 9;
