@@ -1,7 +1,8 @@
 /**
  * 協力プレイのサーバー側同期基盤の結合テスト（docs/14 7章、docs/03 工程8）。
  * 実際に Colyseus のサーバーを起動し、SDK の2クライアントで、既存のマッチングから入室して同期の流れを検証する。
- * 操作タイマー（60秒）を実時間で確認するテストが1つだけある。
+ * 操作タイマー（会社別の60秒）を実時間で確認するテストが1つだけある。会社別の締切の検証は、片社の締切時刻だけを
+ * 間近に書き換えて、実時間の60秒を待たずに確かめる。
  */
 
 import { createServer } from "node:http";
@@ -218,18 +219,40 @@ const trainOrder = (turn: number, trainId: string, motion: "go" | "stop") => ({
   exitReservations: {},
 });
 
-/** 両社が同期を開始し、Ready まで済ませて操作フェーズに入る。 */
+/**
+ * 両社が操作を開始する。第1ターンは両社が同期を開始して Ready、第2ターン以降は各社の開始通知（beginTurn、
+ * 実際の画面では演出終了後に自動で送る）。操作開始の通知（応答とは別に届く）が両社に届くまで待つ。
+ */
 async function enterOperation(players: Record<CompanyId, Player>, turn = 1): Promise<void> {
-  if (turn === 1) for (const company of COMPANY_IDS) await initialStateOf(players[company]);
-  for (const company of COMPANY_IDS) accepted(await request<CoopRequestAccepted>(players[company], COOP_MESSAGE.ready, { turn }));
-  // 操作フェーズへの遷移の通知（応答とは別に届く）が両社に届くまで待つ
+  if (turn === 1) {
+    for (const company of COMPANY_IDS) await initialStateOf(players[company]);
+    for (const company of COMPANY_IDS) accepted(await request<CoopRequestAccepted>(players[company], COOP_MESSAGE.ready, { turn }));
+  } else {
+    for (const company of COMPANY_IDS) accepted(await request<CoopRequestAccepted>(players[company], COOP_MESSAGE.beginTurn, { turn }));
+  }
   await vi.waitFor(
     () => {
-      for (const company of COMPANY_IDS) expect(players[company].states.at(-1)?.view.turnState).toMatchObject({ turn, timer: { phase: "operation" } });
+      for (const company of COMPANY_IDS) {
+        expect(players[company].states.at(-1)).toMatchObject({
+          operation: "operating",
+          view: { turnState: { turn, timer: { phase: "operation" } } },
+        });
+      }
     },
     { timeout: 3000, interval: 20 },
   );
 }
+
+/** 協力プレイ用ルームの内部（会社別の開始・締切）。片社の締切だけを間近にする検証に使う。 */
+interface RoomInternals {
+  session: { own: Record<CompanyId, { startedAt: number; endsAt: number } | null> };
+  armDeadlineTimer(): void;
+}
+const internalsOf = (roomId: string): RoomInternals => {
+  const room = matchMaker.getLocalRoomById(roomId) as unknown as RoomInternals | undefined;
+  if (!room?.session) throw new Error(`ルーム ${roomId} が見つかりません`);
+  return room;
+};
 
 /** 現在のターンを、両社の操作確定で解決するまで進める。orders で会社ごとの操作を指定できる。 */
 async function playTurn(
@@ -347,6 +370,7 @@ describe("入室と初期状態", () => {
       });
       expect(view.turnState.timer.phase).toBe("ready");
       expect(states[company].remainingMs).toBeNull();
+      expect(states[company].operation).toBe("notStarted");
       // 自社の駅だけ（5駅）と、両社の境界ブロック
       expect(Object.values(view.board.stations)).toHaveLength(5);
       expect(Object.values(view.board.stations).every((s) => s.company === company)).toBe(true);
@@ -388,6 +412,7 @@ describe("入室と初期状態", () => {
     const before = await initialStateOf(first);
     expect(before.view.status).toBe("matching");
     expectRejected(await request(first, COOP_MESSAGE.ready, { turn: 1 }), "notStarted");
+    expectRejected(await request(first, COOP_MESSAGE.beginTurn, { turn: 2 }), "notStarted");
     expectRejected(await request(first, COOP_MESSAGE.commitTurn, noop(1)), "notStarted");
 
     await enter(clients[1], matches[1]!);
@@ -398,6 +423,7 @@ describe("入室と初期状態", () => {
   it("同期を始める前の Ready・操作確定は拒否される", async () => {
     const players = await startMatch();
     expectRejected(await request(players.A, COOP_MESSAGE.ready, { turn: 1 }), "notSynced");
+    expectRejected(await request(players.A, COOP_MESSAGE.beginTurn, { turn: 2 }), "notSynced");
     expectRejected(await request(players.A, COOP_MESSAGE.commitTurn, noop(1)), "notSynced");
     // 同期前は通知も届かない
     await initialStateOf(players.B);
@@ -412,7 +438,7 @@ describe("入室と初期状態", () => {
 // ---------------------------------------------------------------------------
 
 describe("Ready・操作フェーズ", () => {
-  it("Ready が両社に同期され、両社そろうと60秒の操作フェーズに入る", async () => {
+  it("第1ターンの Ready が両社に同期され、両社そろうと各社60秒の操作フェーズに入る", async () => {
     const players = await startMatch();
     const init = await initialStateOf(players.A);
     await initialStateOf(players.B);
@@ -425,6 +451,7 @@ describe("Ready・操作フェーズ", () => {
       expect(last.revision).toBeGreaterThan(init.revision);
       expect(last.view.turnState.timer.phase).toBe("ready");
       expect(last.remainingMs).toBeNull();
+      expect(last.operation).toBe("notStarted");
     }
     expect(players.A.states.at(-1)!.revision).toBe(players.B.states.at(-1)!.revision);
 
@@ -439,11 +466,11 @@ describe("Ready・操作フェーズ", () => {
     for (const company of COMPANY_IDS) {
       const last = players[company].states.at(-1)!;
       const { timer } = last.view.turnState;
-      expect(timer.durationSec).toBe(60);
-      expect(timer.endsAt! - timer.startedAt).toBe(60_000);
+      // 共有のターン情報に締切は含めず、自社の残り時間は同期情報で受け取る
+      expect(timer).toMatchObject({ phase: "operation", durationSec: 60, startedAt: 0, endsAt: null });
+      expect(last.operation).toBe("operating");
       expect(last.remainingMs).toBeGreaterThan(55_000);
       expect(last.remainingMs).toBeLessThanOrEqual(60_000);
-      expect(last.serverNow).toBeGreaterThanOrEqual(timer.startedAt);
     }
     expect(players.A.states.at(-1)!.revision).toBe(players.B.states.at(-1)!.revision);
     expect(deadlineTimerOf(players.A.room.roomId)).toBeDefined();
@@ -476,6 +503,8 @@ describe("操作確定とターン解決", () => {
       });
       expect(resolution.state.turnState.timer.phase).toBe("ready");
       expect(message.remainingMs).toBeNull();
+      // 次ターンは各社が演出後に開始通知を送るまで、操作を始めていない
+      expect(message.operation).toBe("notStarted");
       expect(resolution.state.lastResolution?.turn).toBe(1);
       // 途中経過（移動後・回収後）も受信者の会社向けの状態
       expect(resolution.stages.afterMove.viewer).toBe(company);
@@ -511,6 +540,9 @@ describe("操作確定とターン解決", () => {
     ]);
     expect(toB.events.spawns.some((s) => s.reason === "received")).toBe(true);
     expect(toB.state.lastResolution?.trainsReceived).toEqual([TRAIN_IDS.aRunning]);
+    // 黄色1人の輸送完了が、両社に同じチームの実績として届く
+    expect(toB.state.score.yellowTransported).toBe(1);
+    expect(toA.state.score.yellowTransported).toBe(1);
     expect(toB.state.trains[TRAIN_IDS.aRunning]?.placement).toEqual({ where: "block", blockId: "X-BORDER-B" });
     // 送った側からは境界上の列車が見えない
     expect(toA.events.handoversReceived).toEqual([]);
@@ -535,8 +567,10 @@ describe("操作確定とターン解決", () => {
   it("締切（実時間60秒）に達すると、未提出の会社は操作状態を引き継いで一度だけ解決される", { timeout: 90_000 }, async () => {
     const players = await startRunningMatch();
     await enterOperation(players);
-    const { endsAt } = players.A.states.at(-1)!.view.turnState.timer;
-    expect(endsAt).not.toBeNull();
+    // 自社の締切（サーバー時刻）は、通知時刻に残り時間を足したもの（共有のターン情報には含まれない）
+    const lastA = players.A.states.at(-1)!;
+    expect(lastA.view.turnState.timer.endsAt).toBeNull();
+    const endsAt = lastA.serverNow + lastA.remainingMs!;
 
     // A社だけが停止を確定する。B社は未提出
     accepted(await request(players.A, COOP_MESSAGE.commitTurn, trainOrder(1, TRAIN_IDS.aRunning, "stop")));
@@ -548,7 +582,7 @@ describe("操作確定とターン解決", () => {
       timeout: 70_000,
       interval: 200,
     });
-    expect(Date.now()).toBeGreaterThanOrEqual(endsAt! - 100);
+    expect(Date.now()).toBeGreaterThanOrEqual(endsAt - 100);
 
     // A社の操作は適用され、B社の進行中の列車は引き継いだ「進行」で境界へ進む
     expect(latestView(players.A).trains[TRAIN_IDS.aRunning]?.control.motion).toBe("stop");
@@ -560,6 +594,111 @@ describe("操作確定とターン解決", () => {
     await new Promise((r) => setTimeout(r, 1500));
     for (const company of COMPANY_IDS) expect(players[company].resolved).toHaveLength(1);
     expectRejected(await request(players.B, COOP_MESSAGE.commitTurn, noop(1)), "staleTurn");
+  });
+});
+
+describe("第2ターン以降の自動開始と会社別の締切", () => {
+  it("各社の開始通知で別々の時刻に始まり、相手の開始を待たずに操作でき、重複した通知は何も変えない", async () => {
+    const players = await startRunningMatch();
+    await playTurn(players); // 第1ターン（両社のReadyで開始）
+    const turn = 2;
+
+    const first = accepted(await request<CoopRequestAccepted>(players.A, COOP_MESSAGE.beginTurn, { turn }));
+    await vi.waitFor(
+      () => expect(players.A.states.at(-1)).toMatchObject({ operation: "operating", view: { turnState: { turn } } }),
+      { timeout: 3000, interval: 20 },
+    );
+    expect(players.A.states.at(-1)!.remainingMs).toBeGreaterThan(55_000);
+    // B社にも状態は届くが、B社自身は開始前で、A社の開始時刻・残り時間は含まれない
+    await vi.waitFor(
+      () => expect(players.B.states.at(-1)).toMatchObject({ operation: "notStarted", remainingMs: null, view: { turnState: { turn } } }),
+      { timeout: 3000, interval: 20 },
+    );
+    expect(players.B.states.at(-1)!.view.turnState.timer).toMatchObject({ startedAt: 0, endsAt: null });
+
+    // 重複した開始通知は受理されるが、状態は変わらず通知も増えない
+    const count = players.B.states.length;
+    expect(accepted(await request<CoopRequestAccepted>(players.A, COOP_MESSAGE.beginTurn, { turn })).revision).toBe(first.revision);
+    await new Promise((r) => setTimeout(r, 150));
+    expect(players.B.states).toHaveLength(count);
+
+    // B社が開始する前でも、A社は操作を確定できる。B社の確定は開始前なので拒否される
+    expectRejected(await request(players.B, COOP_MESSAGE.commitTurn, noop(turn)), "wrongPhase");
+    accepted(await request(players.A, COOP_MESSAGE.commitTurn, noop(turn)));
+    expect(players.A.resolved).toHaveLength(1);
+
+    // B社は遅れて開始しても、自分の開始から60秒を使える
+    await new Promise((r) => setTimeout(r, 400));
+    accepted(await request(players.B, COOP_MESSAGE.beginTurn, { turn }));
+    await vi.waitFor(() => expect(players.B.states.at(-1)).toMatchObject({ operation: "operating", view: { turnState: { turn } } }), {
+      timeout: 3000,
+      interval: 20,
+    });
+    expect(players.B.states.at(-1)!.remainingMs).toBeGreaterThan(59_000);
+    accepted(await request(players.B, COOP_MESSAGE.commitTurn, noop(turn)));
+    await vi.waitFor(() => expect(COMPANY_IDS.every((c) => players[c].resolved.length === 2)).toBe(true));
+    expect(players.A.resolved[1]!.resolution.state.turnState.turn).toBe(3);
+  });
+
+  it("古いターン・先のターンの開始通知と、第1ターンの Ready の再利用を拒否する", async () => {
+    const players = await startRunningMatch();
+    for (const company of COMPANY_IDS) await initialStateOf(players[company]);
+    // 第1ターンは Ready で始める。開始通知は使えない
+    expectRejected(await request(players.A, COOP_MESSAGE.beginTurn, { turn: 1 }), "wrongPhase");
+    expectRejected(await request(players.A, COOP_MESSAGE.beginTurn, { turn: 2 }), "staleTurn");
+    await playTurn(players);
+    // 第2ターン：Ready は使えず、古い（第1ターン）・先（第3ターン）の開始通知も受け付けない
+    expectRejected(await request(players.A, COOP_MESSAGE.ready, { turn: 2 }), "wrongPhase");
+    expectRejected(await request(players.A, COOP_MESSAGE.beginTurn, { turn: 1 }), "staleTurn");
+    expectRejected(await request(players.A, COOP_MESSAGE.beginTurn, { turn: 3 }), "staleTurn");
+    expectRejected(await request(players.A, COOP_MESSAGE.beginTurn, {}), "staleTurn");
+    expect(players.A.states.at(-1)!.operation).not.toBe("operating");
+  });
+
+  it("片社が自社の締切に達しても全体は解決されず、相手の受付は続き、相手の確定で一度だけ解決される", async () => {
+    const players = await startRunningMatch();
+    await playTurn(players);
+    await enterOperation(players, 2);
+    const roomId = players.A.room.roomId;
+
+    // A社の締切だけを間近にする（実時間の60秒を待たないための検証用の書き換え）
+    const room = internalsOf(roomId);
+    room.session.own.A!.endsAt = Date.now() + 300;
+    room.armDeadlineTimer();
+
+    await vi.waitFor(() => expect(players.A.states.at(-1)).toMatchObject({ operation: "closed", remainingMs: null }), {
+      timeout: 3000,
+      interval: 20,
+    });
+    // B社は操作中のまま（自社の残り時間が通知される）で、全体はまだ解決されない
+    await vi.waitFor(() => expect(players.B.states.at(-1)).toMatchObject({ operation: "operating" }), { timeout: 3000, interval: 20 });
+    expect(players.B.states.at(-1)!.remainingMs).toBeGreaterThan(50_000);
+    for (const company of COMPANY_IDS) expect(players[company].resolved).toHaveLength(1);
+    expect(deadlineTimerOf(roomId)).toBeDefined(); // 残りの会社の締切に予約し直している
+
+    expectRejected(await request(players.A, COOP_MESSAGE.commitTurn, noop(2)), "deadlinePassed");
+    accepted(await request(players.B, COOP_MESSAGE.commitTurn, noop(2)));
+    await vi.waitFor(() => expect(COMPANY_IDS.every((c) => players[c].resolved.length === 2)).toBe(true));
+
+    // 解決は一度だけで、予約は残らない
+    await new Promise((r) => setTimeout(r, 500));
+    for (const company of COMPANY_IDS) expect(players[company].resolved).toHaveLength(2);
+    expect(deadlineTimerOf(roomId)).toBeUndefined();
+  });
+
+  it("第2ターンで片社だけ開始した状態の退出で中断され、締切の予約が残らず枠が戻る", async () => {
+    const players = await startRunningMatch();
+    const roomId = players.A.room.roomId;
+    await playTurn(players);
+    accepted(await request(players.A, COOP_MESSAGE.beginTurn, { turn: 2 }));
+    expect(deadlineTimerOf(roomId)).toBeDefined();
+
+    await players.B.room.leave();
+    await vi.waitFor(() => expect(players.A.aborted).toHaveLength(1), { timeout: 3000, interval: 20 });
+    expect(players.A.aborted[0]).toEqual({ gameId: roomId, turn: 2, reason: "participantLeft" });
+    expect(deadlineTimerOf(roomId)).toBeUndefined();
+    await expectRoomDisposed(roomId);
+    expect(await countFreeRoomSlots()).toBe(MAX_GAME_ROOMS);
   });
 });
 
@@ -721,7 +860,7 @@ describe("プリセットの設定", () => {
 // ---------------------------------------------------------------------------
 
 describe("ゲームの終了と退出", () => {
-  it("25ターンで終了し、以降の要求は拒否され、全員退出でルームが破棄されて枠が戻る", { timeout: 60_000 }, async () => {
+  it("50ターンで終了し、最終スコアが両社で一致し、以降の要求は拒否され、全員退出でルームが破棄されて枠が戻る", { timeout: 120_000 }, async () => {
     const players = await startMatch();
     const roomId = players.A.room.roomId;
     for (let turn = 1; turn <= TOTAL_TURNS; turn++) await playTurn(players);
@@ -736,12 +875,19 @@ describe("ゲームの終了と退出", () => {
       expect(last.status).toBe("finished");
       expect(last.turnState.timer.phase).toBe("finished");
       expect(last.turnState.turn).toBe(TOTAL_TURNS);
-      expect(last.score.teamTotal).toBe(last.score.byCompany.A.total + last.score.byCompany.B.total);
+      // 最終チーム減点 = 会社別の減点の合計 − 黄色の輸送完了人数（下限0）。会社別の内訳は残る
+      const { score } = last;
+      expect(score.teamTotal).toBe(Math.max(0, score.byCompany.A.total + score.byCompany.B.total - score.yellowTransported));
+      expect(players[company].resolved.at(-1)!.operation).toBe("closed");
       expectNoLeak(players[company].received, foreignIds(company, { trains: false }));
     }
+    expect(TOTAL_TURNS).toBe(50);
+    expect(latestView(players.A).score).toEqual(latestView(players.B).score);
     expect(players.A.resolved.at(-1)!.revision).toBe(players.B.resolved.at(-1)!.revision);
 
     expectRejected(await request(players.A, COOP_MESSAGE.ready, { turn: TOTAL_TURNS }), "gameOver");
+    expectRejected(await request(players.A, COOP_MESSAGE.beginTurn, { turn: TOTAL_TURNS }), "gameOver");
+    expectRejected(await request(players.A, COOP_MESSAGE.beginTurn, { turn: TOTAL_TURNS + 1 }), "gameOver");
     expectRejected(await request(players.B, COOP_MESSAGE.commitTurn, noop(TOTAL_TURNS)), "gameOver");
     expect(deadlineTimerOf(roomId)).toBeUndefined();
 
@@ -815,6 +961,7 @@ describe("既存の入室期限・Bot 用ルームの維持", () => {
     const player: Player = { company: "A", room: joined, states: [], resolved: [], aborted: [], received: [] };
     expectRejected(await request(player, COOP_MESSAGE.initialState), "notStarted");
     expectRejected(await request(player, COOP_MESSAGE.ready, { turn: 1 }), "notStarted");
+    expectRejected(await request(player, COOP_MESSAGE.beginTurn, { turn: 2 }), "notStarted");
     expectRejected(await request(player, COOP_MESSAGE.commitTurn, noop(1)), "notStarted");
     await joined.leave();
     await expectRoomDisposed(room.roomId);
