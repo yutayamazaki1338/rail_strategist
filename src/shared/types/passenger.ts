@@ -269,19 +269,19 @@ export function createHandoverDrawRequest(handover: YellowHandover): DrawRequest
 }
 
 /**
- * 回収した乗客数から、引くべき枚数の要求を作る（回収した緑・青の人数分）。
- * 黄色は直通境界ブロックでの受け渡しで引くため、ここでは要求を作らない。
+ * 会社単位のターン集計（その会社の駅で、このターンに全編成が回収した乗客数）から、
+ * 引くべき枚数の要求を作る。緑・青はそれぞれ1人以上なら対応する山札を1枚だけ引く（人数分ではない）。
+ * 黄色は直通境界ブロックでの受け渡し（createHandoverDrawRequest）で引くため、ここでは要求を作らない。
  */
 export function createCollectionDrawRequests(
   company: CompanyId,
-  collected: PassengerCounts,
+  collectedInTurn: PassengerCounts,
 ): DrawRequest[] {
   const requests: DrawRequest[] = [];
   for (const color of PASSENGER_COLORS) {
     const deck = COLLECTION_DRAW_DECK[color];
-    const cards = collected[color];
-    if (deck && cards > 0) {
-      requests.push({ company, deck, cards, reason: "collected" });
+    if (deck && collectedInTurn[color] > 0) {
+      requests.push({ company, deck, cards: 1, reason: "collected" });
     }
   }
   return requests;
