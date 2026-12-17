@@ -1,7 +1,8 @@
-import { Suspense, lazy, useEffect, useRef, useState } from "react";
+import { Suspense, lazy, useEffect, useRef, useState, type ReactNode } from "react";
 import type { CompanyId, GameState } from "../shared/types/game";
-import type { BgmTrack } from "./audio/gameAudio";
-import { EXCLUSIVE_SOUND_ATTR, playClick, setBgm } from "./audio/gameAudio";
+import type { BgmTrack, VolumeKind } from "./audio/gameAudio";
+import { EXCLUSIVE_SOUND_ATTR, getAudioVolumes, playClick, setAudioVolume, setBgm } from "./audio/gameAudio";
+import { AudioSettingsDialog } from "./components/AudioSettingsDialog";
 import { BoardCanvas, CoopBoardCanvas } from "./components/BoardCanvas";
 import type { CoopRoomHandoff } from "./components/MatchingScreen";
 import { MatchingScreen } from "./components/MatchingScreen";
@@ -43,6 +44,8 @@ type Screen =
  * - 協力プレイ（Bot相手）：接続は保持するが、盤面とターン解決は従来のサンプル（モック）のまま（docs/14）。
  * 入室期限切れの通知が届いたら、どちらも接続を閉じて知らせる。
  * 画面を切り替えるたびに各画面を作り直すため、再入室は新しいルーム・初期状態から始まる。
+ * 音量設定（docs/18）：タイトルと各運行画面の「設定」ボタンから、画面に重ねて開く。画面の状態とは独立しており、
+ * 開閉しても運行画面は再マウントしない（接続・操作の下書き・持ち時間はそのまま）。
  */
 export function App() {
   const [screen, setScreen] = useState<Screen>({ name: "title" });
@@ -52,6 +55,19 @@ export function App() {
   const [matched, setMatched] = useState(false);
   const toTitle = () => setScreen({ name: "title" });
   const toTutorialMenu = () => setScreen({ name: "tutorialMenu" });
+
+  // 音量設定：保存値の復元は最初の再生より前（初回描画）に済ませる。画面遷移とは独立して開閉する
+  const [volumes, setVolumes] = useState(getAudioVolumes);
+  const [settingsTrigger, setSettingsTrigger] = useState<HTMLElement | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const openSettings = (trigger: HTMLElement) => {
+    setSettingsTrigger(trigger);
+    setSettingsOpen(true);
+  };
+  const changeVolume = (kind: VolumeKind, value: number) => {
+    setAudioVolume(kind, value);
+    setVolumes(getAudioVolumes());
+  };
 
   // 画面に対応するBGMだけを流す（ソロ・プレビュー・入室期限切れは無音。docs/18 1章）
   const bgm = bgmFor(screen, matched);
@@ -102,6 +118,7 @@ export function App() {
     );
   };
 
+  const renderScreen = (): ReactNode => {
   switch (screen.name) {
     case "title":
       return (
@@ -110,6 +127,7 @@ export function App() {
           onSolo={() => setScreen({ name: "joining" })}
           onCoop={() => setScreen({ name: "matching" })}
           onPreview={BoardDesignPreview ? () => setScreen({ name: "boardPreview" }) : undefined}
+          onOpenSettings={openSettings}
         />
       );
     case "tutorialMenu":
@@ -126,6 +144,7 @@ export function App() {
           initialState={screen.initialState}
           tutorial={screen.stage}
           onExit={toTutorialMenu}
+          onOpenSettings={openSettings}
         />
       );
     case "boardPreview":
@@ -153,6 +172,7 @@ export function App() {
             session={session}
             company={company}
             disconnected={disconnected}
+            onOpenSettings={openSettings}
             // 接続の退出は運行画面が済ませている。以降に届く通知は ref を外して無視する
             onExit={() => {
               coopSessionRef.current = null;
@@ -174,12 +194,29 @@ export function App() {
           initialState={initialState}
           resolveTurn={mode === "solo" ? session.commitTurn : undefined}
           onExit={exit}
+          onOpenSettings={openSettings}
         />
       );
     }
     case "coopExpired":
       return <CoopExpiredScreen onExit={toTitle} />;
   }
+  };
+
+  // 画面は常に先頭の子として描画するので、ダイアログの開閉で画面が再マウントされることはない
+  return (
+    <>
+      {renderScreen()}
+      {settingsOpen && (
+        <AudioSettingsDialog
+          volumes={volumes}
+          onChange={changeVolume}
+          onClose={() => setSettingsOpen(false)}
+          returnFocusTo={settingsTrigger}
+        />
+      )}
+    </>
+  );
 }
 
 /** 画面に対応するBGM。タイトルとマッチング成立前は同じ曲、成立後は無音、協力プレイの運行画面は運行用の曲。 */
