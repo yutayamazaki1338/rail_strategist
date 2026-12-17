@@ -98,9 +98,15 @@ describe("GameRoom（ソロ入室）", () => {
     expect(state).toMatchObject({ mode: "solo", status: "playing", difficulty: "normal" });
     expect(state.participants.B.kind).toBe("bot");
 
-    // 各社の車両基地の18編成（駅構内・線路上は空）、未登場ストック（王宮2・貨物4）
+    // 各社の車両基地15編成・終点車庫3編成（駅構内・線路上は空）、未登場ストック（王宮2・貨物4）
     expect(Object.keys(state.trains)).toHaveLength(36);
     expect(Object.values(state.trains).every((t) => t.placement.where === "facility")).toBe(true);
+    for (const company of ["A", "B"] as const) {
+      const stored = (facility: string) => (state.board.nodes[`${company}-${facility}`] as { storedTrainIds: string[] }).storedTrainIds;
+      expect(stored("DEPOT")).toHaveLength(15);
+      expect(stored("GARAGE")).toEqual([`${company}-L16`, `${company}-L17`, `${company}-L18`]);
+      expect(Object.values(state.trains).filter((t) => t.owner === company && t.placement.where === "block")).toHaveLength(0);
+    }
     expect(state.vehicleStock).toEqual({ royal: 2, freight: 4 });
     // 山札はシャッフルされているが、カードの内訳は設定のカード表どおり（各社31枚）
     const ids = (cards: { id: string }[]) => cards.map((c) => c.id).sort();
