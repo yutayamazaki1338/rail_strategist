@@ -471,7 +471,7 @@ describe("車両基地・終点車庫の出庫の解決（docs/17 3章）", () =
     expect(placementOf(r, "A-L02")).toEqual({ where: "block", blockId: BLUE });
     expect(r.state.trains["A-L01"]!.control).toEqual({ motion: "go", selectedEdgeId: null });
     const depot = depotNode(r.state);
-    expect(depot.storedTrainIds).toHaveLength(16);
+    expect(depot.storedTrainIds).toHaveLength(13);
     expect(depot.storedTrainIds).not.toContain("A-L01");
     expect(depot.storedTrainIds).not.toContain("A-L02");
     expect(depot.exitsThisTurn).toBe(2);
@@ -490,8 +490,8 @@ describe("車両基地・終点車庫の出庫の解決（docs/17 3章）", () =
       expect(placementOf(r, exited[0]!)).toEqual({ where: "block", blockId: open });
       // 閉塞した方向の編成は基地に残り、減点は1編成分
       expect(blockedEvents(r)).toEqual([expect.objectContaining({ company: "A", nodeId: "A-DEPOT" })]);
-      // 18編成 − 先行列車として盤面へ置いた1編成 − 出庫した1編成
-      expect(depotNode(r.state).storedTrainIds).toHaveLength(16);
+      // 基地15編成 − 先行列車として盤面へ置いた1編成 − 出庫した1編成
+      expect(depotNode(r.state).storedTrainIds).toHaveLength(13);
       expect(depotNode(r.state).exitReservation).toEqual(createEmptyExitReservation());
     }
   });
@@ -581,25 +581,26 @@ describe("車両基地・終点車庫の出庫の解決（docs/17 3章）", () =
     expect(canExitFacility(depot)).toBe(false);
   });
 
-  it("終点車庫は1ターンに1編成しか出庫できない", () => {
-    const s = fullState();
-    const garage = s.board.nodes["A-GARAGE"] as TerminalGarageNode;
-    const depot = depotNode(s);
-    for (const id of ["A-L01", "A-L02", "A-L03"]) {
-      depot.storedTrainIds = depot.storedTrainIds.filter((t) => t !== id);
-      s.trains[id]!.placement = { where: "facility", facilityId: "A-GARAGE" };
-      garage.storedTrainIds.push(id);
+  it("終点車庫は1ターンに1編成しか出庫できない（通常プリセットで格納済みの3編成を使い、両社とも第1ターンに出庫できる）", () => {
+    for (const company of ["A", "B"] as const) {
+      const s = fullState();
+      const garageId = `${company}-GARAGE`;
+      const garage = s.board.nodes[garageId] as TerminalGarageNode;
+      const own = [`${company}-L16`, `${company}-L17`, `${company}-L18`];
+      expect(s.turnState.turn).toBe(1);
+      expect(garage.storedTrainIds).toEqual(own);
+      // 終点車庫は出庫できる方向が1つで、同じ方向へ2件は予約できない
+      const exits = getExitOptions(s.board, garage);
+      expect(new Set(exits.map((e) => e.line)).size).toBe(1);
+      garage.exitReservation = buildExitReservation(s.board, [exits[0]!.id, exits[1]!.id]);
+      expect(listExitReservation(garage.exitReservation)).toHaveLength(1);
+      const r = resolveSampleTurn(s, undefined, NOW);
+      const after = r.state.board.nodes[garageId] as TerminalGarageNode;
+      expect(after.storedTrainIds).toEqual(own.slice(1));
+      expect(placementOf(r, own[0]!)).toEqual({ where: "block", blockId: exits[1]!.to });
+      expect(after.exitsThisTurn).toBe(1);
+      expect(blockedEvents(r)).toHaveLength(0);
     }
-    // 終点車庫は出庫できる方向が1つ（青線）で、同じ方向へ2件は予約できない
-    const exits = getExitOptions(s.board, garage);
-    expect(new Set(exits.map((e) => e.line)).size).toBe(1);
-    garage.exitReservation = buildExitReservation(s.board, [exits[0]!.id, exits[1]!.id]);
-    expect(listExitReservation(garage.exitReservation)).toHaveLength(1);
-    const r = resolveSampleTurn(s, undefined, NOW);
-    const after = r.state.board.nodes["A-GARAGE"] as TerminalGarageNode;
-    expect(after.storedTrainIds).toEqual(["A-L02", "A-L03"]);
-    expect(placementOf(r, "A-L01")).toEqual({ where: "block", blockId: exits[1]!.to });
-    expect(after.exitsThisTurn).toBe(1);
   });
 });
 
