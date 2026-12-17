@@ -6,7 +6,7 @@
 
 import { EXCLUSIVE_SOUND_ATTR } from "../audio/gameAudio";
 import type { CompanyId, PenaltyKind, RequestState, ScoreState } from "../../shared/types/game";
-import { COMPANY_IDS, PENALTY_KINDS, REQUEST_KINDS } from "../../shared/types/game";
+import { COMPANY_IDS, PENALTY_KINDS, REQUEST_KINDS, getFinalTeamPenalty, getTeamPenaltyTotal } from "../../shared/types/game";
 import { RESOLUTION_STEPS } from "../../shared/engine/resolveSampleTurn";
 import type { RouteWarning } from "./boardOrders";
 import type { TurnLog } from "./resolutionFx";
@@ -84,12 +84,28 @@ export function BoardSidePanel({
   );
 }
 
-/** チーム減点の合計と、種類ごとの件数（A社・B社の合算）。 */
+/**
+ * チーム減点と、種類ごとの件数（A社・B社の合算）。
+ * 会社別の減点の合計から、黄色の輸送完了人数（1人につき1点）を差し引いた値（下限0）を内訳として示す。
+ * 終了時の最終チーム減点（teamTotal）はこの差し引き後の値で、たとえば累積5点・輸送2人なら3点になる。
+ */
 function ScorePanel({ score }: { score: ScoreState }) {
+  const { A, B } = score.byCompany;
+  const total = getTeamPenaltyTotal(score.byCompany);
+  const afterDeduction = getFinalTeamPenalty(score.byCompany, score.yellowTransported);
   return (
     <section className="bc-card bc-score">
       <span className="bc-caption">チーム減点</span>
       <strong className="bc-score__value">{score.teamTotal}</strong>
+      <div className="bc-muted" aria-label="チーム減点の内訳">
+        <p>
+          A社 {A.total}点 ＋ B社 {B.total}点 ＝ {total}点
+        </p>
+        <p>
+          黄色の輸送 {score.yellowTransported}人 → −{total - afterDeduction}点（下限0）
+        </p>
+        <p>差し引き後 {afterDeduction}点（終了時の最終減点）</p>
+      </div>
       <div className="bc-score__chips">
         {PENALTY_KINDS.map((kind) => {
           const n = score.byCompany.A.counts[kind] + score.byCompany.B.counts[kind];
