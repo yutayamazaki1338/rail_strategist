@@ -1,0 +1,269 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+/** 音量の検証用の偽 Audio。再生位置（currentTime）と音量だけを持つ。 */
+class FakeAudio {
+  static instances: FakeAudio[] = [];
+  volume = 1;
+  currentTime = 0;
+  loop = false;
+  preload = "";
+  paused = true;
+  constructor(public src: string) {
+    FakeAudio.instances.push(this);
+  }
+  play() {
+    this.paused = false;
+    return Promise.resolve();
+  }
+  pause() {
+    this.paused = true;
+  }
+}
+
+class FakeGain {
+  gain = { value: 1, setValueAtTime: vi.fn(), exponentialRampToValueAtTime: vi.fn() };
+  connect = vi.fn();
+}
+
+class FakeAudioContext {
+  static instances: FakeAudioContext[] = [];
+  state = "running";
+  currentTime = 0;
+  destination = {};
+  gains: FakeGain[] = [];
+  oscillators = 0;
+  constructor() {
+    FakeAudioContext.instances.push(this);
+  }
+  createGain() {
+    const g = new FakeGain();
+    this.gains.push(g);
+    return g;
+  }
+  createOscillator() {
+    this.oscillators++;
+    return {
+      type: "sine",
+      frequency: { setValueAtTime: vi.fn(), exponentialRampToValueAtTime: vi.fn() },
+      connect: (node: unknown) => node,
+      start: vi.fn(),
+      stop: vi.fn(),
+    };
+  }
+  resume() {
+    return Promise.resolve();
+  }
+}
+
+const KEY = "rail_strategist.audioVolumes";
+
+/** localStorage の代わり。throwing を指定すると、アクセスのたびに例外を投げる。 */
+function makeStorage(initial: Record<string, string> = {}, throwing = false) {
+  const data = new Map(Object.entries(initial));
+  return {
+    data,
+    getItem: (k: string) => {
+      if (throwing) throw new Error("denied");
+      return data.get(k) ?? null;
+    },
+    setItem: (k: string, v: string) => {
+      if (throwing) throw new Error("denied");
+      data.set(k, v);
+    },
+  };
+}
+
+type Storage = ReturnType<typeof makeStorage>;
+
+/** 各テストで新しいモジュール（音量の状態を初期化した gameAudio）を読み込む。 */
+async function load(storage: Storage | "none" = makeStorage()) {
+  vi.resetModules();
+  FakeAudio.instances = [];
+  FakeAudioContext.instances = [];
+  const win: Record<string, unknown> = {
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  };
+  if (storage !== "none") win.localStorage = storage;
+  vi.stubGlobal("window", win);
+  vi.stubGlobal("Audio", FakeAudio);
+  vi.stubGlobal("AudioContext", FakeAudioContext);
+  return import("./gameAudio");
+}
+
+beforeEach(() => {
+  vi.unstubAllGlobals();
+});
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+describe("音量の初期値と範囲", () => {
+  it("BGMと効果音の初期値は各100%", async () => {
+    const audio = await load();
+    expect(audio.getAudioVolumes()).toEqual({ bgm: 100, sfx: 100 });
+  });
+
+  it("0〜100の整数にそろえ、数値でない指定は無視する", async () => {
+    const audio = await load();
+    audio.setAudioVolume("bgm", 150);
+    expect(audio.getAudioVolumes().bgm).toBe(100);
+    audio.setAudioVolume("bgm", -5);
+    expect(audio.getAudioVolumes().bgm).toBe(0);
+    audio.setAudioVolume("sfx", 33.6);
+    expect(audio.getAudioVolumes().sfx).toBe(34);
+    audio.setAudioVolume("sfx", Number.NaN);
+    expect(audio.getAudioVolumes().sfx).toBe(34);
+  });
+
+  it("getAudioVolumes は内部の値の写しを返す", async () => {
+    const audio = await load();
+    const v = audio.getAudioVolumes();
+    v.bgm = 1;
+    expect(audio.getAudioVolumes().bgm).toBe(100);
+  });
+});
+
+describe("BGMと効果音の独立", () => {
+  it("BGMだけ変えても効果音は変わらず、効果音だけ変えてもBGMは変わらない", async () => {
+    const audio = await load();
+    audio.setAudioVolume("bgm", 20);
+    expect(audio.getAudioVolumes()).toEqual({ bgm: 20, sfx: 100 });
+    audio.setAudioVolume("sfx", 70);
+    expect(audio.getAudioVolumes()).toEqual({ bgm: 20, sfx: 70 });
+  });
+
+  it("作成済みのBGMはBGMの音量だけに従い、汽笛には影響しない", async () => {
+    const audio = await load();
+    audio.setBgm("title");
+    audio.playWhistle();
+    const [bgm, whistle] = FakeAudio.instances;
+    audio.setAudioVolume("bgm", 30);
+    expect(bgm!.volume).toBeCloseTo(0.3);
+    expect(whistle!.volume).toBe(1);
+    audio.setAudioVolume("sfx", 40);
+    expect(bgm!.volume).toBeCloseTo(0.3);
+    expect(whistle!.volume).toBeCloseTo(0.4);
+  });
+
+  it("次に作成するBGM・汽笛にも、設定済みの音量が反映される", async () => {
+    const audio = await load();
+    audio.setAudioVolume("bgm", 25);
+    audio.setAudioVolume("sfx", 55);
+    audio.setBgm("coop");
+    audio.playWhistle();
+    const [bgm, whistle] = FakeAudio.instances;
+    expect(bgm!.volume).toBeCloseTo(0.25);
+    expect(whistle!.volume).toBeCloseTo(0.55);
+  });
+
+  it("Web Audio の効果音は共通の出力ゲインで調整され、作成前の設定も引き継ぐ", async () => {
+    const audio = await load();
+    audio.setAudioVolume("sfx", 60);
+    audio.playClick();
+    const ctx = FakeAudioContext.instances[0]!;
+    expect(ctx.gains[0]!.gain.value).toBeCloseTo(0.6);
+    expect(ctx.oscillators).toBe(1);
+    audio.setAudioVolume("sfx", 10);
+    expect(ctx.gains[0]!.gain.value).toBeCloseTo(0.1);
+    // BGMの変更は効果音の出力ゲインに影響しない
+    audio.setAudioVolume("bgm", 0);
+    expect(ctx.gains[0]!.gain.value).toBeCloseTo(0.1);
+  });
+});
+
+describe("0%（消音）", () => {
+  it("BGMを0%にすると音量0になり、効果音は鳴る", async () => {
+    const audio = await load();
+    audio.setBgm("title");
+    audio.setAudioVolume("bgm", 0);
+    expect(FakeAudio.instances[0]!.volume).toBe(0);
+    audio.playClick();
+    expect(FakeAudioContext.instances[0]!.oscillators).toBe(1);
+  });
+
+  it("効果音を0%にすると、生成音は鳴らさず汽笛は音量0になり、BGMは鳴る", async () => {
+    const audio = await load();
+    audio.setAudioVolume("sfx", 0);
+    audio.playClick();
+    audio.playSwitch();
+    audio.playPhaseChange();
+    audio.playPenalty();
+    expect(FakeAudioContext.instances.flatMap((c) => c.oscillators)).toEqual(FakeAudioContext.instances.map(() => 0));
+    audio.playWhistle();
+    expect(FakeAudio.instances[0]!.volume).toBe(0);
+    audio.setBgm("title");
+    expect(FakeAudio.instances[1]!.volume).toBe(1);
+    expect(FakeAudio.instances[1]!.paused).toBe(false);
+  });
+});
+
+describe("BGMの再生位置", () => {
+  it("音量を変えても、再生位置と再生状態は変わらない", async () => {
+    const audio = await load();
+    audio.setBgm("title");
+    const bgm = FakeAudio.instances[0]!;
+    bgm.currentTime = 42.5;
+    audio.setAudioVolume("bgm", 10);
+    audio.setAudioVolume("bgm", 0);
+    audio.setAudioVolume("bgm", 80);
+    expect(bgm.currentTime).toBe(42.5);
+    expect(bgm.paused).toBe(false);
+    expect(FakeAudio.instances).toHaveLength(1);
+  });
+});
+
+describe("保存と復元", () => {
+  it("変更した音量を保存し、再読み込み後の最初の再生より前に復元する", async () => {
+    const storage = makeStorage();
+    const first = await load(storage);
+    first.setAudioVolume("bgm", 35);
+    first.setAudioVolume("sfx", 0);
+    expect(JSON.parse(storage.data.get(KEY)!)).toEqual({ bgm: 35, sfx: 0 });
+
+    const second = await load(storage);
+    second.setBgm("title");
+    second.playWhistle();
+    const [bgm, whistle] = FakeAudio.instances;
+    expect(bgm!.volume).toBeCloseTo(0.35);
+    expect(whistle!.volume).toBe(0);
+    expect(second.getAudioVolumes()).toEqual({ bgm: 35, sfx: 0 });
+  });
+
+  it("壊れた保存値は既定値に戻し、使える項目だけ採用する", async () => {
+    for (const raw of ["{not json", "null", "123", '"x"', "[]"]) {
+      const audio = await load(makeStorage({ [KEY]: raw }));
+      expect(audio.getAudioVolumes(), raw).toEqual({ bgm: 100, sfx: 100 });
+    }
+    const partial = await load(makeStorage({ [KEY]: JSON.stringify({ bgm: "loud", sfx: 250 }) }));
+    expect(partial.getAudioVolumes()).toEqual({ bgm: 100, sfx: 100 });
+    const mixed = await load(makeStorage({ [KEY]: JSON.stringify({ bgm: 40, sfx: null }) }));
+    expect(mixed.getAudioVolumes()).toEqual({ bgm: 40, sfx: 100 });
+  });
+
+  it("保存先へアクセスできなくても例外にならず、そのタブ内では調整できる", async () => {
+    const audio = await load(makeStorage({}, true));
+    expect(audio.getAudioVolumes()).toEqual({ bgm: 100, sfx: 100 });
+    expect(() => audio.setAudioVolume("bgm", 15)).not.toThrow();
+    audio.setBgm("title");
+    expect(audio.getAudioVolumes().bgm).toBe(15);
+    expect(FakeAudio.instances[0]!.volume).toBeCloseTo(0.15);
+  });
+
+  it("localStorage が存在しない環境でも動作する", async () => {
+    const audio = await load("none");
+    expect(() => audio.setAudioVolume("sfx", 5)).not.toThrow();
+    expect(audio.getAudioVolumes().sfx).toBe(5);
+  });
+});
+
+describe("window がない環境", () => {
+  it("読み込みと音量の読み書きで window に触れない", async () => {
+    vi.resetModules();
+    vi.stubGlobal("window", undefined);
+    const audio = await import("./gameAudio");
+    expect(audio.getAudioVolumes()).toEqual({ bgm: 100, sfx: 100 });
+    expect(() => audio.setAudioVolume("bgm", 10)).not.toThrow();
+    expect(audio.getAudioVolumes().bgm).toBe(10);
+  });
+});
