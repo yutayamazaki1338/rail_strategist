@@ -123,13 +123,15 @@ describe("validatePreset: 特殊列車の出現スケジュール", () => {
   });
 
   it("範囲外・整数でないターンを拒否する（第1ターンは前のターンがないため指定できない）", () => {
-    for (const turn of [1, 0, -3, 26, 5.5, "5", null]) {
+    for (const turn of [1, 0, -3, 51, 5.5, "5", null]) {
       expect(hasError(errorsOf((p) => (p.freightSchedule[0].timing.turn = turn)), "freightSchedule[0].timing.turn"), `freight ${turn}`).toBe(true);
       expect(hasError(errorsOf((p) => (p.royalSchedule[0].timing.turn = turn)), "royalSchedule[0].timing.turn"), `royal ${turn}`).toBe(true);
     }
-    // 最終ターンまでの範囲内なら受理する
+    // 第2〜第50ターン（最終ターン）の範囲内なら受理する
     expect(errorsOf((p) => (p.freightSchedule[0].timing.turn = 2))).toEqual([]);
-    expect(errorsOf((p) => (p.freightSchedule[0].timing.turn = 25))).toEqual([]);
+    expect(errorsOf((p) => (p.freightSchedule[0].timing.turn = 26))).toEqual([]);
+    expect(errorsOf((p) => (p.freightSchedule[0].timing.turn = 50))).toEqual([]);
+    expect(errorsOf((p) => (p.royalSchedule[0].timing.turn = 50))).toEqual([]);
   });
 
   it("存在しない参照先・種別の違う参照先を拒否する", () => {
