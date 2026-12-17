@@ -4,9 +4,11 @@
  * - チュートリアル：機能別の練習メニューを開く。
  * - ソロプレイ：既存の運行モックを開く。
  * - 協力プレイ：マッチング画面へ進む。
+ * - 設定：音量設定を開く。開くコールバックが渡されたときだけ表示し、起点のボタンを渡す（閉じたあとのフォーカス戻し先）。
  * - 盤面デザイン（開発用）：全盤面のプレビューを開く。開発時（import.meta.env.DEV）に onPreview が渡されたときだけ表示する。
  */
 
+import "./AudioSettingsDialog.css";
 import "./Screens.css";
 
 interface MenuItem {
@@ -36,12 +38,15 @@ export function TitleMenu({
   onSolo,
   onCoop,
   onPreview,
+  onOpenSettings,
 }: {
   onTutorial: () => void;
   onSolo: () => void;
   onCoop: () => void;
   /** 全盤面のプレビューを開く（開発時のみ渡す）。 */
   onPreview?: () => void;
+  /** 音量設定を開く。押したボタンを渡す（閉じたときにフォーカスを戻す）。 */
+  onOpenSettings?: (trigger: HTMLElement) => void;
 }) {
   const handlers: Partial<Record<MenuItem["id"], () => void>> = {
     tutorial: onTutorial, solo: onSolo, coop: onCoop, preview: onPreview,
@@ -86,6 +91,17 @@ export function TitleMenu({
             );
           })}
         </nav>
+
+        {onOpenSettings && (
+          <button
+            type="button"
+            className="as-open"
+            aria-haspopup="dialog"
+            onClick={(event) => onOpenSettings(event.currentTarget)}
+          >
+            ⚙ 設定
+          </button>
+        )}
 
         <TitleRail />
       </div>
