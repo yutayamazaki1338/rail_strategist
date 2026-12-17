@@ -17,14 +17,17 @@ const trainsOf = (trains: Record<string, Train>, company: "A" | "B", where: "blo
   Object.values(trains).filter((t) => t.owner === company && t.placement.where === where);
 
 describe("createPresetGameState: 列車の配分", () => {
-  it("各社の普通列車18編成がすべて自社の車両基地に入り、駅構内・線路上・終点車庫は空になる", () => {
+  it("各社の普通列車18編成が自社の車両基地15・終点車庫3に入り、駅構内・線路上は空になる", () => {
     const state = make();
     for (const company of COMPANY_IDS) {
       expect(trainsOf(state.trains, company, "block")).toHaveLength(0);
       const inFacility = trainsOf(state.trains, company, "facility");
       expect(inFacility).toHaveLength(18);
-      expect(inFacility.every((t) => t.placement.where === "facility" && t.placement.facilityId === `${company}-DEPOT`)).toBe(true);
-      expect(state.board.nodes[`${company}-GARAGE`]).toMatchObject({ storedTrainIds: [] });
+      const at = (facilityId: string) =>
+        inFacility.filter((t) => t.placement.where === "facility" && t.placement.facilityId === facilityId);
+      expect(at(`${company}-DEPOT`)).toHaveLength(15);
+      expect(at(`${company}-GARAGE`)).toHaveLength(3);
+      expect(at(`${company}-GARAGE`).map((t) => t.id).sort()).toEqual([`${company}-L16`, `${company}-L17`, `${company}-L18`]);
     }
     expect(Object.values(state.trains).every((t) => t.placement.where === "facility")).toBe(true);
   });
@@ -46,11 +49,19 @@ describe("createPresetGameState: 列車の配分", () => {
   it("格納リストが列車の位置と一致し、格納中の編成は停止状態", () => {
     const state = make();
     for (const company of COMPANY_IDS) {
-      const depot = state.board.nodes[`${company}-DEPOT`] as { storedTrainIds: string[] };
+      for (const [facility, count] of [["DEPOT", 15], ["GARAGE", 3]] as const) {
+        const id = `${company}-${facility}`;
+        const node = state.board.nodes[id] as { storedTrainIds: string[] };
+        const placed = Object.values(state.trains)
+          .filter((t) => t.placement.where === "facility" && t.placement.facilityId === id)
+          .map((t) => t.id);
+        expect(node.storedTrainIds).toHaveLength(count);
+        expect([...node.storedTrainIds].sort()).toEqual(placed.sort());
+      }
       const stored = trainsOf(state.trains, company, "facility").map((t) => t.id);
-      expect(depot.storedTrainIds).toHaveLength(18);
-      expect([...depot.storedTrainIds].sort()).toEqual(stored.sort());
+      expect(stored).toHaveLength(18);
       expect(stored.every((id) => state.trains[id]!.control.motion === "stop")).toBe(true);
+      expect(stored.every((id) => state.trains[id]!.control.selectedEdgeId === null)).toBe(true);
     }
   });
 
@@ -76,7 +87,7 @@ describe("createPresetGameState: 列車の配分", () => {
       for (const company of COMPANY_IDS) {
         expect(trainsOf(resolved.state.trains, company, "block")).toHaveLength(1);
         const depot = resolved.state.board.nodes[`${company}-DEPOT`] as { storedTrainIds: string[] };
-        expect(depot.storedTrainIds).toHaveLength(17);
+        expect(depot.storedTrainIds).toHaveLength(14);
       }
     }
   });
@@ -222,10 +233,12 @@ describe("createPresetGameState: 再現性と独立性", () => {
     expect(a.gameId).not.toBe(b.gameId);
     a.trains["A-L01"]!.control.motion = "go";
     (a.board.nodes["A-DEPOT"] as { storedTrainIds: string[] }).storedTrainIds.pop();
+    (a.board.nodes["A-GARAGE"] as { storedTrainIds: string[] }).storedTrainIds.pop();
     a.decks.A.normal.drawPile.pop();
     a.board.stations["A-ST-FLINT"]!.waiting.green = 3;
     expect(b.trains["A-L01"]!.control.motion).toBe("stop");
-    expect((b.board.nodes["A-DEPOT"] as { storedTrainIds: string[] }).storedTrainIds).toHaveLength(18);
+    expect((b.board.nodes["A-DEPOT"] as { storedTrainIds: string[] }).storedTrainIds).toHaveLength(15);
+    expect((b.board.nodes["A-GARAGE"] as { storedTrainIds: string[] }).storedTrainIds).toHaveLength(3);
     expect(b.decks.A.normal.drawPile).toHaveLength(16);
     expect(b.board.stations["A-ST-FLINT"]!.waiting.green).toBe(0);
   });
