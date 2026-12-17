@@ -56,15 +56,18 @@ import {
   COMPANY_IDS,
   applyPenaltyEvent,
   createEmptyPenaltyCounts,
+  getFinalTeamPenalty,
 } from "../types/game";
 import type {
   DrawRequest,
   PassengerCollection,
+  PassengerCounts,
   PassengerSpawnResult,
   YellowHandover,
 } from "../types/passenger";
 import {
   DEFAULT_NORMAL_DRAWS_PER_TURN,
+  PASSENGER_COLORS,
   createCollectionDrawRequests,
   createEmptyPassengerCounts,
   createHandoverDrawRequest,
@@ -407,6 +410,11 @@ export function resolveSampleTurn(
   // ---- ② 乗車（回収） ----
   const collections: PassengerCollection[] = [];
   const drawRequests: DrawRequest[] = [];
+  // 緑・青の回収ドローは会社単位のターン集計で決める（全編成の回収後に、色ごとに1枚）
+  const collectedByCompany: PerCompany<PassengerCounts> = {
+    A: createEmptyPassengerCounts(),
+    B: createEmptyPassengerCounts(),
+  };
   for (const train of trains) {
     if (train.kind !== "local" || moved.has(train.id) || !chosenStop.has(train.id)) continue;
     if (train.placement.where !== "block") continue;
@@ -424,22 +432,27 @@ export function resolveSampleTurn(
     if (getTotalPassengers(collected) === 0) continue;
     train.yellowPassengers += collected.yellow;
     collections.push({ turn, trainId: train.id, stationId: station.id, collected });
-    drawRequests.push(...createCollectionDrawRequests(station.company, collected));
+    for (const color of PASSENGER_COLORS) collectedByCompany[station.company][color] += collected[color];
     say("collect", `${train.id}：${station.name}で回収（緑${collected.green}・青${collected.blue}・黄${collected.yellow}）`);
   }
+
+  for (const company of COMPANY_IDS) drawRequests.push(...createCollectionDrawRequests(company, collectedByCompany[company]));
 
   const afterCollect = structuredClone(state);
 
   // ---- 黄色の乗客の受け渡し（直通境界ブロック） ----
+  // このターンに直通境界ブロックへ進入した編成だけが対象（閉塞・停車で境界に留まる編成は再計上しない）
   const handovers: YellowHandover[] = [];
   for (const train of trains) {
-    if (train.kind !== "local" || train.yellowPassengers <= 0 || train.placement.where !== "block") continue;
+    if (train.kind !== "local" || train.yellowPassengers <= 0 || !moved.has(train.id) || train.placement.where !== "block") continue;
     const block = board.nodes[train.placement.blockId];
     if (!block || !isBlock(block) || block.location !== "border") continue;
     const handover: YellowHandover = { turn, trainId: train.id, receiver: block.company, passengers: train.yellowPassengers };
     handovers.push(handover);
     const request = createHandoverDrawRequest(handover);
     if (request) drawRequests.push(request);
+    // 輸送完了人数は、受取側の駅に置けなかった場合（定員超過）も維持する
+    state.score.yellowTransported += handover.passengers;
     train.yellowPassengers = 0;
     say("spawn", `${train.id}：黄色の乗客${handover.passengers}名を${handover.receiver}社へ受け渡し`);
   }
@@ -491,10 +504,12 @@ export function resolveSampleTurn(
         addPenalty(company, "freightNotArrived", 1, { trainId: train.id });
       }
     }
+    // 最終減点 = 未到着の精算後の累積減点 − 黄色の輸送完了人数（下限0）。会社別の内訳はそのまま残す
+    state.score.teamTotal = getFinalTeamPenalty(state.score.byCompany, state.score.yellowTransported);
     state.turnState.timer = { phase: "finished", startedAt: now, endsAt: null, durationSec: null };
     state.status = "finished";
     state.endedAt = now;
-    say("spawn", "25ターンが終了しました。");
+    say("spawn", `${state.turnState.totalTurns}ターンが終了しました。`);
   } else {
     state.turnState.turn = turn + 1;
     state.turnState.timer = { phase: "ready", startedAt: now, endsAt: null, durationSec: null };
