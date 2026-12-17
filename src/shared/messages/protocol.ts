@@ -199,8 +199,17 @@ export interface EntryExpiredMessage {
 export const COOP_MESSAGE = {
   /** C→S request/response：要求なし。認証済みの本人に現在の状態を返す（{@link CoopStateMessage}）。同期の開始を兼ねる。 */
   initialState: "coopInitialState",
-  /** C→S request/response：Ready（{@link CoopReadyRequest} → {@link CoopRequestAccepted}）。 */
+  /**
+   * C→S request/response：Ready（{@link CoopReadyRequest} → {@link CoopRequestAccepted}）。
+   * 第1ターンの開始にだけ使い、両社のReadyがそろうと第1ターンの操作が始まる。第2ターン以降は使えない。
+   */
   ready: "coopReady",
+  /**
+   * C→S request/response：次ターン以降（第2〜最終ターン）の操作開始（{@link CoopBeginTurnRequest} → {@link CoopRequestAccepted}）。
+   * クライアントが自分の演出の終了後に自動で送る（ボタン操作ではない）。サーバーが初回に受理した時刻から、
+   * その会社の操作時間（60秒）を数える。相手会社の開始は待たず、再送しても締切は延びない。
+   */
+  beginTurn: "coopBeginTurn",
   /** C→S request/response：操作確定（{@link CoopCommitTurnRequest} → {@link CoopRequestAccepted}）。 */
   commitTurn: "coopCommitTurn",
   /** S→C 通知：閲覧会社別の状態・Ready・提出状況・フェーズ・締切（{@link CoopStateMessage}）。 */
@@ -214,16 +223,27 @@ export const COOP_MESSAGE = {
 /** ルーム内で単調増加する確定状態の版。状態が変化したときだけ増え、同じ確定更新は両者に同じ値で通知する。 */
 export type CoopRevision = number;
 
-/** 状態を伴う応答・通知に共通の同期情報。 */
+/**
+ * 受信した会社自身の、現在のターンの操作状態（相手会社の状態・締切は含めない）。
+ * - notStarted: 操作の開始前（第1ターンのReady待ち、または第2ターン以降の開始通知の受付前）。操作・提出はできない。
+ * - operating:  操作中。受付済みの開始時刻から自社の操作時間が進んでいる。
+ * - closed:     自社の操作は終了（確定済み、または時間切れ）。相手会社の確定・時間切れを待っている。
+ */
+export type CoopOperationStatus = "notStarted" | "operating" | "closed";
+
+/** 状態を伴う応答・通知に共通の同期情報。会社別の値は、受信した会社自身のものだけを載せる。 */
 export interface CoopSyncInfo {
   revision: CoopRevision;
   /** 送信時点のサーバー時刻。 */
   serverNow: UnixTimeMs;
   /**
-   * 操作フェーズの残り時間（ms）。操作フェーズ以外は null。
-   * 画面のカウントダウンはクライアントの時計とのずれを避けるため、受信時刻にこの値を足した時刻までで表示する。
+   * 受信した会社自身の操作の残り時間（ms）。操作中（operation が operating）以外は null。
+   * 相手会社の残り時間・締切は含めない。画面のカウントダウンはクライアントの時計とのずれを避けるため、
+   * 受信時刻にこの値を足した時刻までで表示する。締切はサーバーが開始通知の受理時刻から決め、クライアントの時刻は使わない。
    */
   remainingMs: number | null;
+  /** 受信した会社自身の、現在のターンの操作状態（開始前・操作中・締切済みを区別する）。 */
+  operation: CoopOperationStatus;
 }
 
 /** `COOP_MESSAGE.initialState` の応答と `COOP_MESSAGE.stateUpdated` の通知：受信者の担当会社向けの状態。 */
@@ -231,15 +251,23 @@ export interface CoopStateMessage extends CoopSyncInfo {
   view: ClientGameView;
 }
 
-/** `COOP_MESSAGE.ready` の要求。対象ターンが現在のターンと一致しなければ拒否される。 */
+/** `COOP_MESSAGE.ready` の要求（第1ターンのみ）。対象ターンが現在のターンと一致しなければ拒否される。 */
 export interface CoopReadyRequest {
+  turn: TurnNumber;
+}
+
+/**
+ * `COOP_MESSAGE.beginTurn` の要求（第2ターン以降の操作開始）。対象ターンが現在のターンと一致しなければ拒否される。
+ * 会社はサーバーが席予約の認証情報から決め、開始時刻・締切はサーバーの受理時刻で決める（要求には含めない）。
+ */
+export interface CoopBeginTurnRequest {
   turn: TurnNumber;
 }
 
 /** `COOP_MESSAGE.commitTurn` の要求。会社は申告せず、サーバーが席予約の認証情報から決める。 */
 export type CoopCommitTurnRequest = TurnActions;
 
-/** `COOP_MESSAGE.ready`・`COOP_MESSAGE.commitTurn` を受理したときの応答。同じ会社の重複Readyも受理として返す。 */
+/** `COOP_MESSAGE.ready`・`COOP_MESSAGE.beginTurn`・`COOP_MESSAGE.commitTurn` を受理したときの応答。同じ会社の重複Ready・重複開始も受理として返す。 */
 export interface CoopRequestAccepted {
   turn: TurnNumber;
   revision: CoopRevision;
@@ -256,11 +284,11 @@ export type CoopRejectCode =
   | "wrongPhase" // 対象のフェーズ以外
   | "staleTurn" // 対象ターンが現在と一致しない
   | "alreadySubmitted" // 操作の二重提出
-  | "deadlinePassed" // 操作の締切以降
+  | "deadlinePassed" // 自社の操作の締切以降
   | "invalidActions"; // 操作内容の不正
 
 /**
- * `COOP_MESSAGE.ready`・`COOP_MESSAGE.commitTurn` を拒否したときの内容（サーバーは `ctx.reject` で返し、
+ * `COOP_MESSAGE.ready`・`COOP_MESSAGE.beginTurn`・`COOP_MESSAGE.commitTurn` を拒否したときの内容（サーバーは `ctx.reject` で返し、
  * SDK の `room.request` は name が "rejected" の Error の `error.reason` に入れる）。
  */
 export interface CoopRejection {
