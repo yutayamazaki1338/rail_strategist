@@ -13,6 +13,8 @@
  * - 貨物列車の発生・積み込み基地からの自動出庫（TBD-02）と王宮列車の出現・経路（TBD-14）：暫定仕様で
  *   specialTrains.ts が処理する（docs/17 4.1章）。プリセットから作った状態（specialSchedule あり）のみ
  * - 普通列車の入庫：所有会社（owner）の車両基地のみ。直通後も編成の所有会社で判定する
+ * - 普通列車の運行範囲（Issue #22）：所有会社（owner）で判定し、相手側の終端駅（A社＝エルムスウォース・バレー、
+ *   B社＝フェントンブリッジ）の本線と、終端駅の待避線から範囲外へ出る進路は移動候補にしない
  * - 目的地へ到着した貨物列車（TBD-02）：盤面から外す
  * - 王宮列車の経路（TBD-14）：既定の移動先を使う。車両基地へ入庫したら盤面から外す
  * - 減点値（TBD-03）・通常ドロー枚数（TBD-08）：引数で渡されたプリセットの値を使う。
@@ -25,9 +27,11 @@ import type {
   Board,
   BoardEdge,
   BlockNode,
+  BoardNode,
   ExitEdge,
   FacilityNode,
   NodeId,
+  StationId,
   TrainId,
 } from "../types/board";
 import {
@@ -136,14 +140,43 @@ function canTrainEnterFacility(facility: FacilityNode, train: Train): boolean {
 }
 
 /**
+ * 普通列車が相手側で運行できる範囲の終端（Issue #22、docs/05_turn_rules.md）。
+ * 所有会社ごとに、終端駅（本線へは進めない）と、終端駅の待避線から範囲外へ出る先のブロックを持つ。
+ * A社＝エルムスウォース・バレー（待避線 B-ELM-B-SIDING から B-ET-B1 へは進めない）、
+ * B社＝フェントンブリッジ（待避線 A-FEN-G-SIDING から A-AF-G2 へは進めない）。
+ */
+const THROUGH_SERVICE_LIMITS: Record<CompanyId, { terminalStationId: StationId; outOfRangeBlockId: NodeId }> = {
+  A: { terminalStationId: "B-ST-ELMS", outOfRangeBlockId: "B-ET-B1" },
+  B: { terminalStationId: "A-ST-FENTON", outOfRangeBlockId: "A-AF-G2" },
+};
+
+/**
+ * 普通列車の運行範囲外のノードか。所有会社（owner）で判定し、現在位置の管轄は使わない。
+ * 貨物列車・王宮列車は対象外（既存の運行ルールに従う）。
+ */
+function isOutsideThroughServiceRange(target: BoardNode, train: Train): boolean {
+  if (train.kind !== "local") return false;
+  const limit = THROUGH_SERVICE_LIMITS[train.owner];
+  if (target.id === limit.outOfRangeBlockId) return true;
+  return (
+    isBlock(target) &&
+    target.location === "station" &&
+    target.stationId === limit.terminalStationId &&
+    target.track === "main"
+  );
+}
+
+/**
  * ブロック上の列車が現在位置から選べる移動先エッジ（有向エッジのみで判定）。
  * 拠点内の編成は列車ごとに指示しないため空（出庫は getExitOptions と拠点の出庫予約で扱う）。
+ * 普通列車は、所有会社ごとの運行範囲外（終端駅の本線、終端駅の待避線から範囲外へ出る進路）を候補にしない。
  */
 export function getMoveOptions(board: Board, train: Train): BoardEdge[] {
   if (train.placement.where !== "block") return [];
   return getOutgoingEdges(board, train.placement.blockId).filter((edge) => {
     const target = board.nodes[edge.to];
     if (!target) return false;
+    if (isOutsideThroughServiceRange(target, train)) return false;
     if (isFacility(target)) {
       if (!canTrainEnterFacility(target, train)) return false;
       // 積み込み基地へは目的地の貨物列車のみ入庫できる

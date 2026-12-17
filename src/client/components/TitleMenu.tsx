@@ -1,7 +1,7 @@
 /**
  * タイトルメニュー（モック）。
  * 運行画面と同じ紙色・濃い茶色を基調に、行先表示板と駅名標の意匠でメニューを並べる。
- * - チュートリアル：将来のお題モード。今回は選べない（準備中）。
+ * - チュートリアル：機能別の練習メニューを開く。
  * - ソロプレイ：既存の運行モックを開く。
  * - 協力プレイ：マッチング画面へ進む。
  * - 盤面デザイン（開発用）：全盤面のプレビューを開く。開発時（import.meta.env.DEV）に onPreview が渡されたときだけ表示する。
@@ -18,7 +18,7 @@ interface MenuItem {
 }
 
 const ITEMS: MenuItem[] = [
-  { id: "tutorial", name: "チュートリアル", reading: "TUTORIAL", description: "お題を順にこなして運行を覚える", enabled: false },
+  { id: "tutorial", name: "チュートリアル", reading: "TUTORIAL", description: "試したい操作を選んで練習する", enabled: true },
   { id: "solo", name: "ソロプレイ", reading: "SOLO", description: "ひとりで運行盤面を試す", enabled: true },
   { id: "coop", name: "協力プレイ", reading: "CO-OP", description: "相手を探して A社・B社で運行する", enabled: true },
 ];
@@ -32,16 +32,20 @@ const PREVIEW_ITEM: MenuItem = {
 };
 
 export function TitleMenu({
+  onTutorial,
   onSolo,
   onCoop,
   onPreview,
 }: {
+  onTutorial: () => void;
   onSolo: () => void;
   onCoop: () => void;
   /** 全盤面のプレビューを開く（開発時のみ渡す）。 */
   onPreview?: () => void;
 }) {
-  const handlers: Partial<Record<MenuItem["id"], () => void>> = { solo: onSolo, coop: onCoop, preview: onPreview };
+  const handlers: Partial<Record<MenuItem["id"], () => void>> = {
+    tutorial: onTutorial, solo: onSolo, coop: onCoop, preview: onPreview,
+  };
   const items = import.meta.env.DEV && onPreview ? [...ITEMS, PREVIEW_ITEM] : ITEMS;
   return (
     <div className="sc-screen">

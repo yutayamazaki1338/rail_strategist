@@ -108,6 +108,7 @@
   box-shadow: 0 4px 0 #cdbf9f;
   transition: transform 0.1s, box-shadow 0.1s, background 0.15s;
 }
+.sc-plate.sc-plate--tutorial { grid-template-columns: minmax(0, 1fr) auto; }
 .sc-plate:hover:not(:disabled) { background: #fff3dc; transform: translateY(-2px); box-shadow: 0 6px 0 #cdbf9f; }
 .sc-plate:active:not(:disabled) { transform: translateY(3px); box-shadow: 0 1px 0 #cdbf9f; }
 .sc-plate:focus-visible { outline: 3px solid var(--bc-accent); outline-offset: 2px; }
