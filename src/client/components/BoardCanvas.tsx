@@ -96,6 +96,8 @@ interface BoardScreenProps {
   commitError?: string | null;
   onReset?: () => void;
   onExit?: () => void;
+  /** 音量設定を開く（上部バーの「設定」ボタン）。押したボタンを渡す。 */
+  onOpenSettings?: (trigger: HTMLElement) => void;
 }
 
 function BoardScreen({
@@ -119,6 +121,7 @@ function BoardScreen({
   commitError,
   onReset,
   onExit,
+  onOpenSettings,
 }: BoardScreenProps) {
   const [hoveredTrainId, setHoveredTrainId] = useState<TrainId | null>(null);
 
@@ -154,7 +157,7 @@ function BoardScreen({
 
   return (
     <div className="bc-app">
-      <TopBar view={view} company={company} phase={phase} modeLabel={modeLabel} remainingMs={remainingMs} />
+      <TopBar view={view} company={company} phase={phase} modeLabel={modeLabel} remainingMs={remainingMs} onOpenSettings={onOpenSettings} />
       <StepBar fx={fx} messages={pendingMessages} />
 
       <div className="bc-body">
@@ -311,6 +314,7 @@ export function BoardCanvas({
   resolveTurn,
   tutorial,
   onExit,
+  onOpenSettings,
 }: {
   mode?: BoardMode;
   /** 初期状態（ソロはサーバーから受け取ったもの、協力プレイはモック）。「最初からやり直す」もこの状態に戻す。 */
@@ -322,6 +326,8 @@ export function BoardCanvas({
   resolveTurn?: ResolveTurn;
   tutorial?: { title: string; instruction: string };
   onExit?: () => void;
+  /** 音量設定を開く。押したボタンを渡す。 */
+  onOpenSettings?: (trigger: HTMLElement) => void;
 }) {
   const { display, phase, busy, fx, pendingMessages, log, commitError, cycleTrain, cycleExit, next, ready, reset } = useBoardTurn(
     mode,
@@ -360,6 +366,7 @@ export function BoardCanvas({
       tutorialInstruction={tutorial?.instruction}
       onReset={reset}
       onExit={onExit}
+      onOpenSettings={onOpenSettings}
     />
   );
 }
@@ -438,6 +445,7 @@ export function CoopBoardCanvas({
   company,
   disconnected = false,
   onExit,
+  onOpenSettings,
 }: {
   /** マッチングで入室済みの協力プレイ用接続。この画面の間は変えない。 */
   session: CoopRoomSession;
@@ -447,6 +455,8 @@ export function CoopBoardCanvas({
   disconnected?: boolean;
   /** 退出（タイトルへ戻る）。接続の退出のあとに呼ぶ。 */
   onExit?: () => void;
+  /** 音量設定を開く。押したボタンを渡す。 */
+  onOpenSettings?: (trigger: HTMLElement) => void;
 }) {
   const t = useCoopBoardTurn(session, company);
   const { notifyDisconnected, leave } = t;
@@ -502,6 +512,7 @@ export function CoopBoardCanvas({
       hideForeignBorders
       helpNote="第1ターンは両社の Ready で始まります。第2ターン以降は、自社の演出が終わると自動で操作が始まり、自社だけ60秒の持ち時間が進みます（相手の開始は待ちません）。操作は「操作を確定する」を押すまで送信されません。確定しないまま自社の締切になると、前のターンの指示が引き継がれます。"
       onExit={onExit ? exit : undefined}
+      onOpenSettings={onOpenSettings}
     />
   );
 }
