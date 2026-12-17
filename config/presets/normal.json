@@ -48,7 +48,14 @@
       {"id":"B-L17","kind":"local","owner":"B","placement":{"where":"facility","facilityId":"B-DEPOT"},"control":{"motion":"stop","selectedEdgeId":null},"yellowPassengers":0},
       {"id":"B-L18","kind":"local","owner":"B","placement":{"where":"facility","facilityId":"B-DEPOT"},"control":{"motion":"stop","selectedEdgeId":null},"yellowPassengers":0}
     ],
-    "stationPassengers": {},
+    "stationPassengers": {
+      "A-ST-FLINT": {"green":0,"blue":0,"yellow":1},
+      "A-ST-FENTON": {"green":0,"blue":0,"yellow":1},
+      "A-ST-BEXLEY": {"green":0,"blue":0,"yellow":1},
+      "B-ST-LARK": {"green":0,"blue":0,"yellow":1},
+      "B-ST-ELMS": {"green":0,"blue":0,"yellow":1},
+      "B-ST-RAVEN": {"green":0,"blue":0,"yellow":1}
+    },
     "vehicleStock": { "royal": 2, "freight": 4 }
   },
   "deck": {
