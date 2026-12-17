@@ -52,10 +52,18 @@ function operationSession(state?: GameState, now = T0): CoopSession {
   return session;
 }
 
-/** 現在のターンを、両社が noop を提出して解決する。 */
+/** 現在のターンを両社が開始する。第1ターンは Ready、第2ターン以降は演出後の開始通知（beginTurn）。 */
+function startTurn(session: CoopSession, now: number) {
+  const turn = session.state.turnState.turn;
+  for (const company of COMPANY_IDS) {
+    expectOk(turn === 1 ? session.ready(company, turn, now) : session.beginTurn(company, turn, now));
+  }
+}
+
+/** 現在のターンを、両社が開始して noop を提出し、解決する。 */
 function playTurn(session: CoopSession, now: number) {
   const turn = session.state.turnState.turn;
-  for (const company of COMPANY_IDS) expectOk(session.ready(company, turn, now));
+  startTurn(session, now);
   expectOk(session.submit("A", noop(turn), now));
   return expectResolved(expectOk(session.submit("B", noop(turn), now)).event);
 }
@@ -94,17 +102,21 @@ describe("開始と Ready", () => {
     expect(session.deadline).toBeNull();
   });
 
-  it("両社が Ready になると操作フェーズに入り、その時刻から60秒を締切にする", () => {
+  it("両社が Ready になると操作フェーズに入り、その時刻から各社60秒を締切にする（共有のタイマーには締切を入れない）", () => {
     const session = startedSession();
     expectOk(session.ready("A", 1, T0));
+    expect(session.getSyncInfo("A", T0 + 1000).operation).toBe("notStarted");
     expectOk(session.ready("B", 1, T0 + 5000));
     expect(session.state.turnState.timer).toEqual({
       phase: "operation",
       startedAt: T0 + 5000,
-      endsAt: T0 + 5000 + LIMIT_MS,
+      endsAt: null,
       durationSec: 60,
     });
     expect(session.deadline).toBe(T0 + 5000 + LIMIT_MS);
+    for (const company of COMPANY_IDS) {
+      expect(session.getSyncInfo(company, T0 + 6000)).toMatchObject({ operation: "operating", remainingMs: LIMIT_MS - 1000 });
+    }
   });
 
   it("別のターン・別のフェーズの Ready は拒否する", () => {
@@ -248,7 +260,7 @@ describe("重複した解決の防止", () => {
     const session = operationSession();
     expectResolved(session.resolveDue(T0 + LIMIT_MS, 1));
     const next = T0 + 70_000;
-    for (const company of COMPANY_IDS) expectOk(session.ready(company, 2, next));
+    for (const company of COMPANY_IDS) expectOk(session.beginTurn(company, 2, next));
     expect(session.resolveDue(next + LIMIT_MS, 1)).toBeNull();
     expect(session.state.turnState.turn).toBe(2);
     expectResolved(session.resolveDue(next + LIMIT_MS, 2));
@@ -282,7 +294,7 @@ describe("会社間の列車の受け渡し", () => {
 
   it("次のターンは受け取った B 社だけがその列車を操作できる", () => {
     const { session } = handoverSession();
-    for (const company of COMPANY_IDS) expectOk(session.ready(company, 2, T0 + 5000));
+    for (const company of COMPANY_IDS) expectOk(session.beginTurn(company, 2, T0 + 5000));
     expectRejected(session.submit("A", stopOf(2, A_TRAIN), T0 + 6000), "invalidActions");
     expectOk(session.submit("B", stopOf(2, A_TRAIN), T0 + 6000));
   });
@@ -304,15 +316,15 @@ describe("次ターンへの遷移", () => {
     expect(session.deadline).toBeNull();
 
     // 未解決の操作は消えており、次のターンの提出は新たに受理される
-    for (const company of COMPANY_IDS) expectOk(session.ready(company, 2, T0 + 3000));
+    for (const company of COMPANY_IDS) expectOk(session.beginTurn(company, 2, T0 + 3000));
     expectOk(session.submit("A", noop(2), T0 + 4000));
     expectOk(session.submit("B", noop(2), T0 + 4000));
     expect(session.state.turnState.turn).toBe(3);
   });
 });
 
-describe("25ターンの終了", () => {
-  it("25ターン目の解決でゲームが終わり、以降の要求は gameOver", () => {
+describe("50ターンの終了", () => {
+  it("第50ターンの解決でゲームが終わり、以降の要求は gameOver", () => {
     const session = startedSession();
     const revisions = [session.revision];
     let last = playTurn(session, T0 + 1000);
@@ -322,6 +334,7 @@ describe("25ターンの終了", () => {
       revisions.push(session.revision);
     }
 
+    expect(TOTAL_TURNS).toBe(50);
     expect(last.turn).toBe(TOTAL_TURNS);
     expect(session.state.status).toBe("finished");
     expect(session.state.turnState.timer.phase).toBe("finished");
@@ -331,7 +344,10 @@ describe("25ターンの終了", () => {
 
     const after = T0 + 60_000_000;
     expectRejected(session.ready("A", TOTAL_TURNS, after), "gameOver");
+    expectRejected(session.beginTurn("A", TOTAL_TURNS, after), "gameOver");
+    expectRejected(session.beginTurn("A", TOTAL_TURNS + 1, after), "gameOver");
     expectRejected(session.submit("A", noop(TOTAL_TURNS), after), "gameOver");
+    expect(session.getSyncInfo("A", after)).toMatchObject({ operation: "closed", remainingMs: null });
     expect(session.resolveDue(after)).toBeNull();
     expect(session.abort("participantLeft", after)).toBeNull();
     expect(session.state.status).toBe("finished");
@@ -382,14 +398,21 @@ describe("中断", () => {
 });
 
 describe("配信用メッセージ", () => {
-  it("同期情報の残り時間は操作フェーズのときだけ", () => {
+  it("同期情報は会社自身の操作状態を示し、残り時間は自社が操作中のときだけ", () => {
     const session = startedSession();
-    expect(session.getSyncInfo(T0)).toEqual({ revision: session.revision, serverNow: T0, remainingMs: null });
+    expect(session.getSyncInfo("A", T0)).toEqual({
+      revision: session.revision,
+      serverNow: T0,
+      remainingMs: null,
+      operation: "notStarted",
+    });
     for (const company of COMPANY_IDS) expectOk(session.ready(company, 1, T0));
-    expect(session.getSyncInfo(T0 + 15_000).remainingMs).toBe(45_000);
-    expect(session.getSyncInfo(T0 + LIMIT_MS + 500).remainingMs).toBe(0);
+    expect(session.getSyncInfo("A", T0 + 15_000)).toMatchObject({ operation: "operating", remainingMs: 45_000 });
+    // 締切の処理前でも、締切を過ぎた会社は閉じた扱いで、残り時間は返さない
+    expect(session.getSyncInfo("A", T0 + LIMIT_MS + 500)).toMatchObject({ operation: "closed", remainingMs: null });
     expectResolved(session.resolveDue(T0 + LIMIT_MS));
-    expect(session.getSyncInfo(T0 + LIMIT_MS).remainingMs).toBeNull();
+    // 解決後は次ターンの開始前
+    expect(session.getSyncInfo("A", T0 + LIMIT_MS)).toMatchObject({ operation: "notStarted", remainingMs: null });
   });
 
   it("状態通知は受信者の会社向けで、相手の内部情報を含まない", () => {
@@ -399,7 +422,9 @@ describe("配信用メッセージ", () => {
       const message = session.getStateMessage(company, T0 + 2000);
       expect(message.view.viewer).toBe(company);
       expect(message.revision).toBe(session.revision);
-      expect(message.remainingMs).toBe(LIMIT_MS - 2000);
+      // 確定済みの A 社は操作を閉じており、残り時間は未確定の B 社にだけ返る
+      expect(message.operation).toBe(company === "A" ? "closed" : "operating");
+      expect(message.remainingMs).toBe(company === "A" ? null : LIMIT_MS - 2000);
       expect(message.view.turnState.submittedByCompany).toEqual({ A: true, B: false });
       const json = JSON.stringify(message);
       for (const word of ["rngState", "turnLogs", `"${company === "A" ? "B" : "A"}-CARD`, '"drawPile":[']) {
@@ -417,7 +442,12 @@ describe("配信用メッセージ", () => {
     expect(outcome.revision).toBe(session.revision);
     for (const company of COMPANY_IDS) {
       const message = session.getTurnResolvedMessage(outcome, company);
-      expect(message).toMatchObject({ revision: session.revision, serverNow: T0 + 2000, remainingMs: null });
+      expect(message).toMatchObject({
+        revision: session.revision,
+        serverNow: T0 + 2000,
+        remainingMs: null,
+        operation: "notStarted",
+      });
       expect(message.resolution).toMatchObject({ turn: 1, viewer: company });
       expect(message.resolution.state.lastResolution?.turn).toBe(1);
       const json = JSON.stringify(message);
@@ -425,6 +455,165 @@ describe("配信用メッセージ", () => {
       expect(json).not.toContain("CARD");
       expect(json).not.toContain(company === "A" ? COOP_NODE_IDS.bDepot : COOP_NODE_IDS.aDepot);
     }
+  });
+});
+
+describe("第2ターン以降の自動開始と会社別の締切", () => {
+  const T1 = T0 + 10_000;
+
+  /** 第1ターンを両社の提出で解決し、第2ターンの開始前（どちらも未開始）にしたセッション。 */
+  function secondTurn(): CoopSession {
+    const session = operationSession();
+    expectOk(session.submit("A", noop(1), T0 + 1000));
+    expectResolved(expectOk(session.submit("B", noop(1), T0 + 2000)).event);
+    expect(session.state.turnState.turn).toBe(2);
+    return session;
+  }
+
+  it("Ready は第1ターンだけで、第2ターン以降は開始通知を使う（第1ターンでは開始通知を使えない）", () => {
+    const session = secondTurn();
+    expectRejected(session.ready("A", 2, T1), "wrongPhase");
+    expectRejected(session.ready("A", 1, T1), "staleTurn");
+    expectRejected(session.beginTurn("A", 1, T1), "staleTurn");
+    expectRejected(session.beginTurn("A", 3, T1), "staleTurn");
+    expectRejected(session.beginTurn("A", Number.NaN, T1), "staleTurn");
+    expect(session.deadline).toBeNull();
+
+    const first = startedSession();
+    expectRejected(first.beginTurn("A", 1, T0), "wrongPhase");
+    expect(first.state.turnState.readyByCompany).toEqual({ A: false, B: false });
+  });
+
+  it("各社が別々の時刻に開始でき、それぞれの受理時刻から60秒を数える（相手の開始を待たない）", () => {
+    const session = secondTurn();
+    expect(session.getSyncInfo("A", T1)).toMatchObject({ operation: "notStarted", remainingMs: null });
+
+    const a = expectOk(session.beginTurn("A", 2, T1));
+    expect(a.changed).toBe(true);
+    expect(session.state.turnState.timer).toMatchObject({ phase: "operation", endsAt: null });
+    expect(session.getSyncInfo("A", T1 + 5000)).toMatchObject({ operation: "operating", remainingMs: LIMIT_MS - 5000 });
+    expect(session.getSyncInfo("B", T1 + 5000)).toMatchObject({ operation: "notStarted", remainingMs: null });
+    // B 社が開始する前でも、A 社は操作を提出できる
+    expectOk(session.submit("A", noop(2), T1 + 6000));
+
+    expectOk(session.beginTurn("B", 2, T1 + 20_000));
+    expect(session.getSyncInfo("B", T1 + 25_000)).toMatchObject({ operation: "operating", remainingMs: LIMIT_MS - 5000 });
+    // A 社は確定済みなので、未処理の締切は B 社のものだけ
+    expect(session.deadline).toBe(T1 + 20_000 + LIMIT_MS);
+  });
+
+  it("重複・再送の開始通知は受理するが、開始時刻も締切も延ばさず、revision も変えない", () => {
+    const session = secondTurn();
+    expectOk(session.beginTurn("A", 2, T1));
+    const revision = session.revision;
+    const again = expectOk(session.beginTurn("A", 2, T1 + 30_000));
+    expect(again.changed).toBe(false);
+    expect(again.accepted).toEqual({ turn: 2, revision });
+    expect(session.revision).toBe(revision);
+    expect(session.deadline).toBe(T1 + LIMIT_MS);
+    expect(session.getSyncInfo("A", T1 + 30_000).remainingMs).toBe(LIMIT_MS - 30_000);
+  });
+
+  it("開始前の提出は、相手がすでに開始していても拒否する", () => {
+    const session = secondTurn();
+    expectRejected(session.submit("A", noop(2), T1), "wrongPhase");
+    expectOk(session.beginTurn("B", 2, T1));
+    const revision = session.revision;
+    expectRejected(session.submit("A", noop(2), T1 + 1000), "wrongPhase");
+    expect(session.revision).toBe(revision);
+    // B 社は開始済みなので提出でき、A 社が未開始のうちは解決しない
+    expect(expectOk(session.submit("B", noop(2), T1 + 1000)).event).toBeNull();
+    expect(session.state.turnState.turn).toBe(2);
+  });
+
+  it("片社だけ時間切れになっても全体は解決せず、相手の受付は続き、最後の確定で一度だけ解決する", () => {
+    const session = secondTurn();
+    expectOk(session.beginTurn("A", 2, T1));
+    expectOk(session.beginTurn("B", 2, T1 + 20_000));
+
+    const revision = session.revision;
+    expect(session.resolveDue(T1 + LIMIT_MS)).toBeNull(); // A 社だけ時間切れ
+    expect(session.revision).toBe(revision + 1); // 会社別の状態が変わったので再通知できる
+    expect(session.state.turnState.turn).toBe(2);
+    expect(session.getSyncInfo("A", T1 + LIMIT_MS)).toMatchObject({ operation: "closed", remainingMs: null });
+    expect(session.getSyncInfo("B", T1 + LIMIT_MS)).toMatchObject({ operation: "operating", remainingMs: 20_000 });
+    expect(session.deadline).toBe(T1 + 20_000 + LIMIT_MS);
+    expectRejected(session.submit("A", noop(2), T1 + LIMIT_MS + 1), "deadlinePassed");
+
+    // 同じ締切の再処理は何も変えない
+    const after = session.revision;
+    expect(session.resolveDue(T1 + LIMIT_MS + 1)).toBeNull();
+    expect(session.revision).toBe(after);
+
+    // B 社は自社の締切まで提出でき、その確定で一度だけ解決する
+    const done = expectResolved(expectOk(session.submit("B", noop(2), T1 + LIMIT_MS + 5000)).event);
+    expect(done.turn).toBe(2);
+    expect(session.state.turnState.turn).toBe(3);
+    expect(session.resolveDue(T1 + 20_000 + LIMIT_MS)).toBeNull();
+  });
+
+  it("早い側の締切では解決せず、両社の締切が過ぎた時点で一度だけ解決する", () => {
+    const session = secondTurn();
+    expectOk(session.beginTurn("A", 2, T1));
+    expectOk(session.beginTurn("B", 2, T1 + 20_000));
+    expect(session.resolveDue(T1 + LIMIT_MS)).toBeNull();
+    expect(session.resolveDue(T1 + 20_000 + LIMIT_MS - 1)).toBeNull();
+    expect(session.state.turnState.turn).toBe(2);
+    expectResolved(session.resolveDue(T1 + 20_000 + LIMIT_MS, 2));
+    expect(session.state.turnState.turn).toBe(3);
+    expect(session.deadline).toBeNull();
+    expect(session.resolveDue(T1 + 20_000 + LIMIT_MS, 2)).toBeNull();
+  });
+
+  it("締切と提出の競合：締切時刻以降の提出は拒否し、相手が確定済みなら締切の処理で一度だけ解決する", () => {
+    const session = secondTurn();
+    for (const company of COMPANY_IDS) expectOk(session.beginTurn(company, 2, T1));
+    expectOk(session.submit("B", noop(2), T1 + 1000));
+
+    // 締切の1ms前なら提出でき、その時点で解決する
+    const early = secondTurn();
+    for (const company of COMPANY_IDS) expectOk(early.beginTurn(company, 2, T1));
+    expectOk(early.submit("B", noop(2), T1 + 1000));
+    expectResolved(expectOk(early.submit("A", noop(2), T1 + LIMIT_MS - 1)).event);
+
+    // 締切時刻ちょうどの提出は拒否（まだ締切の処理前でも）。状態は変えない
+    const revision = session.revision;
+    expectRejected(session.submit("A", noop(2), T1 + LIMIT_MS), "deadlinePassed");
+    expect(session.revision).toBe(revision);
+    expect(session.state.turnState.turn).toBe(2);
+    expectResolved(session.resolveDue(T1 + LIMIT_MS, 2));
+    expectRejected(session.submit("A", noop(2), T1 + LIMIT_MS), "staleTurn");
+    expect(session.resolveDue(T1 + LIMIT_MS, 2)).toBeNull();
+  });
+
+  it("相手が開始しないまま先に開始した側が時間切れになっても解決せず、相手は遅れて開始しても自分の60秒を使える", () => {
+    const session = secondTurn();
+    expectOk(session.beginTurn("A", 2, T1));
+    expect(session.resolveDue(T1 + LIMIT_MS + 1_000_000)).toBeNull();
+    expect(session.state.turnState.turn).toBe(2);
+    expect(session.deadline).toBeNull();
+
+    const late = T1 + 2_000_000;
+    expectOk(session.beginTurn("B", 2, late));
+    expect(session.getSyncInfo("B", late)).toMatchObject({ operation: "operating", remainingMs: LIMIT_MS });
+    expect(session.resolveDue(late + LIMIT_MS - 1)).toBeNull();
+    expectResolved(session.resolveDue(late + LIMIT_MS));
+  });
+
+  it("解決・中断のあとは会社別の開始・締切の状態が残らない", () => {
+    const session = secondTurn();
+    expectOk(session.beginTurn("A", 2, T1));
+    session.abort("participantLeft", T1 + 1000);
+    expect(session.deadline).toBeNull();
+    expectRejected(session.beginTurn("B", 2, T1 + 2000), "gameOver");
+    expect(session.getSyncInfo("A", T1 + 2000)).toMatchObject({ operation: "closed", remainingMs: null });
+
+    const next = secondTurn();
+    expectOk(next.beginTurn("A", 2, T1));
+    expectOk(next.beginTurn("B", 2, T1));
+    expectResolved(next.resolveDue(T1 + LIMIT_MS));
+    expect(next.deadline).toBeNull();
+    for (const company of COMPANY_IDS) expect(next.getSyncInfo(company, T1 + LIMIT_MS)).toMatchObject({ operation: "notStarted" });
   });
 });
 
@@ -495,7 +684,7 @@ describe("プリセット設定の反映", () => {
     expect(turnDraws(playTurn(session, T0), "A")).toBe(1);
   });
 
-  it("プリセットから生成した全盤面の状態を、25ターン最後まで同期処理で進められる", () => {
+  it("プリセットから生成した全盤面の状態を、50ターン最後まで（第2ターン以降は自動開始で）同期処理で進められる", () => {
     const preset = loadPreset();
     const state = createPresetGameState(preset, { gameId: "room-1", now: T0, seed: 7, mode: "multi" });
     const session = new CoopSession(state, {
