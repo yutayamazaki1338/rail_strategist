@@ -7,7 +7,9 @@ import type { CoopRoomHandoff } from "./components/MatchingScreen";
 import { MatchingScreen } from "./components/MatchingScreen";
 import { SoloJoinScreen } from "./components/SoloJoinScreen";
 import { TitleMenu } from "./components/TitleMenu";
+import { TutorialMenu } from "./components/TutorialMenu";
 import { createCoopSampleState } from "./mocks/mockMatchmaking";
+import { createTutorialState, type TutorialStage } from "./mocks/tutorialStages";
 import type { CoopRoomSession, RoomSession } from "./network/roomClient";
 import "./components/Screens.css";
 
@@ -21,6 +23,8 @@ const BoardDesignPreview = import.meta.env.DEV
 
 type Screen =
   | { name: "title" }
+  | { name: "tutorialMenu" }
+  | { name: "tutorial"; stage: TutorialStage; initialState: GameState }
   | { name: "boardPreview" }
   | { name: "joining" }
   | { name: "matching" }
@@ -47,6 +51,7 @@ export function App() {
   /** マッチング成立後（運行画面に入るまで無音にする区間）か。マッチング画面から通知される。 */
   const [matched, setMatched] = useState(false);
   const toTitle = () => setScreen({ name: "title" });
+  const toTutorialMenu = () => setScreen({ name: "tutorialMenu" });
 
   // 画面に対応するBGMだけを流す（ソロ・プレビュー・入室期限切れは無音。docs/18 1章）
   const bgm = bgmFor(screen, matched);
@@ -101,9 +106,26 @@ export function App() {
     case "title":
       return (
         <TitleMenu
+          onTutorial={toTutorialMenu}
           onSolo={() => setScreen({ name: "joining" })}
           onCoop={() => setScreen({ name: "matching" })}
           onPreview={BoardDesignPreview ? () => setScreen({ name: "boardPreview" }) : undefined}
+        />
+      );
+    case "tutorialMenu":
+      return (
+        <TutorialMenu
+          onSelect={(stage) => setScreen({ name: "tutorial", stage, initialState: createTutorialState(stage.id) })}
+          onExit={toTitle}
+        />
+      );
+    case "tutorial":
+      return (
+        <BoardCanvas
+          key={screen.stage.id}
+          initialState={screen.initialState}
+          tutorial={screen.stage}
+          onExit={toTutorialMenu}
         />
       );
     case "boardPreview":

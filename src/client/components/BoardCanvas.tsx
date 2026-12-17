@@ -92,6 +92,7 @@ interface BoardScreenProps {
   /** 直通境界の管轄を区別して表示する（サーバー同期の協力プレイだけ）。 */
   hideForeignBorders?: boolean;
   helpNote?: string;
+  tutorialInstruction?: string;
   commitError?: string | null;
   onReset?: () => void;
   onExit?: () => void;
@@ -114,6 +115,7 @@ function BoardScreen({
   sync,
   hideForeignBorders,
   helpNote,
+  tutorialInstruction,
   commitError,
   onReset,
   onExit,
@@ -289,6 +291,7 @@ function BoardScreen({
           commitError={commitError}
           sync={sync}
           helpNote={helpNote}
+          tutorialInstruction={tutorialInstruction}
           log={log}
           onReset={onReset}
           onExit={onExit}
@@ -306,6 +309,7 @@ export function BoardCanvas({
   mode = "solo",
   initialState,
   resolveTurn,
+  tutorial,
   onExit,
 }: {
   mode?: BoardMode;
@@ -316,6 +320,7 @@ export function BoardCanvas({
    * 渡されたときは、確定状態がサーバー側にあるため「最初からやり直す」は出さない。
    */
   resolveTurn?: ResolveTurn;
+  tutorial?: { title: string; instruction: string };
   onExit?: () => void;
 }) {
   const { display, phase, busy, fx, pendingMessages, log, commitError, cycleTrain, cycleExit, next, ready, reset } = useBoardTurn(
@@ -329,7 +334,7 @@ export function BoardCanvas({
     phase === "ready"
       ? { label: "準備完了（Ready）", disabled: false, onClick: ready }
       : {
-          label: phase === "finished" ? "ゲーム終了" : busy ? "解決中…" : "次のターンへ進む ▶",
+          label: phase === "finished" ? (tutorial ? "練習終了" : "ゲーム終了") : busy ? "解決中…" : "次のターンへ進む ▶",
           disabled: busy,
           exclusiveSound: true,
           onClick: () => {
@@ -341,7 +346,7 @@ export function BoardCanvas({
     <BoardScreen
       view={view}
       company={PLAYER}
-      modeLabel={mode === "coop" ? "協力プレイ" : "ソロプレイ"}
+      modeLabel={tutorial?.title ?? (mode === "coop" ? "協力プレイ" : "ソロプレイ")}
       phase={phase}
       locked={busy}
       fx={fx}
@@ -352,6 +357,7 @@ export function BoardCanvas({
       onCycleTrain={cycleTrain}
       onCycleExit={cycleExit}
       commitError={commitError}
+      tutorialInstruction={tutorial?.instruction}
       onReset={reset}
       onExit={onExit}
     />

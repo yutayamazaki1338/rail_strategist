@@ -50,6 +50,7 @@ export function BoardSidePanel({
   commitError,
   sync,
   helpNote,
+  tutorialInstruction,
   log,
   onReset,
   onExit,
@@ -65,6 +66,7 @@ export function BoardSidePanel({
   sync?: SyncStatus;
   /** 操作説明に加える補足。 */
   helpNote?: string;
+  tutorialInstruction?: string;
   log: TurnLog | null;
   /** 省略すると「最初からやり直す」を出さない（確定状態がサーバー側にあるソロ・同期の協力プレイ）。 */
   onReset?: () => void;
@@ -72,8 +74,14 @@ export function BoardSidePanel({
 }) {
   return (
     <aside className="bc-side">
+      {tutorialInstruction && (
+        <section className="bc-card bc-help">
+          <span className="bc-caption">この練習で試すこと</span>
+          <p>{tutorialInstruction}</p>
+        </section>
+      )}
       <ScorePanel score={score} />
-      <TurnControls primary={primary} onReset={onReset} onExit={onExit} />
+      <TurnControls primary={primary} onReset={onReset} onExit={onExit} exitToTutorial={Boolean(tutorialInstruction)} />
       {sync && <SyncPanel sync={sync} />}
       <RequestPanel requests={requests} turn={turn} />
       <CommitErrorPanel message={commitError} />
@@ -125,10 +133,12 @@ function TurnControls({
   primary,
   onReset,
   onExit,
+  exitToTutorial,
 }: {
   primary: PrimaryAction;
   onReset?: () => void;
   onExit?: () => void;
+  exitToTutorial: boolean;
 }) {
   return (
     <>
@@ -148,7 +158,7 @@ function TurnControls({
       )}
       {onExit && (
         <button type="button" className="bc-sub" onClick={onExit}>
-          ⌂ タイトルへ戻る
+          {exitToTutorial ? "← 練習一覧へ戻る" : "⌂ タイトルへ戻る"}
         </button>
       )}
     </>
