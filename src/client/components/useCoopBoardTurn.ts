@@ -4,7 +4,10 @@
  * 通信（roomClient の CoopRoomSession）と、純粋な状態更新（coopClientState.ts）・解決演出（resolutionFx.ts）をつなぐ。
  * - クライアントでターン解決は実行しない。確定状態はサーバーから受信したものだけ。クリックの変更は下書きにだけ入る
  * - 確定状態（state.confirmed）と画面の表示状態（view）は別。演出中は確定状態が最新に進んでいても、演出の途中経過を表示する
- * - 演出が終わるまで次ターンの Ready・操作は受け付けない（coopClientState の resolutions で判定）
+ * - 演出が終わるまで次ターンの開始・操作は受け付けない（coopClientState の resolutions で判定）。演出中は持ち時間が進まない
+ * - 第1ターンだけ Ready ボタンで始める。第2ターン以降は、解決演出の終了後に自社の操作開始を自動で送る（ボタン操作なし）。
+ *   開始の要求は同じターンに1回だけ送り、結果不明（通信失敗）のときだけ、状態を取得して未受付なら同じターンを再送する。
+ *   最終演出後・終了・退出・アンマウント後は送らない
  * - アンマウント・終了（ゲーム終了・中断・切断・退出）でタイマーと購読を解除し、以降の通知・応答は捨てる
  * - session と company は、この画面の間は変えない前提
  */
@@ -21,12 +24,15 @@ import type { TrainControl } from "../../shared/types/train";
 import { getExitCycle, getTrainCycle, getTrainOrder } from "./boardOrders";
 import type { CoopClientAction, CoopClientState } from "./coopClientState";
 import {
+  canBegin,
   canCommit,
   canEdit,
   canReady,
   createCoopClientState,
   getDisplayView,
   getRemainingMs,
+  getTurnPhase,
+  prepareBegin,
   prepareCommit,
   prepareReady,
   reduceCoopClient,
@@ -45,6 +51,9 @@ import type { SampleMessage } from "../../shared/engine/resolveSampleTurn";
 /** 残り時間の表示を更新する間隔（ms）。締切ちょうどの更新は別に予約する。 */
 const TICK_MS = 250;
 
+/** 開始要求の結果が不明で、状態の取得も失敗したときの、再試行までの待ち時間（ms）。 */
+const BEGIN_RETRY_MS = 2000;
+
 /** 画面の進行。ScreenPhase に、確定状態の受信前（loading）と相手の入室待ち（matching）を加えたもの。 */
 export type CoopScreenPhase = ScreenPhase | "loading" | "matching";
 
@@ -59,7 +68,8 @@ function derivePhase(state: CoopClientState, playing: boolean, step: ResolutionF
   if (state.ended || !confirmed) return state.ended ? "finished" : "loading";
   if (confirmed.status === "matching") return "matching";
   if (confirmed.status !== "playing") return "finished";
-  return confirmed.turnState.timer.phase === "ready" ? "ready" : "operation";
+  // 自社の進行段階で決める（共有のフェーズは相手の開始でも変わるため使わない）。第2ターン以降の開始受付前も operation
+  return getTurnPhase(state, performance.now()) === "ready" ? "ready" : "operation";
 }
 
 export function useCoopBoardTurn(session: CoopRoomSession, company: CompanyId) {
@@ -74,6 +84,8 @@ export function useCoopBoardTurn(session: CoopRoomSession, company: CompanyId) {
 
   /** 画面（フック）が有効な間だけ true。アンマウント後に届いた応答は捨てる。 */
   const alive = useRef(false);
+  /** 開始要求の再試行の待ち時間のタイマー（アンマウントで解除する）。 */
+  const beginRetryTimer = useRef<number | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   /** 解決通知の受信時点の確定状態（ターン番号別）。送る側のログ・移動の比較に使う。 */
   const beforeByTurn = useRef(new Map<number, ClientGameView>());
@@ -102,6 +114,8 @@ export function useCoopBoardTurn(session: CoopRoomSession, company: CompanyId) {
     );
     return () => {
       alive.current = false;
+      if (beginRetryTimer.current !== null) window.clearTimeout(beginRetryTimer.current);
+      beginRetryTimer.current = null;
       unsubscribe();
     };
   }, [session, dispatch]);
@@ -201,6 +215,48 @@ export function useCoopBoardTurn(session: CoopRoomSession, company: CompanyId) {
     );
   }, [session, dispatch]);
 
+  /**
+   * 第2ターン以降の操作開始を、サーバーへ自動で通知する。対象は確定状態の現在のターンだけ。
+   * 結果不明のときは、状態を取得して自社の開始が受理されたかを確かめ、未受付なら同じターンだけ再送する
+   * （受理済みなら状態の operation が変わるので送らない。取得も失敗したときは間隔を置いて再試行する）。
+   */
+  const begin = useCallback(() => {
+    const request = prepareBegin(stateRef.current);
+    if (!request) return;
+    dispatch({ type: "beginSent" });
+    // 応答が届いたときに、同じターンの待機中のままか（別ターンの要求の結果を誤って反映しない）
+    const sameTurn = () => stateRef.current.confirmed?.turnState.turn === request.turn;
+    session.beginTurn(request.turn).then(
+      (accepted) => alive.current && dispatch({ type: "beginAccepted", accepted }),
+      (e: unknown) => {
+        if (!alive.current || !sameTurn()) return;
+        const rejection = rejectionOf(e);
+        if (rejection !== null) {
+          dispatch({ type: "beginRejected", rejection });
+          return;
+        }
+        const settle = () => {
+          if (alive.current && sameTurn()) dispatch({ type: "beginRejected", rejection: null });
+        };
+        session.requestInitialState().then(
+          (message) => {
+            if (!alive.current) return;
+            dispatch({ type: "stateReceived", message, now: performance.now() });
+            settle();
+          },
+          () => {
+            beginRetryTimer.current = window.setTimeout(settle, BEGIN_RETRY_MS);
+          },
+        );
+      },
+    );
+  }, [session, dispatch]);
+
+  // 演出が終わり、自社の操作が始まっていない第2ターン以降は、操作開始を自動で通知する
+  useEffect(() => {
+    if (canBegin(state)) begin();
+  }, [state, begin]);
+
   const commit = useCallback(() => {
     const actions = prepareCommit(stateRef.current, performance.now());
     if (!actions) return;
@@ -269,12 +325,15 @@ export function useCoopBoardTurn(session: CoopRoomSession, company: CompanyId) {
     fx,
     pendingMessages,
     log,
-    /** 操作フェーズの残り時間（ms）。操作フェーズ以外は null。 */
+    /** 自社の操作の残り時間（ms）。自社が操作中でないときは null。 */
     remainingMs: getRemainingMs(state, now),
+    /** 自社の進行段階（演出中・開始受付前・操作中・確定済み・時間切れ・終了など）。 */
+    turnPhase: getTurnPhase(state, now),
     canEdit: canEdit(state, now),
     canCommit: canCommit(state, now),
     canReady: canReady(state),
     ready: state.ready,
+    begin: state.begin,
     commit: state.commit,
     rejection: state.rejection,
     ended: state.ended,
