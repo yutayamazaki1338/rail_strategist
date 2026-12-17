@@ -11,6 +11,7 @@ import type {
   CancelSearchRequest,
   CommitTurnRejection,
   CoopAbortedMessage,
+  CoopBeginTurnRequest,
   CoopReadyRequest,
   CoopRejection,
   CoopRequestAccepted,
@@ -178,7 +179,7 @@ function toCoopRequestError(error: unknown): CoopRequestError {
 
 /** 協力プレイのゲーム同期の通知を受け取る処理（画面・フックが渡す）。 */
 export interface CoopGameHandlers {
-  /** 閲覧会社向けの状態・Ready・提出状況・フェーズ・締切の更新。 */
+  /** 閲覧会社向けの状態・Ready・提出状況・フェーズと、自社の操作状態・残り時間の更新。 */
   onStateUpdated?(message: CoopStateMessage): void;
   /** 1ターンの解決結果。 */
   onTurnResolved?(message: CoopTurnResolvedMessage): void;
@@ -191,8 +192,13 @@ export interface CoopRoomSession {
   roomId: string;
   /** 現在の状態を要求する。最初の要求でサーバーとの同期が始まる（以降の要求は状態を変えない）。subscribe のあとに呼ぶこと。 */
   requestInitialState(): Promise<CoopStateMessage>;
-  /** 対象ターンの Ready を要求する。応答は受付であり、状態の変化は通知で届く。 */
+  /** 第1ターンの Ready を要求する（第2ターン以降は使えない）。応答は受付であり、状態の変化は通知で届く。 */
   ready(turn: number): Promise<CoopRequestAccepted>;
+  /**
+   * 第2ターン以降の操作開始を要求する（演出の終了後に自動で送る）。対象ターンだけを送り、会社・時刻は送らない。
+   * 応答は受付であり、自社の締切や残り時間は通知（CoopSyncInfo）で届く。拒否（staleTurn など）は CoopRequestError。
+   */
+  beginTurn(turn: number): Promise<CoopRequestAccepted>;
   /** 自社の操作を確定する。会社は送らない（サーバーが席予約から決める）。応答は受付であり、解決結果ではない。 */
   commitTurn(actions: TurnActions): Promise<CoopRequestAccepted>;
   /**
@@ -236,6 +242,7 @@ export async function joinCoopRoom(
       roomId: room.roomId,
       requestInitialState: () => send<undefined, CoopStateMessage>(COOP_MESSAGE.initialState),
       ready: (turn) => send<CoopReadyRequest, CoopRequestAccepted>(COOP_MESSAGE.ready, { turn }),
+      beginTurn: (turn) => send<CoopBeginTurnRequest, CoopRequestAccepted>(COOP_MESSAGE.beginTurn, { turn }),
       commitTurn: (actions) => send<TurnActions, CoopRequestAccepted>(COOP_MESSAGE.commitTurn, actions),
       subscribe: (game) => {
         let active = true;
