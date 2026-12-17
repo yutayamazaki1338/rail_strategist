@@ -198,6 +198,24 @@ export class CoopSession {
     return this.game.turnState.submittedByCompany[company] || this.timedOut[company] || now >= own.endsAt;
   }
 
+  /** 両社の操作が閉じているか（解決の条件）。 */
+  private allClosed(now: UnixTimeMs): boolean {
+    return COMPANY_IDS.every((c) => this.isClosed(c, now));
+  }
+
+  /** 会社の操作を始める（開始時刻と、そこから60秒の締切を記録）。共有の局面も操作フェーズにする。 */
+  private startOperation(company: CompanyId, now: UnixTimeMs): void {
+    this.own[company] = { startedAt: now, endsAt: now + OPERATION_TIME_LIMIT_SEC * 1000 };
+    this.enterOperation(now);
+  }
+
+  /** ターン単位の未解決の操作と会社別の開始・締切を消す（解決・中断のとき）。 */
+  private resetTurnScope(): void {
+    this.pending = { A: null, B: null };
+    this.own = { A: null, B: null };
+    this.timedOut = { A: false, B: false };
+  }
+
   /** 会社自身の、現在のターンの操作状態。 */
   private operationOf(company: CompanyId, now: UnixTimeMs): CoopOperationStatus {
     if (this.game.status === "finished" || this.game.status === "aborted") return "closed";
@@ -252,8 +270,7 @@ export class CoopSession {
     if (changed) {
       turnState.readyByCompany[company] = true;
       if (COMPANY_IDS.every((c) => turnState.readyByCompany[c])) {
-        for (const c of COMPANY_IDS) this.own[c] = { startedAt: now, endsAt: now + OPERATION_TIME_LIMIT_SEC * 1000 };
-        this.enterOperation(now);
+        for (const c of COMPANY_IDS) this.startOperation(c, now);
       }
       this.rev += 1;
     }
@@ -275,8 +292,7 @@ export class CoopSession {
     if (turn === 1) return reject("wrongPhase");
 
     if (this.own[company]) return { ok: true, accepted: { turn, revision: this.rev }, changed: false };
-    this.own[company] = { startedAt: now, endsAt: now + OPERATION_TIME_LIMIT_SEC * 1000 };
-    this.enterOperation(now);
+    this.startOperation(company, now);
     this.rev += 1;
     return { ok: true, accepted: { turn, revision: this.rev }, changed: true };
   }
@@ -315,7 +331,7 @@ export class CoopSession {
     turnState.submittedByCompany[company] = true;
     this.rev += 1;
 
-    const event = COMPANY_IDS.every((c) => this.isClosed(c, now)) ? this.resolve(now) : null;
+    const event = this.allClosed(now) ? this.resolve(now) : null;
     return { ok: true, accepted: { turn: actions.turn, revision: this.rev }, event };
   }
 
@@ -336,7 +352,7 @@ export class CoopSession {
       }
     }
     if (closed) this.rev += 1;
-    return COMPANY_IDS.every((c) => this.isClosed(c, now)) ? this.resolve(now) : null;
+    return this.allClosed(now) ? this.resolve(now) : null;
   }
 
   /**
@@ -358,9 +374,7 @@ export class CoopSession {
       };
 
       this.game = resolution.state;
-      this.pending = { A: null, B: null };
-      this.own = { A: null, B: null };
-      this.timedOut = { A: false, B: false };
+      this.resetTurnScope();
       this.lastResolution = summaries;
       this.rev += 1;
       return { type: "resolved", outcome: { turn: prev.turnState.turn, revision: this.rev, at: now, prev, resolution } };
@@ -375,9 +389,7 @@ export class CoopSession {
     if (this.game.status === "finished" || this.game.status === "aborted") return null;
     this.game.status = "aborted";
     this.game.endedAt = now;
-    this.pending = { A: null, B: null };
-    this.own = { A: null, B: null };
-    this.timedOut = { A: false, B: false };
+    this.resetTurnScope();
     this.rev += 1;
     return { gameId: this.game.gameId, turn: this.game.turnState.turn, reason };
   }

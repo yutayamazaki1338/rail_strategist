@@ -399,9 +399,7 @@ function coopPrimary(t: CoopTurn, company: CompanyId): PrimaryAction {
       }
       if (t.commit === "pending") return wait("送信中…");
       if (t.commit === "unknown") return wait("確認中…");
-      if (t.turnPhase === "submitted" || t.commit === "accepted" || t.confirmed?.turnState.submittedByCompany[company]) {
-        return wait("操作確定済み・相手待ち");
-      }
+      if (t.turnPhase === "submitted") return wait("操作確定済み・相手待ち");
       if (t.turnPhase === "timedOut") return wait("締切・相手待ち");
       return wait(t.commit === "closed" ? "受付終了" : "締切・解決待ち");
   }
