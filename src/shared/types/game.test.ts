@@ -11,7 +11,9 @@ import {
   createEmptyPenaltyCounts,
   createEmptyPenaltySummary,
   createEmptyRequestState,
+  createEmptyScoreState,
   getAvailableRequestKinds,
+  getFinalTeamPenalty,
   getTeamPenaltyTotal,
   getTotalVehicles,
 } from "./game";
@@ -29,7 +31,7 @@ describe("車両カードの総数", () => {
 
 describe("定数", () => {
   it("ドキュメントの仕様値と一致する", () => {
-    expect(TOTAL_TURNS).toBe(25); // FR-11
+    expect(TOTAL_TURNS).toBe(50); // FR-11
     expect(OPERATION_TIME_LIMIT_SEC).toBe(60); // FR-14
     expect(REQUEST_KINDS).toEqual(["go", "stop"]); // FR-23
     expect(REQUEST_LIMIT_PER_KIND).toBe(1); // FR-23：GO・STOP それぞれ1回
@@ -114,5 +116,32 @@ describe("要請の送信可否", () => {
     const state = createEmptyRequestState();
     expect(canSendRequest(state, "go", "operation", 1)).toBe(false);
     expect(canSendRequest(state, "stop", "resolving", 1)).toBe(false);
+  });
+});
+
+describe("createEmptyScoreState / getFinalTeamPenalty", () => {
+  it("初期状態は減点0・黄色の輸送完了0人", () => {
+    const score = createEmptyScoreState();
+    expect(score.teamTotal).toBe(0);
+    expect(score.yellowTransported).toBe(0);
+    expect(score.byCompany.A.total).toBe(0);
+    expect(score.byCompany.B.total).toBe(0);
+    // 呼び出しごとに別オブジェクト
+    score.yellowTransported = 3;
+    expect(createEmptyScoreState().yellowTransported).toBe(0);
+  });
+
+  it("最終減点は max(0, A社減点 + B社減点 − 輸送完了人数)。会社別の減点は変更しない", () => {
+    const a = createEmptyPenaltySummary();
+    const b = createEmptyPenaltySummary();
+    a.total = 3;
+    b.total = 2;
+    // 累積5点・輸送2人なら3点
+    expect(getFinalTeamPenalty({ A: a, B: b }, 2)).toBe(3);
+    expect(getFinalTeamPenalty({ A: a, B: b }, 0)).toBe(5);
+    // 下限は0
+    expect(getFinalTeamPenalty({ A: a, B: b }, 5)).toBe(0);
+    expect(getFinalTeamPenalty({ A: a, B: b }, 9)).toBe(0);
+    expect([a.total, b.total]).toEqual([3, 2]);
   });
 });
