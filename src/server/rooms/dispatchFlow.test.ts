@@ -74,18 +74,18 @@ describe("ソロ：開始状態から第15ターンまで（実際のサーバ�
     await gameServer.gracefullyShutdown(false);
   });
 
-  it("各社18編成の車両基地から、第1ターンに上下線へ出庫し、第5・第10・第15ターンに特殊列車が発車する", async () => {
+  it("各社の車両基地15編成・終点車庫3編成から、第1ターンに上下線へ出庫し、第5・第10・第15ターンに特殊列車が発車する", async () => {
     const room = await new Client(url).create(GAME_ROOM);
     const commit = (actions: TurnActions) => room.request<TurnActions, TurnResolvedMessage>(MESSAGE.commitTurn, actions);
     const fetchState = async () => (await room.request<undefined, InitialStateMessage>(MESSAGE.initialState)).state;
     const initial = await fetchState();
 
-    // 開始状態：盤面上0編成・各社の車両基地18編成・未登場の特殊列車6編成・次回予定は第5ターンと第10ターン
+    // 開始状態：盤面上0編成・各社の車両基地15編成・終点車庫3編成・未登場の特殊列車6編成・次回予定は第5ターンと第10ターン
     expect(initial.turnState.turn).toBe(1);
     for (const company of COMPANY_IDS) {
       expect(onBoard(initial, company)).toBe(0);
-      expect(storedIn(initial, `${company}-DEPOT`)).toBe(18);
-      expect(storedIn(initial, `${company}-GARAGE`)).toBe(0);
+      expect(storedIn(initial, `${company}-DEPOT`)).toBe(15);
+      expect(storedIn(initial, `${company}-GARAGE`)).toBe(3);
     }
     expect(initial.vehicleStock).toEqual({ royal: 2, freight: 4 });
     expect(countdown(initial, "freight")).toBe(5);
@@ -108,7 +108,7 @@ describe("ソロ：開始状態から第15ターンまで（実際のサーバ�
       if (turn === 1) {
         expect(state.trains["A-L01"]!.placement).toEqual({ where: "block", blockId: "A-FW-G2" });
         expect(state.trains["A-L02"]!.placement).toEqual({ where: "block", blockId: "A-WIS-B" });
-        expect(storedIn(state, "A-DEPOT")).toBe(16);
+        expect(storedIn(state, "A-DEPOT")).toBe(13);
         expect(onBoard(state, "A")).toBe(2);
       }
       const counts = SPECIAL_COUNTS[at];
@@ -161,7 +161,8 @@ describe("人同士の協力プレイ：開始状態から第15ターンまで�
     for (const company of COMPANY_IDS) {
       const v = viewOf(session, company, T0);
       expect(Object.values(v.trains).filter((t) => t.placement.where === "block")).toHaveLength(0);
-      expect(storedIn(v, `${company}-DEPOT`)).toBe(18);
+      expect(storedIn(v, `${company}-DEPOT`)).toBe(15);
+      expect(storedIn(v, `${company}-GARAGE`)).toBe(3);
       expect([countdown(v, "freight"), countdown(v, "royal")]).toEqual([5, 10]);
     }
 
@@ -184,7 +185,8 @@ describe("人同士の協力プレイ：開始状態から第15ターンまで�
         // 各社2編成が緑線・青線へ出庫し、それぞれ自社の画面にだけ見える
         for (const [company, view] of [["A", a], ["B", b]] as const) {
           expect(Object.values(view!.trains).filter((t) => t.owner === company && t.placement.where === "block"), `${company}社`).toHaveLength(2);
-          expect(storedIn(view!, `${company}-DEPOT`)).toBe(16);
+          expect(storedIn(view!, `${company}-DEPOT`)).toBe(13);
+          expect(storedIn(view!, `${company}-GARAGE`)).toBe(3);
         }
         expect(a!.trains["B-L01"]).toBeUndefined();
         expect(b!.trains["A-L01"]).toBeUndefined();
