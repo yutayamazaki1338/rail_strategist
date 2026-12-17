@@ -223,14 +223,21 @@ describe("GameRoom（操作確定と1ターン解決）", () => {
     await room.leave();
   });
 
-  it("25ターン最後まで進められ、終了後の状態は終了になる", async () => {
+  it("第50ターンまで進められ（第25ターンでは終わらず）、終了後の状態は終了になり、終盤の減点が精算される", async () => {
     const { room, commit, initial } = await openRoom();
+    expect(TOTAL_TURNS).toBe(50);
+    expect(initial.turnState.totalTurns).toBe(50);
     let state = initial;
     for (let turn = 1; turn <= TOTAL_TURNS; turn++) {
       expect(state.turnState.turn).toBe(turn);
       const result = await commit(collectTurnActions(state, "A"));
       expect(result.log.turn).toBe(turn);
       state = result.state;
+      // 最終ターンの解決までは、終了せずに次のターンへ進む（第25ターンでも終わらない）
+      if (turn < TOTAL_TURNS) {
+        expect(state.status).toBe("playing");
+        expect(state.turnState.turn).toBe(turn + 1);
+      }
       // 指定ターンの前後で発車数が変わる（第4→5：貨物2編成、第9→10：王宮2編成、第14→15：貨物がさらに2編成）
       const count = (kind: string) => Object.values(state.trains).filter((t) => t.kind === kind).length;
       const expected = { 4: [0, 0], 5: [2, 0], 9: [2, 0], 10: [2, 2], 14: [2, 2], 15: [4, 2] }[state.turnState.turn];
@@ -239,7 +246,15 @@ describe("GameRoom（操作確定と1ターン解決）", () => {
     expect(state.status).toBe("finished");
     expect(state.turnState.timer.phase).toBe("finished");
     expect(state.turnLogs).toHaveLength(TOTAL_TURNS);
-    expect(state.score.teamTotal).toBe(state.score.byCompany.A.total + state.score.byCompany.B.total);
+    expect(state.turnLogs.at(-1)!.turn).toBe(TOTAL_TURNS);
+    // 終盤（最終ターンの精算を含む）まで、会社別の減点は各ターンの減点イベントの合計と一致する
+    const events = state.turnLogs.flatMap((l) => l.penaltyEvents);
+    for (const company of ["A", "B"] as const) {
+      expect(state.score.byCompany[company].total).toBe(events.filter((e) => e.company === company).reduce((sum, e) => sum + e.points, 0));
+    }
+    // 最終チーム減点は、会社別の減点の合計から黄色の輸送完了人数を差し引いた値（下限0）
+    const { score } = state;
+    expect(score.teamTotal).toBe(Math.max(0, score.byCompany.A.total + score.byCompany.B.total - score.yellowTransported));
     // 特殊列車がすべて発車し、全42編成になっている
     expect(state.vehicleStock).toEqual({ royal: 0, freight: 0 });
     expect(Object.keys(state.trains)).toHaveLength(42);
@@ -266,7 +281,9 @@ describe("GameRoom（プリセットの設定）", () => {
         for (const event of result.log.penaltyEvents) expect(event.points).toBe(event.count * 5);
         state = result.state;
       }
-      expect(state.score.teamTotal % 5).toBe(0);
+      // 減点値は5点なので、会社別の減点は5点刻み（最終チーム減点は輸送控除後のため5点刻みとは限らない）
+      expect(state.score.byCompany.A.total % 5).toBe(0);
+      expect(state.score.byCompany.B.total % 5).toBe(0);
       await room.leave();
     } finally {
       spy.mockRestore();

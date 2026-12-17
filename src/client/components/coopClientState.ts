@@ -6,6 +6,9 @@
  * - 状態の新旧は revision で判定する。古い通知・応答、重複した解決通知は適用しない。
  * - 時刻は引数 now（performance.now() の値）で受け取り、内部で時計を読まない。
  * - 終了（正常・中断・切断・退出）の後は、古い通知や要求結果で状態を戻さない。
+ * - 自社の操作の開始前・操作中・締切済みは、サーバーが通知する自社の操作状態（CoopSyncInfo.operation）で決める。
+ *   第1ターンだけ Ready で始め、第2ターン以降は解決演出の終了後に開始要求（beginTurn）を自動で送る。
+ *   相手の開始・締切には依存しない。
  */
 
 import { collectTurnActions } from "../../shared/engine/turnActions";
@@ -13,6 +16,7 @@ import type {
   ClientTurnResolution,
   CoopAbortReason,
   CoopAbortedMessage,
+  CoopOperationStatus,
   CoopRejection,
   CoopRequestAccepted,
   CoopStateMessage,
@@ -39,12 +43,19 @@ export interface CoopClientState {
   confirmed: ClientGameView | null;
   /** confirmed の revision。受信前は -1。 */
   revision: number;
-  /** 操作締切の時刻（performance.now() 基準）。操作フェーズ以外は null。 */
+  /** 自社の操作の締切の時刻（performance.now() 基準）。自社が操作中でないときは null。 */
   deadlineAt: number | null;
+  /** サーバーが最後に通知した、自社の現在のターンの操作状態（開始前・操作中・締切済み）。受信前は notStarted。 */
+  operation: CoopOperationStatus;
   /** 自社の操作下書き（自社が操作できる列車・拠点だけ）。クリックの変更はここだけに入る。 */
   draft: TurnActions | null;
-  /** Ready 要求の状態。sent は受付済み（確定状態に反映されるまでの重複防止）。 */
+  /** Ready 要求の状態（第1ターンのみ）。sent は受付済み（確定状態に反映されるまでの重複防止）。 */
   ready: "idle" | "pending" | "sent";
+  /**
+   * 操作開始要求（第2ターン以降）の状態。sent は受付済み、rejected はサーバーが拒否した（同じターンへ再送しない）。
+   * ターンが変わると idle に戻る。
+   */
+  begin: "idle" | "pending" | "sent" | "rejected";
   /** 操作確定の状態。unknown は通信結果が不明（自動再送しない）。 */
   commit: "idle" | "pending" | "accepted" | "closed" | "unknown";
   /** 直近の拒否理由（表示用）。 */
@@ -65,6 +76,9 @@ export type CoopClientAction =
   | { type: "readySent" }
   | { type: "readyAccepted"; accepted: CoopRequestAccepted }
   | { type: "readyRejected"; rejection: CoopRejection | null }
+  | { type: "beginSent" }
+  | { type: "beginAccepted"; accepted: CoopRequestAccepted }
+  | { type: "beginRejected"; rejection: CoopRejection | null }
   | { type: "commitSent"; now: number }
   | { type: "commitAccepted"; accepted: CoopRequestAccepted }
   | { type: "commitRejected"; rejection: CoopRejection | null; now: number }
@@ -78,8 +92,10 @@ export function createCoopClientState(company: CompanyId): CoopClientState {
     confirmed: null,
     revision: -1,
     deadlineAt: null,
+    operation: "notStarted",
     draft: null,
     ready: "idle",
+    begin: "idle",
     commit: "idle",
     rejection: null,
     resolutions: [],
@@ -92,19 +108,19 @@ export function createCoopClientState(company: CompanyId): CoopClientState {
 // 選択関数
 // ---------------------------------------------------------------------------
 
-/** 操作フェーズの残り時間（ms）。操作フェーズ以外は null。0 になっても状態は進めない。 */
+/** 自社の操作の残り時間（ms）。自社が操作中でないときは null。0 になっても状態は進めない。 */
 export function getRemainingMs(state: CoopClientState, now: number): number | null {
   return state.deadlineAt === null ? null : Math.max(0, state.deadlineAt - now);
 }
 
-/** 自社が確定状態の同じターンの操作フェーズで、まだ提出しておらず、締切前か。 */
+/** 自社が確定状態の同じターンで操作中（サーバー通知）で、まだ提出しておらず、自社の締切前か。 */
 function isOpenForSubmission(state: CoopClientState, now: number): boolean {
   const { confirmed, draft, deadlineAt } = state;
   return (
     !!confirmed &&
     !!draft &&
     confirmed.status === "playing" &&
-    confirmed.turnState.timer.phase === "operation" &&
+    state.operation === "operating" &&
     confirmed.turnState.turn === draft.turn &&
     !confirmed.turnState.submittedByCompany[state.company] &&
     deadlineAt !== null &&
@@ -122,7 +138,7 @@ export function canCommit(state: CoopClientState, now: number): boolean {
   return canEdit(state, now);
 }
 
-/** Ready を送れるか。自社が未 Ready の Ready フェーズで、解決演出が終わっていること。 */
+/** Ready を送れるか。第1ターンで自社が未 Ready の Ready フェーズであること（第2ターン以降は Ready を使わない）。 */
 export function canReady(state: CoopClientState): boolean {
   const { confirmed } = state;
   return (
@@ -131,9 +147,57 @@ export function canReady(state: CoopClientState): boolean {
     state.ready === "idle" &&
     !!confirmed &&
     confirmed.status === "playing" &&
+    confirmed.turnState.turn === 1 &&
     confirmed.turnState.timer.phase === "ready" &&
+    state.operation === "notStarted" &&
     !confirmed.turnState.readyByCompany[state.company]
   );
+}
+
+/**
+ * 操作開始要求を送れるか。第2ターン以降で、前ターンの解決演出がすべて終わり、自社の操作がまだ始まっておらず、
+ * このターンの要求を送っていない（または拒否されていない）こと。相手会社の状態には依存しない。
+ */
+export function canBegin(state: CoopClientState): boolean {
+  const { confirmed } = state;
+  return (
+    state.ended === null &&
+    state.resolutions.length === 0 &&
+    state.begin === "idle" &&
+    !!confirmed &&
+    confirmed.status === "playing" &&
+    confirmed.turnState.turn >= 2 &&
+    state.operation === "notStarted"
+  );
+}
+
+/** 操作開始要求の内容。送れないときは null（状態は変えない）。 */
+export function prepareBegin(state: CoopClientState): { turn: number } | null {
+  return canBegin(state) && state.confirmed ? { turn: state.confirmed.turnState.turn } : null;
+}
+
+/**
+ * 自社から見た、現在のターンの進行段階。画面の表示・操作ボタンの出し分けに使う。
+ * - syncing:   確定状態の受信前
+ * - presenting: 解決演出の再生中（持ち時間は始まっていない）
+ * - ready:     第1ターンの Ready 待ち
+ * - starting:  第2ターン以降の、開始要求の受付前
+ * - operating: 自社の操作中
+ * - submitted: 自社の操作を確定済み（相手の確定・時間切れ待ち）
+ * - timedOut:  自社の締切に到達（相手の確定・時間切れ待ち）
+ * - ended:     ゲーム終了・中断・退出
+ */
+export type CoopTurnPhase = "syncing" | "presenting" | "ready" | "starting" | "operating" | "submitted" | "timedOut" | "ended";
+
+export function getTurnPhase(state: CoopClientState, now: number): CoopTurnPhase {
+  const { confirmed } = state;
+  if (state.ended) return "ended";
+  if (!confirmed) return "syncing";
+  if (state.resolutions.length > 0) return "presenting";
+  if (state.operation === "notStarted") return confirmed.turnState.turn === 1 ? "ready" : "starting";
+  if (confirmed.turnState.submittedByCompany[state.company] || state.commit === "accepted") return "submitted";
+  if (state.operation === "closed" || (state.deadlineAt !== null && now >= state.deadlineAt)) return "timedOut";
+  return "operating";
 }
 
 /** Ready 要求の内容。送れないときは null（状態は変えない）。 */
@@ -182,23 +246,25 @@ function reconcileUnknownCommit(state: CoopClientState, now: number): CoopClient
 
 /**
  * 確定状態を適用する。ターンが変わったら下書きと要求の状態を作り直し、同じターンなら下書きを保つ。
- * 締切は同じターン・同じ操作フェーズの間は前の値を超えて延ばさない（残り時間を逆戻りさせない）。
+ * 自社の締切は同じターンで操作中の間は前の値を超えて延ばさない（再通知・重複受付で残り時間を逆戻りさせない）。
+ * 操作の可否と残り時間は、サーバーが通知した自社の操作状態（operation）と remainingMs だけで決める。
  */
 function applyConfirmed(
   state: CoopClientState,
   view: ClientGameView,
   revision: number,
+  operation: CoopOperationStatus,
   remainingMs: number | null,
   now: number,
 ): CoopClientState {
   const prev = state.confirmed;
   const turnChanged = !prev || prev.turnState.turn !== view.turnState.turn;
-  const operating = view.status === "playing" && view.turnState.timer.phase === "operation" && remainingMs !== null;
+  const operating = view.status === "playing" && operation === "operating" && remainingMs !== null;
 
   let deadlineAt: number | null = null;
   if (operating) {
     const candidate = now + remainingMs;
-    const samePhase = !turnChanged && prev?.turnState.timer.phase === "operation" && state.deadlineAt !== null;
+    const samePhase = !turnChanged && state.operation === "operating" && state.deadlineAt !== null;
     deadlineAt = samePhase ? Math.min(state.deadlineAt!, candidate) : candidate;
   }
 
@@ -207,8 +273,9 @@ function applyConfirmed(
     confirmed: view,
     revision,
     deadlineAt,
+    operation,
     draft: turnChanged || !state.draft ? collectTurnActions(view, state.company) : state.draft,
-    ...(turnChanged ? { ready: "idle" as const, commit: "idle" as const, rejection: null } : {}),
+    ...(turnChanged ? { ready: "idle" as const, begin: "idle" as const, commit: "idle" as const, rejection: null } : {}),
   };
   if (view.status === "finished") return { ...next, ended: { kind: "finished" } };
   if (view.status === "aborted") return { ...next, ended: { kind: "aborted", reason: null } };
@@ -231,7 +298,7 @@ function receiveState(state: CoopClientState, message: CoopStateMessage, now: nu
   if (message.revision < state.revision) return state;
   // 同じ版は確定状態を置き換えない。結果不明の操作確定だけ、再取得の結果で整理する
   if (message.revision === state.revision) return reconcileUnknownCommit(state, now);
-  return applyConfirmed(state, view, message.revision, message.remainingMs, now);
+  return applyConfirmed(state, view, message.revision, message.operation, message.remainingMs, now);
 }
 
 function receiveResolution(state: CoopClientState, message: CoopTurnResolvedMessage, now: number): CoopClientState {
@@ -242,7 +309,7 @@ function receiveResolution(state: CoopClientState, message: CoopTurnResolvedMess
   const marked = { ...state, lastResolvedTurn: resolution.turn };
   // 確定状態がすでに先へ進んでいる（再取得など）なら、古い解決結果で戻さず演出もしない
   if (message.revision <= state.revision) return marked;
-  const next = applyConfirmed(marked, resolution.state, message.revision, message.remainingMs, now);
+  const next = applyConfirmed(marked, resolution.state, message.revision, message.operation, message.remainingMs, now);
   return { ...next, resolutions: [...state.resolutions, resolution] };
 }
 
@@ -275,6 +342,18 @@ export function reduceCoopClient(state: CoopClientState, action: CoopClientActio
     case "readyRejected":
       // Ready は重複しても無害なので、拒否・結果不明のどちらも押し直せるように戻す
       return state.ready === "pending" ? { ...state, ready: "idle", rejection: action.rejection } : state;
+
+    case "beginSent":
+      return canBegin(state) ? { ...state, begin: "pending", rejection: null } : state;
+    case "beginAccepted":
+      return state.begin === "pending" && state.confirmed?.turnState.turn === action.accepted.turn
+        ? { ...state, begin: "sent" }
+        : state;
+    case "beginRejected":
+      // 結果不明（通信失敗）は同じターンの再送を許し、サーバーの拒否は同じターンへ再送しない（状態の再取得で整理する）
+      return state.begin === "pending"
+        ? { ...state, begin: action.rejection === null ? "idle" : "rejected", rejection: action.rejection }
+        : state;
 
     case "commitSent":
       return canCommit(state, action.now) ? { ...state, commit: "pending", rejection: null } : state;

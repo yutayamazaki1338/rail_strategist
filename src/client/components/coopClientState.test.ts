@@ -19,12 +19,15 @@ import type { CompanyId } from "../../shared/types/game";
 import { COMPANY_IDS, TOTAL_TURNS } from "../../shared/types/game";
 import type { CoopClientAction, CoopClientState } from "./coopClientState";
 import {
+  canBegin,
   canCommit,
   canEdit,
   canReady,
   createCoopClientState,
   getDisplayView,
   getRemainingMs,
+  getTurnPhase,
+  prepareBegin,
   prepareCommit,
   prepareReady,
   reduceCoopClient,
@@ -51,10 +54,10 @@ function resolvedMsg(session: CoopSession, event: SessionEvent | null, company: 
   return session.getTurnResolvedMessage(event.outcome, company);
 }
 
-/** 両社が Ready して操作フェーズに入る。 */
+/** 両社が操作フェーズに入る。第1ターンは Ready、第2ターン以降は開始通知（beginTurn）。 */
 function toOperation(session: CoopSession, turn = 1, at = T0): void {
   for (const c of COMPANY_IDS) {
-    const r = session.ready(c, turn, at);
+    const r = turn === 1 ? session.ready(c, turn, at) : session.beginTurn(c, turn, at);
     if (!r.ok) throw new Error(r.rejection.code);
   }
 }
@@ -376,23 +379,30 @@ describe("ターン解決と次ターン", () => {
     expect(stale.lastResolvedTurn).toBe(1);
   });
 
-  it("演出中に届いた次ターンの状態を確定状態に保持し、演出が終わるまで Ready・操作を許さない", () => {
+  it("演出中に届いた次ターンの状態を確定状態に保持し、演出が終わるまで操作開始・Ready・操作を許さない", () => {
     const { session, state, message } = committed();
     const fx = run(state, resolved(message));
     expect(canReady(fx)).toBe(false);
+    expect(canBegin(fx)).toBe(false);
+    expect(getTurnPhase(fx, 100)).toBe("presenting");
 
-    // 相手が先に次ターンの Ready を済ませた通知
-    session.ready("B", 2, T0 + 3);
+    // 相手が先に次ターンの操作を始めた通知（自社は演出中なので、持ち時間は進まない）
+    session.beginTurn("B", 2, T0 + 3);
     const notified = run(fx, received(stateMsg(session, "A", T0 + 3)));
     expect(notified.revision).toBeGreaterThan(fx.revision);
-    expect(notified.confirmed!.turnState.readyByCompany.B).toBe(true);
+    expect(notified.confirmed!.turnState.turn).toBe(2);
+    expect(notified.operation).toBe("notStarted");
+    expect(notified.deadlineAt).toBeNull();
     expect(notified.resolutions).toHaveLength(1);
+    expect(canBegin(notified)).toBe(false);
+    expect(prepareBegin(notified)).toBeNull();
     expect(canReady(notified)).toBe(false);
-    expect(prepareReady(notified)).toBeNull();
 
+    // 演出が終わると、Ready ではなく操作開始の要求を送れる
     const done = run(notified, { type: "resolutionFinished" });
     expect(done.resolutions).toEqual([]);
-    expect(prepareReady(done)).toEqual({ turn: 2 });
+    expect(prepareReady(done)).toBeNull();
+    expect(prepareBegin(done)).toEqual({ turn: 2 });
   });
 
   it("最終ターンの解決で終了し、演出はそのあと再生できる。終了後の通知は無効", () => {
@@ -403,10 +413,175 @@ describe("ターン解決と次ターン", () => {
     expect(state.confirmed!.status).toBe("finished");
     expect(state.ended).toEqual({ kind: "finished" });
     expect(state.resolutions).toHaveLength(1);
+    expect(TOTAL_TURNS).toBe(50);
     expect(canReady(state)).toBe(false);
+    expect(canBegin(state)).toBe(false);
     expect(canEdit(state, 100)).toBe(false);
-    expect(run(state, { type: "resolutionFinished" }).resolutions).toEqual([]);
+    // 最終演出が終わっても、第51ターンの開始要求は出さず、操作も再開しない
+    const finished = run(state, { type: "resolutionFinished" });
+    expect(finished.resolutions).toEqual([]);
+    expect(prepareBegin(finished)).toBeNull();
+    expect(run(finished, { type: "beginSent" })).toBe(finished);
+    expect(getTurnPhase(finished, 100)).toBe("ended");
+    expect(canEdit(finished, 100)).toBe(false);
     expect(run(state, received({ ...stateMsg(session, "A"), revision: state.revision + 1 }))).toBe(state);
+  });
+});
+
+describe("第2ターン以降の自動開始（初回だけ Ready）", () => {
+  /** 第1ターンを両社の提出で解決し、A社の画面に解決通知を渡した状態（演出キューに1件、次は第2ターンの開始前）。 */
+  function afterFirstTurn() {
+    const session = newSession();
+    const first = run(createCoopClientState("A"), received(stateMsg(session, "A")));
+    toOperation(session, 1, T0);
+    submit(session, "A", noop(1), T0 + 1);
+    const { event } = submit(session, "B", noop(1), T0 + 2);
+    const state = run(first, resolved(resolvedMsg(session, event, "A")));
+    return { session, state, ready: run(state, { type: "resolutionFinished" }) };
+  }
+
+  it("Ready は第1ターンだけ。第2ターン以降は、演出後に開始要求を一度だけ送る", () => {
+    const first = run(createCoopClientState("A"), received(stateMsg(newSession(), "A")));
+    expect(canReady(first)).toBe(true);
+    expect(canBegin(first)).toBe(false);
+    expect(getTurnPhase(first, 100)).toBe("ready");
+
+    const { state, ready } = afterFirstTurn();
+    expect(getTurnPhase(state, 100)).toBe("presenting");
+    expect(canReady(ready)).toBe(false);
+    expect(prepareReady(ready)).toBeNull();
+    expect(getTurnPhase(ready, 100)).toBe("starting");
+    expect(canEdit(ready, 100)).toBe(false);
+    expect(prepareBegin(ready)).toEqual({ turn: 2 });
+
+    // 送信中・受付済みは重複して送らない
+    const pending = run(ready, { type: "beginSent" });
+    expect(prepareBegin(pending)).toBeNull();
+    expect(run(pending, { type: "beginSent" })).toBe(pending);
+    const sent = run(pending, { type: "beginAccepted", accepted: { turn: 2, revision: 99 } });
+    expect(sent.begin).toBe("sent");
+    expect(prepareBegin(sent)).toBeNull();
+    // 受付応答だけでは操作は始まらない（自社の状態通知を受けるまで）
+    expect(sent.operation).toBe("notStarted");
+    expect(canEdit(sent, 100)).toBe(false);
+    // 別のターンの受付応答は反映しない
+    expect(run(pending, { type: "beginAccepted", accepted: { turn: 3, revision: 99 } })).toBe(pending);
+  });
+
+  it("開始が受理されると、自社の残り時間が表示され、操作できる", () => {
+    const { session, ready } = afterFirstTurn();
+    const sent = run(ready, { type: "beginSent" }, { type: "beginAccepted", accepted: { turn: 2, revision: 99 } });
+    session.beginTurn("A", 2, T0 + 10_000);
+    const operatingState = run(sent, received(stateMsg(session, "A", T0 + 15_000), 500));
+    expect(operatingState.operation).toBe("operating");
+    // 開始の5秒後に届いた通知なので、残りは55秒
+    expect(operatingState.deadlineAt).toBe(500 + 55_000);
+    expect(getRemainingMs(operatingState, 500)).toBe(55_000);
+    expect(getTurnPhase(operatingState, 500)).toBe("operating");
+    expect(canEdit(operatingState, 500)).toBe(true);
+    expect(canCommit(operatingState, 500)).toBe(true);
+    expect(prepareCommit(operatingState, 500)).toMatchObject({ turn: 2 });
+    expect(canBegin(operatingState)).toBe(false);
+  });
+
+  it("相手だけが開始済みでも、自社は開始前のままで、自社の開始要求を送れる（相手の状態に依存しない）", () => {
+    const { session, ready } = afterFirstTurn();
+    session.beginTurn("B", 2, T0 + 5_000);
+    const notified = run(ready, received(stateMsg(session, "A", T0 + 6_000), 200));
+    expect(notified.confirmed!.turnState.timer.phase).toBe("operation");
+    expect(notified.operation).toBe("notStarted");
+    expect(notified.deadlineAt).toBeNull();
+    expect(getRemainingMs(notified, 300)).toBeNull();
+    expect(getTurnPhase(notified, 300)).toBe("starting");
+    expect(canEdit(notified, 300)).toBe(false);
+    expect(canReady(notified)).toBe(false);
+    expect(prepareBegin(notified)).toEqual({ turn: 2 });
+  });
+
+  it("再送・古い通知・重複した通知で、自社の残り時間を巻き戻さない", () => {
+    const { session, ready } = afterFirstTurn();
+    session.beginTurn("A", 2, T0 + 10_000);
+    const started = run(ready, received(stateMsg(session, "A", T0 + 10_000), 500));
+    expect(started.deadlineAt).toBe(500 + 60_000);
+
+    // 同じ revision の再送は確定状態を置き換えず、締切も変えない
+    expect(run(started, received({ ...stateMsg(session, "A", T0 + 10_000), remainingMs: 60_000 }, 5_000))).toBe(started);
+    // 古い revision の通知は無視する
+    expect(run(started, received({ ...stateMsg(session, "A", T0 + 10_000), revision: started.revision - 1 }, 5_000))).toBe(started);
+    // 新しい revision で、残り時間が相対的に長く見える通知（遅れて届いた）でも、締切を延ばさない
+    const later = run(started, received({ ...stateMsg(session, "A", T0 + 10_000), revision: started.revision + 1, remainingMs: 59_000 }, 5_000));
+    expect(later.deadlineAt).toBe(500 + 60_000);
+    // 短い場合は短い方に合わせる
+    const shorter = run(started, received({ ...stateMsg(session, "A", T0 + 10_000), revision: started.revision + 1, remainingMs: 30_000 }, 5_000));
+    expect(shorter.deadlineAt).toBe(5_000 + 30_000);
+  });
+
+  it("開始要求の拒否は同じターンへ再送せず、通信結果が不明のときだけ再送できる。ターンが変わると戻る", () => {
+    const { ready } = afterFirstTurn();
+    const pending = run(ready, { type: "beginSent" });
+
+    const rejected = run(pending, { type: "beginRejected", rejection: rejection("staleTurn") });
+    expect(rejected.begin).toBe("rejected");
+    expect(rejected.rejection?.code).toBe("staleTurn");
+    expect(canBegin(rejected)).toBe(false);
+    expect(prepareBegin(rejected)).toBeNull();
+
+    const unknown = run(pending, { type: "beginRejected", rejection: null });
+    expect(unknown.begin).toBe("idle");
+    expect(prepareBegin(unknown)).toEqual({ turn: 2 });
+
+    // 送っていないときの拒否・受付は無視する
+    expect(run(ready, { type: "beginRejected", rejection: rejection("staleTurn") })).toBe(ready);
+    expect(run(ready, { type: "beginAccepted", accepted: { turn: 2, revision: 1 } })).toBe(ready);
+  });
+
+  it("ターンが進むと開始要求の状態を作り直し、次のターンも自動開始できる", () => {
+    const { session, ready } = afterFirstTurn();
+    const sent = run(ready, { type: "beginSent" }, { type: "beginAccepted", accepted: { turn: 2, revision: 99 } });
+    expect(sent.begin).toBe("sent");
+    const { A } = resolveTurn(session, 2, T0 + 100_000);
+    const next = run(sent, resolved(A, 200), { type: "resolutionFinished" });
+    expect(next.confirmed!.turnState.turn).toBe(3);
+    expect(next.begin).toBe("idle");
+    expect(next.operation).toBe("notStarted");
+    expect(prepareBegin(next)).toEqual({ turn: 3 });
+  });
+
+  it("自社の締切後は操作できず、相手の操作中・解決待ちでも状態を進めない", () => {
+    const { session, ready } = afterFirstTurn();
+    const sent = run(ready, { type: "beginSent" }, { type: "beginAccepted", accepted: { turn: 2, revision: 99 } });
+    session.beginTurn("A", 2, T0 + 10_000);
+    session.beginTurn("B", 2, T0 + 40_000);
+    const started = run(sent, received(stateMsg(session, "A", T0 + 10_000), 500));
+    expect(getTurnPhase(started, 500)).toBe("operating");
+
+    // 締切時刻を過ぎると、サーバーの通知の前でも編集・確定を止める
+    expect(getTurnPhase(started, 500 + 60_000)).toBe("timedOut");
+    expect(canEdit(started, 500 + 60_000)).toBe(false);
+
+    // サーバーが A社の時間切れを処理した通知（B社はまだ操作中なのでターンは進まない）
+    expect(session.resolveDue(T0 + 10_000 + 60_000)).toBeNull();
+    const closed = run(started, received(stateMsg(session, "A", T0 + 70_000), 61_000));
+    expect(closed.operation).toBe("closed");
+    expect(closed.deadlineAt).toBeNull();
+    expect(closed.confirmed!.turnState.turn).toBe(2);
+    expect(getTurnPhase(closed, 61_000)).toBe("timedOut");
+    expect(canEdit(closed, 61_000)).toBe(false);
+    expect(canCommit(closed, 61_000)).toBe(false);
+    expect(canBegin(closed)).toBe(false);
+  });
+
+  it("操作確定後は、相手の確定・時間切れを待つ状態として表示する", () => {
+    const { session, ready } = afterFirstTurn();
+    session.beginTurn("A", 2, T0 + 10_000);
+    const started = run(ready, { type: "beginSent" }, received(stateMsg(session, "A", T0 + 10_000), 500));
+    const sent = run(started, { type: "commitSent", now: 600 }, { type: "commitAccepted", accepted: { turn: 2, revision: 99 } });
+    expect(getTurnPhase(sent, 700)).toBe("submitted");
+    submit(session, "A", noop(2), T0 + 11_000);
+    const confirmed = run(sent, received(stateMsg(session, "A", T0 + 11_000), 1_000));
+    expect(confirmed.operation).toBe("closed");
+    expect(getTurnPhase(confirmed, 1_000)).toBe("submitted");
+    expect(canBegin(confirmed)).toBe(false);
   });
 });
 

@@ -1,5 +1,5 @@
 /**
- * 1ゲーム（全25ターン）の進行に関する共通型定義。
+ * 1ゲーム（全50ターン）の進行に関する共通型定義。
  *
  * 盤面（board.ts）・列車（train.ts）・乗客/山札（passenger.ts）の各ドメイン型を束ね、
  * ターン・フェーズ・タイマー、要請、減点集計、プレイモード・参加者、難易度プリセット、
@@ -53,7 +53,7 @@ export function getOtherCompany(company: CompanyId): CompanyId {
 export type UnixTimeMs = number;
 
 /** 1ゲームの総ターン数（FR-11）。 */
-export const TOTAL_TURNS = 25;
+export const TOTAL_TURNS = 50;
 
 /**
  * ターン番号（1始まり、1〜TOTAL_TURNS）。
@@ -70,7 +70,7 @@ export type TurnNumber = number;
  * - ready:     Ready待ち（次ターン開始準備・スタート押下待ち。要請送信可）
  * - operation: 操作フェーズ（制限時間内の操作入力）
  * - resolving: 自動解決フェーズ（サーバ一括処理中）
- * - finished:  ゲーム終了（25ターン完了・リザルト）
+ * - finished:  ゲーム終了（50ターン完了・リザルト）
  */
 export type GamePhase = "ready" | "operation" | "resolving" | "finished";
 
@@ -259,8 +259,13 @@ export interface PenaltySummary {
 export interface ScoreState {
   /** 会社別の減点（内訳）。 */
   byCompany: PerCompany<PenaltySummary>;
-  /** チームスコア（2社の累積減点の合算。getTeamPenaltyTotal(byCompany) と一致させる）。 */
+  /**
+   * チームスコア（少ないほど良い）。ゲーム中は2社の累積減点の合算（getTeamPenaltyTotal(byCompany) と一致）。
+   * 終了時は輸送完了人数を差し引いた最終減点（getFinalTeamPenalty）で確定する。
+   */
   teamTotal: number;
+  /** チームの黄色の輸送完了人数（相手会社管轄の直通境界へ進入して受け渡した黄色の乗客の累計）。 */
+  yellowTransported: number;
 }
 
 /** 1件の減点イベント（自動解決フェーズで発生したものの記録・演出用）。 */
@@ -304,11 +309,20 @@ export function getTeamPenaltyTotal(penalties: PerCompany<PenaltySummary>): numb
   return COMPANY_IDS.reduce((sum, company) => sum + penalties[company].total, 0);
 }
 
-/** 初期状態（両社とも減点 0）の ScoreState を生成する。 */
+/**
+ * 終了時の最終チーム減点。max(0, A社減点 + B社減点 − 黄色の輸送完了人数)。
+ * 輸送1人につき1点を差し引くが、0点未満にはならない。会社別の減点内訳は変更しない。
+ */
+export function getFinalTeamPenalty(penalties: PerCompany<PenaltySummary>, yellowTransported: number): number {
+  return Math.max(0, getTeamPenaltyTotal(penalties) - yellowTransported);
+}
+
+/** 初期状態（両社とも減点 0・輸送実績 0 人）の ScoreState を生成する。 */
 export function createEmptyScoreState(): ScoreState {
   return {
     byCompany: { A: createEmptyPenaltySummary(), B: createEmptyPenaltySummary() },
     teamTotal: 0,
+    yellowTransported: 0,
   };
 }
 
@@ -362,7 +376,7 @@ export function isHistoryRecordable(participant: Participant): boolean {
  * ルームの状態。
  * - matching: マッチング待ち
  * - playing:  ゲーム進行中
- * - finished: 正常終了（25ターン完了）
+ * - finished: 正常終了（50ターン完了）
  * - aborted:  中断（切断等。扱いの詳細は未定）
  */
 export type RoomStatus = "matching" | "playing" | "finished" | "aborted";

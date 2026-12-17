@@ -83,16 +83,17 @@ describe("createPresetGameState: 列車の配分", () => {
 });
 
 describe("createPresetGameState: 初期値", () => {
-  it("1ターン目・Ready待ち・減点0・要請未使用で始まる", () => {
+  it("第1ターン（全50）・Ready待ち・減点0・輸送0人・要請未使用で始まる", () => {
     const state = make();
+    expect(TOTAL_TURNS).toBe(50);
     expect(state).toMatchObject({
       gameId: "room-1",
       difficulty: "normal",
       startedAt: NOW,
       endedAt: null,
       turnLogs: [],
-      score: { teamTotal: 0 },
-      turnState: { turn: 1, totalTurns: TOTAL_TURNS, timer: { phase: "ready", endsAt: null } },
+      score: { teamTotal: 0, yellowTransported: 0 },
+      turnState: { turn: 1, totalTurns: 50, timer: { phase: "ready", endsAt: null } },
     });
     expect(state.requests.A.sent).toEqual({ go: null, stop: null });
   });
@@ -110,9 +111,30 @@ describe("createPresetGameState: 初期値", () => {
     expect(solo.participants.B.kind).toBe("bot");
   });
 
-  it("待機乗客は暫定で 0 人、設定すればその駅に反映される", () => {
+  it("通常プリセットでは、各社の主要3駅に黄色が1人ずつ（各社3人）置かれ、緑・青は0人で、すべて定員内", () => {
     const state = make();
-    expect(Object.values(state.board.stations).every((s) => s.waiting.green + s.waiting.blue + s.waiting.yellow === 0)).toBe(true);
+    const yellowStations = {
+      A: ["A-ST-FLINT", "A-ST-FENTON", "A-ST-BEXLEY"],
+      B: ["B-ST-LARK", "B-ST-ELMS", "B-ST-RAVEN"],
+    } as const;
+    for (const company of COMPANY_IDS) {
+      const own = Object.values(state.board.stations).filter((s) => s.company === company);
+      expect(own.reduce((sum, s) => sum + s.waiting.yellow, 0)).toBe(3);
+      for (const id of yellowStations[company]) {
+        expect(state.board.stations[id]!.waiting).toEqual({ green: 0, blue: 0, yellow: 1 });
+      }
+      for (const station of own) {
+        expect(station.waiting.green + station.waiting.blue).toBe(0);
+        expect(station.waiting.green + station.waiting.blue + station.waiting.yellow).toBeLessThanOrEqual(station.capacity);
+      }
+    }
+  });
+
+  it("初期配置を空にした設定では待機乗客は0人、明示した駅だけに反映される（通常プリセットの初期黄色とは別）", () => {
+    const empty = loadPreset();
+    empty.initialSetup.stationPassengers = {};
+    const emptyState = make({}, empty);
+    expect(Object.values(emptyState.board.stations).every((s) => s.waiting.green + s.waiting.blue + s.waiting.yellow === 0)).toBe(true);
 
     const preset = loadPreset();
     preset.initialSetup.stationPassengers = { "B-ST-LARK": { green: 1, blue: 2, yellow: 1 } };

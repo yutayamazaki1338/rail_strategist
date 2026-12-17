@@ -3,7 +3,7 @@ import { resolveSampleTurn } from "../../shared/engine/resolveSampleTurn";
 import { COOP_NODE_IDS, COOP_TRAIN_IDS, createCoopGameState } from "../../shared/fixtures/coopGameState";
 import { isBlock, isFacility } from "../../shared/types/board";
 import type { CompanyId, GameState } from "../../shared/types/game";
-import { COMPANY_IDS, getOtherCompany } from "../../shared/types/game";
+import { COMPANY_IDS, TOTAL_TURNS, getOtherCompany } from "../../shared/types/game";
 import { DECK_KINDS } from "../../shared/types/passenger";
 import type { FreightTrain, LocalTrain, RoyalTrain } from "../../shared/types/train";
 import {
@@ -14,6 +14,7 @@ import {
   buildResolutionSummary,
   getVisibleNodeIds,
 } from "./clientGameView";
+import { CoopSession } from "./coopSession";
 
 const NOW = Date.UTC(2026, 0, 1, 0, 0, 0);
 const makeState = (): GameState => createCoopGameState({ gameId: "room-1", now: NOW, seed: 42 });
@@ -269,5 +270,81 @@ describe("解決結果の秘匿", () => {
     }
     expect(prev).toEqual(beforePrev);
     expect(resolution).toEqual(beforeResolution);
+  });
+});
+
+describe("会社別の操作時間と共有ターン情報", () => {
+  const noop = (turn: number) => ({ turn, trains: {}, exitReservations: {} });
+  const LIMIT_MS = 60_000;
+
+  /** 第1ターンを両社が提出して解決し、第2ターンの開始前（どちらも未開始）にしたセッション。 */
+  function secondTurnSession(): CoopSession {
+    const session = new CoopSession(makeState());
+    session.start(NOW);
+    for (const company of COMPANY_IDS) session.ready(company, 1, NOW);
+    session.submit("A", noop(1), NOW);
+    expect(session.submit("B", noop(1), NOW).ok).toBe(true);
+    expect(session.state.turnState.turn).toBe(2);
+    return session;
+  }
+
+  it("開始時刻が違う両社でも、ビューの共有ターン情報は同じで、どちらの開始時刻・締切も含まない", () => {
+    const session = secondTurnSession();
+    const startA = NOW + 100_000;
+    const startB = NOW + 130_000;
+    expect(session.beginTurn("A", 2, startA).ok).toBe(true);
+    expect(session.beginTurn("B", 2, startB).ok).toBe(true);
+    const now = NOW + 140_000;
+    const a = session.getStateMessage("A", now);
+    const b = session.getStateMessage("B", now);
+
+    // 共有のターン情報は両社で一致し、時刻を含まない（残り時間は同期情報で受け取る）
+    expect(a.view.turnState).toEqual(b.view.turnState);
+    expect(a.view.turnState.timer).toMatchObject({ phase: "operation", startedAt: 0, endsAt: null });
+    for (const message of [a, b]) {
+      const json = JSON.stringify(message.view);
+      for (const time of [startA, startB, startA + LIMIT_MS, startB + LIMIT_MS]) expect(json).not.toContain(String(time));
+    }
+    // 自社の操作状態と残り時間は会社ごとに異なる
+    expect([a.operation, a.remainingMs]).toEqual(["operating", LIMIT_MS - 40_000]);
+    expect([b.operation, b.remainingMs]).toEqual(["operating", LIMIT_MS - 10_000]);
+  });
+
+  it("相手だけが開始しているとき、自社は開始前のままで、相手の開始・締切は通知に現れない", () => {
+    const session = secondTurnSession();
+    const startB = NOW + 50_000;
+    expect(session.beginTurn("B", 2, startB).ok).toBe(true);
+    const now = NOW + 55_000;
+    const a = session.getStateMessage("A", now);
+    expect([a.operation, a.remainingMs]).toEqual(["notStarted", null]);
+    expect(JSON.stringify(a)).not.toContain(String(startB));
+    expect(JSON.stringify(a)).not.toContain(String(startB + LIMIT_MS));
+    const b = session.getStateMessage("B", now);
+    expect([b.operation, b.remainingMs]).toEqual(["operating", LIMIT_MS - 5_000]);
+  });
+
+  it("最終ターンの解決後は、別々の操作時間でも両社が同じ最終チーム減点（輸送控除後）を受け取る", () => {
+    const prev = makeState();
+    prev.turnState.turn = TOTAL_TURNS;
+    prev.score.yellowTransported = 2;
+    for (const trainId of [COOP_TRAIN_IDS.aRunning, COOP_TRAIN_IDS.bRunning]) {
+      const train = prev.trains[trainId] as LocalTrain;
+      train.yellowPassengers = 3;
+      train.control = { motion: "stop", selectedEdgeId: null };
+    }
+    const resolution = resolveSampleTurn(prev, undefined, NOW);
+    const { score } = resolution.state;
+    const penalties = score.byCompany.A.total + score.byCompany.B.total;
+    expect(penalties).toBeGreaterThan(score.yellowTransported);
+    expect(score.teamTotal).toBe(penalties - score.yellowTransported);
+
+    const a = buildClientTurnResolution(prev, resolution, "A").state;
+    const b = buildClientTurnResolution(prev, resolution, "B").state;
+    expect(a.status).toBe("finished");
+    expect(a.score).toEqual(b.score);
+    expect(a.score.teamTotal).toBe(score.teamTotal);
+    expect(a.score.yellowTransported).toBe(score.yellowTransported);
+    // 会社別の減点の内訳は変わらず、控除は最終チーム減点にだけ反映される
+    expect(a.score.byCompany).toEqual(score.byCompany);
   });
 });

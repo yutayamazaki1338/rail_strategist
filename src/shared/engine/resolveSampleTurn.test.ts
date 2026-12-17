@@ -8,6 +8,7 @@ import {
   listExitReservation,
 } from "../types/board";
 import type { GameState } from "../types/game";
+import { TOTAL_TURNS } from "../types/game";
 import type { PassengerCounts } from "../types/passenger";
 import { getTotalPassengers } from "../types/passenger";
 import type { Train } from "../types/train";
@@ -641,10 +642,156 @@ describe("特殊列車の発車の解決（docs/17 4章の暫定仕様）", () =
     expect(Object.keys(r.state.trains)).toEqual(Object.keys(s.trains));
   });
 
-  it("最終ターンの解決では新しい発車をしない", () => {
-    const s = stateAtTurn(25);
+  it("最終ターン（第50ターン）の解決では新しい発車をしない", () => {
+    const s = stateAtTurn(TOTAL_TURNS);
     const r = resolveSampleTurn(s, undefined, NOW);
     expect(r.state.status).toBe("finished");
     expect(Object.keys(r.state.trains)).toHaveLength(36);
+  });
+});
+
+describe("回収ドローと黄色の輸送控除（Issue #20）", () => {
+  /** 通常プリセットの全盤面。待機乗客は空にして、テストで置いた乗客だけにする。 */
+  const fullState = (): GameState => {
+    const s = createPresetGameState(preset, { gameId: "g", now: NOW, seed: 1, mode: "multi" });
+    for (const station of Object.values(s.board.stations)) station.waiting = { green: 0, blue: 0, yellow: 0 };
+    return s;
+  };
+
+  /** 基地の編成 trainId を blockId に置く。 */
+  const place = (s: GameState, trainId: TrainId, blockId: NodeId, motion: "go" | "stop", yellow = 0) => {
+    const train = s.trains[trainId]!;
+    const depot = s.board.nodes[`${train.owner}-DEPOT`] as DepotNode;
+    depot.storedTrainIds = depot.storedTrainIds.filter((id) => id !== trainId);
+    train.placement = { where: "block", blockId };
+    train.control = { motion, selectedEdgeId: null };
+    if (train.kind === "local") train.yellowPassengers = yellow;
+  };
+
+  /** 通常ドローを0枚にして1ターン解決する（回収・受け渡しのドローだけを確かめる）。 */
+  const resolve = (s: GameState) => resolveSampleTurn(s, undefined, NOW, 0);
+  const drawn = (state: GameState, company: "A" | "B", deck: "green" | "blue" | "yellow") =>
+    state.decks[company][deck].discardPile.length;
+  const reasons = (log: { spawns: { reason: string; company: string }[] }, reason: string, company: string) =>
+    log.spawns.filter((sp) => sp.reason === reason && sp.company === company).length;
+
+  describe("緑・青の回収ドロー", () => {
+    it("複数の駅・編成で回収しても、会社ごとに緑・青それぞれ1枚だけ引く（人数分ではない）", () => {
+      const s = fullState();
+      s.board.stations["A-ST-WISTER"]!.waiting = { green: 1, blue: 1, yellow: 0 };
+      s.board.stations["A-ST-ASH"]!.waiting = { green: 1, blue: 0, yellow: 0 };
+      s.board.stations["B-ST-GREY"]!.waiting = { green: 1, blue: 0, yellow: 0 };
+      place(s, "A-L01", "A-WIS-G", "stop");
+      place(s, "A-L02", "A-ASH-G", "stop");
+      place(s, "A-L03", "A-WIS-B", "stop");
+      place(s, "B-L01", "B-GRE-G", "stop");
+      const { state, log } = resolve(s);
+      expect(log.collections).toHaveLength(4);
+      expect([drawn(state, "A", "green"), drawn(state, "A", "blue")]).toEqual([1, 1]);
+      expect([drawn(state, "B", "green"), drawn(state, "B", "blue")]).toEqual([1, 0]);
+      expect(reasons(log, "collected", "A")).toBe(2);
+      expect(reasons(log, "collected", "B")).toBe(1);
+    });
+
+    it("回収が0人の色は引かず、黄色だけの回収からはドローしない", () => {
+      const s = fullState();
+      s.board.stations["A-ST-WISTER"]!.waiting = { green: 0, blue: 0, yellow: 1 };
+      place(s, "A-L01", "A-WIS-B", "stop");
+      const { state, log } = resolve(s);
+      expect(log.collections.map((c) => c.collected)).toEqual([{ green: 0, blue: 0, yellow: 1 }]);
+      expect([drawn(state, "A", "green"), drawn(state, "A", "blue"), drawn(state, "A", "yellow")]).toEqual([0, 0, 0]);
+      expect(reasons(log, "collected", "A")).toBe(0);
+    });
+  });
+
+  describe("黄色の輸送（直通境界への進入）", () => {
+    it("相手管轄の境界へ進入した時点で受け渡し、受け取る側は人数分を同じターンに引き、輸送完了人数が増える", () => {
+      const s = fullState();
+      place(s, "A-L01", "A-BEX-B-MAIN", "go", 2);
+      const { state, log } = resolve(s);
+      expect(log.handovers).toEqual([{ turn: 1, trainId: "A-L01", receiver: "B", passengers: 2 }]);
+      expect(state.trains["A-L01"]!.placement).toEqual({ where: "block", blockId: "X-BORDER-B" });
+      expect((state.trains["A-L01"] as { yellowPassengers: number }).yellowPassengers).toBe(0);
+      expect(state.score.yellowTransported).toBe(2);
+      expect(drawn(state, "B", "yellow")).toBe(2);
+      expect(drawn(state, "A", "yellow")).toBe(0);
+      // 同じターンに受け取り側の駅へ黄色の乗客が発生する
+      expect(reasons(log, "received", "B")).toBe(2);
+    });
+
+    it("境界の先が閉塞して同じ境界に留まる編成は、再び受け渡さず輸送完了人数も増えない", () => {
+      const s = fullState();
+      place(s, "A-L01", "X-BORDER-B", "go", 1);
+      place(s, "B-L01", "B-LAR-B-MAIN", "stop");
+      place(s, "B-L02", "B-LAR-B-SIDING", "stop");
+      const { state, log } = resolve(s);
+      expect(state.trains["A-L01"]!.placement).toEqual({ where: "block", blockId: "X-BORDER-B" });
+      expect((state.trains["A-L01"] as { yellowPassengers: number }).yellowPassengers).toBe(1);
+      expect(log.handovers).toEqual([]);
+      expect(state.score.yellowTransported).toBe(0);
+      expect(drawn(state, "B", "yellow")).toBe(0);
+      expect(log.penaltyEvents.some((e) => e.kind === "blockedAhead")).toBe(true);
+    });
+
+    it("乗客を置けない（定員超過）場合も、受け渡した人数は輸送完了人数として残る", () => {
+      const s = fullState();
+      for (const station of Object.values(s.board.stations)) {
+        if (station.company === "B") station.waiting = { green: station.capacity, blue: 0, yellow: 0 };
+      }
+      place(s, "A-L01", "A-BEX-B-MAIN", "go", 2);
+      const { state, log } = resolve(s);
+      const received = log.spawns.filter((sp) => sp.reason === "received");
+      expect(received).toHaveLength(2);
+      expect(received.every((sp) => sp.added === 0 && sp.overflowed > 0)).toBe(true);
+      expect(state.score.yellowTransported).toBe(2);
+      expect(state.score.byCompany.B.counts.overCapacity).toBeGreaterThanOrEqual(2);
+    });
+  });
+
+  describe("最終ターンの精算", () => {
+    const lastTurn = (): GameState => {
+      const s = fullState();
+      s.turnState.turn = TOTAL_TURNS;
+      return s;
+    };
+
+    it("第50ターンの解決でゲームが終わり、未到着を精算してから輸送分を差し引く（会社別の内訳は残る）", () => {
+      const s = lastTurn();
+      s.score.yellowTransported = 2; // これまでの輸送
+      place(s, "A-L01", "A-WIS-G", "stop", 3); // 黄色を3人持ったまま終了 → 未輸送3点
+      const r = resolve(s);
+      expect(r.state.status).toBe("finished");
+      expect(r.state.score.byCompany.A.total).toBe(3);
+      expect(r.state.score.byCompany.A.counts.yellowNotDelivered).toBe(3);
+      expect(r.state.score.teamTotal).toBe(1); // 3 − 2
+      expect(r.messages.some((m) => m.text.includes(`${TOTAL_TURNS}ターンが終了しました`))).toBe(true);
+    });
+
+    it("第50ターンの引き渡しも輸送完了人数に含まれ、最終減点は0点を下回らない", () => {
+      const s = lastTurn();
+      place(s, "A-L01", "A-BEX-B-MAIN", "go", 2); // 最終ターンに境界へ進入して引き渡す
+      place(s, "B-L01", "B-RAV-B-MAIN", "stop", 3); // B社の未輸送3点
+      const r = resolve(s);
+      expect(r.state.score.yellowTransported).toBe(2);
+      expect(r.state.score.byCompany.B.total).toBe(3);
+      expect(r.state.score.teamTotal).toBe(1); // 3 − 2
+
+      const floor = lastTurn();
+      floor.score.yellowTransported = 10;
+      place(floor, "A-L01", "A-WIS-G", "stop", 1);
+      const result = resolve(floor).state.score;
+      expect(result.byCompany.A.total).toBe(1);
+      expect(result.teamTotal).toBe(0);
+    });
+
+    it("終了前のターンでは、累積減点がそのままチームの減点（輸送分はまだ差し引かない）", () => {
+      const s = fullState();
+      s.score.yellowTransported = 5;
+      place(s, "A-L01", "A-FEN-G-MAIN", "go", 0);
+      s.board.stations["A-ST-FENTON"]!.waiting = { green: 4, blue: 0, yellow: 0 };
+      const r = resolveSampleTurn(s, undefined, NOW, 2);
+      expect(r.state.status).not.toBe("finished");
+      expect(r.state.score.teamTotal).toBe(r.state.score.byCompany.A.total + r.state.score.byCompany.B.total);
+    });
   });
 });

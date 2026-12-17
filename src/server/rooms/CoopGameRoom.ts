@@ -16,7 +16,9 @@
  * - ルームごとに、固定プリセット（config/presets/normal.json）から初期状態を作り、CoopSession（確定状態の唯一の保持者）に持たせる。
  *   両社の入室がそろったら開始する。GameState は外へ出さず、受信者ごとに組み立てた状態（COOP_MESSAGE）を、`coopInitialState` で同期を開始したクライアントへだけ送る。
  * - 担当会社は席予約時の認証データ（auth）だけで決める。クライアントが会社を申告する手段はない。
- * - 操作フェーズの締切（60秒）は room clock のタイマーで解決を呼ぶ。解決・中断・破棄で必ず解除する。
+ * - 操作の締切（会社ごとに、第1ターンは両社のReady、第2ターン以降は各社の開始通知（coopBeginTurn）の受理から60秒）は
+ *   room clock のタイマーで処理する。未処理の最も近い締切を1つだけ予約し、片社の締切後は残りの締切を予約し直す。
+ *   解決・中断・破棄で必ず解除する。
  * - ゲーム開始後に一方が退出したら、再接続や Bot 引き継ぎはせずに中断（coopAborted）してルームを閉じる。
  * Bot 相手のルームは同期を行わず、同期メッセージの要求は拒否する。
  */
@@ -99,7 +101,7 @@ export abstract class CoopGameRoom extends Room {
   /** `coopInitialState` を要求して同期を開始したクライアント（sessionId）。状態の通知はここにだけ送る。 */
   private readonly synced = new Set<string>();
 
-  /** 操作フェーズの締切のタイマー。解決・中断・破棄で解除する。 */
+  /** 未処理の最も近い締切のタイマー（常に1つ）。解決・中断・破棄で解除する。 */
   private deadlineTimer?: Delayed;
 
   messages = {
@@ -108,6 +110,8 @@ export abstract class CoopGameRoom extends Room {
       this.onInitialStateRequest(client, ctx),
     [COOP_MESSAGE.ready]: (client: Client, payload: unknown, ctx: MessageContext) =>
       this.onReadyRequest(client, payload, ctx),
+    [COOP_MESSAGE.beginTurn]: (client: Client, payload: unknown, ctx: MessageContext) =>
+      this.onBeginTurnRequest(client, payload, ctx),
     [COOP_MESSAGE.commitTurn]: (client: Client, payload: unknown, ctx: MessageContext) =>
       this.onCommitTurnRequest(client, payload, ctx),
   };
@@ -209,13 +213,31 @@ export abstract class CoopGameRoom extends Room {
     return result.accepted;
   }
 
+  /** 第2ターン以降の操作開始。会社は席予約から決め、開始時刻と締切はサーバーの受理時刻で決める。再送は何も変えない。 */
+  private onBeginTurnRequest(client: Client, payload: unknown, ctx: MessageContext) {
+    const request = this.resolveRequest(client, true);
+    if ("code" in request) return ctx.reject(request);
+    const turn = typeof payload === "object" && payload !== null ? (payload as { turn?: unknown }).turn : undefined;
+    const result = request.session.beginTurn(request.company, typeof turn === "number" ? turn : Number.NaN, Date.now());
+    if (!result.ok) return ctx.reject(result.rejection);
+    if (result.changed) {
+      this.armDeadlineTimer();
+      this.sendStateUpdates();
+    }
+    return result.accepted;
+  }
+
   private onCommitTurnRequest(client: Client, payload: unknown, ctx: MessageContext) {
     const request = this.resolveRequest(client, true);
     if ("code" in request) return ctx.reject(request);
     const result = request.session.submit(request.company, payload, Date.now());
     if (!result.ok) return ctx.reject(result.rejection);
     if (result.event) this.handleEvent(result.event);
-    else this.sendStateUpdates();
+    else {
+      // 提出した会社の締切は処理済みになったので、残りの締切に予約を合わせる
+      this.armDeadlineTimer();
+      this.sendStateUpdates();
+    }
     return result.accepted;
   }
 
@@ -261,14 +283,18 @@ export abstract class CoopGameRoom extends Room {
   }
 
   // -------------------------------------------------------------------------
-  // 操作フェーズの締切
+  // 操作の締切（会社別）
   // -------------------------------------------------------------------------
 
-  /** 操作フェーズに入っていて、締切のタイマーがなければ、締切に合わせて登録する。 */
+  /**
+   * 未処理の締切のうち、もっとも近いものにタイマーを合わせる（既存のタイマーは解除して張り直す）。
+   * 未処理の締切がなければ（操作が始まっていない・全社が確定済み・解決後）タイマーは残さない。
+   */
   private armDeadlineTimer() {
     const { session } = this;
+    this.clearDeadlineTimer();
     const deadline = session?.deadline ?? null;
-    if (!session || deadline === null || this.deadlineTimer) return;
+    if (!session || deadline === null) return;
     const turn = session.state.turnState.turn;
     this.deadlineTimer = this.clock.setTimeout(() => this.onDeadline(turn), Math.max(0, deadline - Date.now()));
   }
@@ -279,17 +305,23 @@ export abstract class CoopGameRoom extends Room {
   }
 
   /**
-   * 締切のタイマーの発火。対象ターンを指定するので、古いタイマーは何もしない。タイマーが締切より早く発火した場合は、
-   * まだ同じターンの操作フェーズなら張り直す。タイマーの例外はサーバーを止めてしまうので、ここで受けて中断にする。
+   * 締切のタイマーの発火。対象ターンを指定するので、古いタイマーは何もしない。両社が閉じていれば解決し、
+   * 片社だけ時間切れのときは、その会社へ状態を通知して、残りの会社の締切に予約し直す。
+   * タイマーが締切より早く発火した場合も同じターンなら張り直す。
+   * タイマーの例外はサーバーを止めてしまうので、ここで受けて中断にする。
    */
   private onDeadline(turn: number) {
     this.deadlineTimer = undefined;
     const { session } = this;
     if (!session) return;
     try {
+      const revision = session.revision;
       const event = session.resolveDue(Date.now(), turn);
       if (event) this.handleEvent(event);
-      else if (session.deadline !== null && session.state.turnState.turn === turn) this.armDeadlineTimer();
+      else if (session.state.turnState.turn === turn) {
+        if (session.revision !== revision) this.sendStateUpdates();
+        this.armDeadlineTimer();
+      }
     } catch (e) {
       console.error(`[CoopGameRoom ${this.roomId}] 締切の処理に失敗`, e);
       const message = session.abort("internalError", Date.now());

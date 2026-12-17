@@ -3,7 +3,7 @@
  * 第5・第10・第15ターンの特殊列車の発車までを通して確かめる。
  * - ソロ：実際のサーバー（Colyseus）へ接続して、操作の確定と解決を繰り返す。
  * - 人同士の協力プレイ：ルームが使う同じセッション（CoopSession）を両社の操作で進め、会社別の公開データを確かめる
- *   （通信を含む25ターンの進行は CoopGameRoom.test.ts が確かめる）。
+ *   （通信を含む50ターンの進行は CoopGameRoom.test.ts が確かめる）。
  */
 
 import { createServer } from "node:http";
@@ -137,12 +137,15 @@ describe("人同士の協力プレイ：開始状態から第15ターンまで�
     return session;
   }
 
-  /** 両社が Ready して操作を確定し、1ターン解決する。reservations は第1ターンの出庫予約。 */
+  /**
+   * 両社が操作を開始して確定し、1ターン解決する。reservations は第1ターンの出庫予約。
+   * 開始は、第1ターンが両社の Ready、第2ターン以降は各社の開始通知（演出後に自動で送る）。
+   */
   function playTurn(session: CoopSession, at: number, reservations: Record<string, string[]> = {}): void {
     const turn = session.state.turnState.turn;
     for (const company of COMPANY_IDS) {
-      const r = session.ready(company, turn, at);
-      if (!r.ok) throw new Error(`Ready が拒否されました: ${r.rejection.code}`);
+      const r = turn === 1 ? session.ready(company, turn, at) : session.beginTurn(company, turn, at);
+      if (!r.ok) throw new Error(`${turn === 1 ? "Ready" : "操作開始"}が拒否されました: ${r.rejection.code}`);
     }
     for (const company of COMPANY_IDS) {
       const actions = { ...noop(turn), exitReservations: reservations[company] ? { [`${company}-DEPOT`]: reservations[company]! } : {} };

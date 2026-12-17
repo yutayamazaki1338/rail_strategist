@@ -102,17 +102,30 @@ async function syncBoth(players: Record<CompanyId, Player>) {
   return Promise.all(COMPANY_IDS.map((c) => players[c].session.requestInitialState()));
 }
 
-/** 両社が Ready し、操作フェーズの通知が届くまで。 */
+/** 両社が操作を始め、自社の操作中を示す通知が届くまで。第1ターンは Ready、第2ターン以降は開始通知（beginTurn）。 */
 async function enterOperation(players: Record<CompanyId, Player>, turn = 1) {
-  await Promise.all(COMPANY_IDS.map((c) => players[c].session.ready(turn)));
+  await Promise.all(COMPANY_IDS.map((c) => (turn === 1 ? players[c].session.ready(turn) : players[c].session.beginTurn(turn))));
   await vi.waitFor(
     () => {
       for (const c of COMPANY_IDS) {
-        expect(players[c].states.at(-1)?.view.turnState).toMatchObject({ turn, timer: { phase: "operation" } });
+        expect(players[c].states.at(-1)).toMatchObject({
+          operation: "operating",
+          view: { turnState: { turn, timer: { phase: "operation" } } },
+        });
       }
     },
     { timeout: 3000, interval: 20 },
   );
+}
+
+/** 拒否された要求の公開コード（受理されたら失敗）。 */
+async function rejectionCodeOf(request: Promise<unknown>): Promise<string | undefined> {
+  const error = await request.then(
+    () => undefined,
+    (e: unknown) => e,
+  );
+  expect(error).toBeInstanceOf(CoopRequestError);
+  return (error as CoopRequestError).rejection?.code;
 }
 
 describe("協力プレイ用接続（roomClient）", () => {
@@ -133,6 +146,42 @@ describe("協力プレイ用接続（roomClient）", () => {
     await players.B.session.ready(1);
     await vi.waitFor(() => expect(players.A.states.at(-1)?.view.turnState.timer.phase).toBe("operation"), { timeout: 3000 });
     expect(players.B.states.at(-1)?.remainingMs).not.toBeNull();
+  });
+
+  it("第1ターンの Ready と第2ターン以降の操作開始は別の要求として通り、会社別の状態が通知される", { timeout: 15_000 }, async () => {
+    const players = await startMatch();
+    await syncBoth(players);
+    // 第1ターンは Ready。操作開始の要求は使えない
+    expect(await rejectionCodeOf(players.A.session.beginTurn(1))).toBe("wrongPhase");
+    await enterOperation(players);
+    for (const c of COMPANY_IDS) await players[c].session.commitTurn(noop(1));
+    await vi.waitFor(() => expect(COMPANY_IDS.every((c) => players[c].resolved.length === 1)).toBe(true), { timeout: 5000 });
+
+    // 第2ターン：Ready は拒否され、古い・先のターンの開始も拒否される
+    expect(await rejectionCodeOf(players.A.session.ready(2))).toBe("wrongPhase");
+    expect(await rejectionCodeOf(players.A.session.beginTurn(1))).toBe("staleTurn");
+    expect(await rejectionCodeOf(players.A.session.beginTurn(3))).toBe("staleTurn");
+
+    // A社だけが開始：A社は操作中、B社は開始前の通知を受け取る（A社の残り時間は届かない）
+    const accepted = await players.A.session.beginTurn(2);
+    expect(accepted.turn).toBe(2);
+    await vi.waitFor(
+      () => expect(players.A.states.at(-1)).toMatchObject({ operation: "operating", view: { turnState: { turn: 2 } } }),
+      { timeout: 3000 },
+    );
+    expect(players.A.states.at(-1)!.remainingMs).toBeGreaterThan(55_000);
+    await vi.waitFor(
+      () => expect(players.B.states.at(-1)).toMatchObject({ operation: "notStarted", remainingMs: null, view: { turnState: { turn: 2 } } }),
+      { timeout: 3000 },
+    );
+    // 開始前の B社の確定は拒否され、重複した開始は受理される
+    expect(await rejectionCodeOf(players.B.session.commitTurn(noop(2)))).toBe("wrongPhase");
+    expect((await players.A.session.beginTurn(2)).revision).toBe(accepted.revision);
+
+    // B社も開始すると、B社に自社の残り時間が通知される
+    await players.B.session.beginTurn(2);
+    await vi.waitFor(() => expect(players.B.states.at(-1)).toMatchObject({ operation: "operating" }), { timeout: 3000 });
+    expect(players.B.states.at(-1)!.remainingMs).toBeGreaterThan(55_000);
   });
 
   it("操作確定の受付のあと、解決結果の通知が両社に届く", async () => {

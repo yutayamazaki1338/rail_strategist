@@ -364,7 +364,11 @@ export function BoardCanvas({
 
 type CoopTurn = ReturnType<typeof useCoopBoardTurn>;
 
-/** 同期モードの主ボタン。サーバーの確定状態・要求の状態から、文言と押せるかを決める。 */
+/**
+ * 同期モードの主ボタン。サーバーの確定状態・要求の状態から、文言と押せるかを決める。
+ * Ready を押せるのは第1ターンだけ。第2ターン以降は演出の終了後に操作開始が自動で通知され、
+ * 開始待ち・操作中・確定済み・締切のいずれかを自社の状態として示す（相手の状態には依存しない）。
+ */
 function coopPrimary(t: CoopTurn, company: CompanyId): PrimaryAction {
   const wait = (label: string): PrimaryAction => ({ label, disabled: true, onClick: () => undefined });
   switch (t.phase) {
@@ -381,6 +385,7 @@ function coopPrimary(t: CoopTurn, company: CompanyId): PrimaryAction {
       if (t.canReady) return { label: "準備完了（Ready）", disabled: false, onClick: t.sendReady };
       return wait(t.confirmed?.turnState.readyByCompany[company] ? "準備完了 ✓ 相手待ち" : "送信中…");
     case "operation":
+      if (t.turnPhase === "starting") return wait(t.begin === "rejected" ? "操作を開始できません" : "操作開始を待っています…");
       if (t.canCommit) {
         return {
           label: "操作を確定する ▶",
@@ -394,7 +399,8 @@ function coopPrimary(t: CoopTurn, company: CompanyId): PrimaryAction {
       }
       if (t.commit === "pending") return wait("送信中…");
       if (t.commit === "unknown") return wait("確認中…");
-      if (t.commit === "accepted" || t.confirmed?.turnState.submittedByCompany[company]) return wait("操作確定済み・相手待ち");
+      if (t.turnPhase === "submitted") return wait("操作確定済み・相手待ち");
+      if (t.turnPhase === "timedOut") return wait("締切・相手待ち");
       return wait(t.commit === "closed" ? "受付終了" : "締切・解決待ち");
   }
 }
@@ -407,7 +413,7 @@ function describeEnd(t: CoopTurn): string | null {
     case undefined:
       return null;
     case "finished":
-      return `ゲーム終了：チーム減点 ${t.confirmed?.score.teamTotal ?? 0} で確定しました。`;
+      return `ゲーム終了：最終チーム減点 ${t.confirmed?.score.teamTotal ?? 0}（黄色の輸送 ${t.confirmed?.score.yellowTransported ?? 0}人を差し引き）で確定しました。`;
     case "aborted":
       return ended.reason === "participantLeft"
         ? "相手が退出したため、ゲームは中断されました。"
@@ -488,7 +494,7 @@ export function CoopBoardCanvas({
         ended: describeEnd(t),
       }}
       hideForeignBorders
-      helpNote="操作は「操作を確定する」を押すまで送信されません。確定しないまま締切になると、前のターンの指示が引き継がれます。"
+      helpNote="第1ターンは両社の Ready で始まります。第2ターン以降は、自社の演出が終わると自動で操作が始まり、自社だけ60秒の持ち時間が進みます（相手の開始は待ちません）。操作は「操作を確定する」を押すまで送信されません。確定しないまま自社の締切になると、前のターンの指示が引き継がれます。"
       onExit={onExit ? exit : undefined}
     />
   );

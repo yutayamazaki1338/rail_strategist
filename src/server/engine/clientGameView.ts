@@ -7,6 +7,9 @@
  *   境界上の列車は受け取る側（ブロックの company）のみに見える。列車は所有者ではなく操作権（位置）で判定する
  * - エッジ：両端が公開ノードのもの（自社から相手の境界へ進む経路は残り、相手の内部へ至る経路は除く）
  * - 山札：自社の枚数のみ。乱数の状態・ターンログ・要請の相手側は含めない
+ * - ターン情報：共通の局面（ターン番号・フェーズ・Ready/提出状況）だけを含める。操作の開始時刻・締切は会社別
+ *   （各社の開始通知をサーバーが受理した時刻から数える）なので、ビューには含めない。自社の操作状態と残り時間は
+ *   同期情報（CoopSyncInfo の operation・remainingMs）で受け取る
  * - 解決結果：途中経過は個別の ClientGameView に変換し、イベントは自社分と受け取った列車のみ。文字列ログは送らない
  *
  * 入力は変更せず、返す値は元の状態と参照を共有しない。
@@ -24,6 +27,7 @@ import type {
   GameState,
   ResolutionSummary,
   TurnNumber,
+  TurnState,
 } from "../../shared/types/game";
 import { DECK_KINDS } from "../../shared/types/passenger";
 import type { Train } from "../../shared/types/train";
@@ -96,6 +100,19 @@ function buildDeckCounts(state: GameState, viewer: CompanyId): DeckCounts {
 }
 
 /**
+ * 閲覧会社に共有するターン情報。操作フェーズの開始時刻・締切は会社別の値で、相手のものを推測できてしまうため、
+ * 締切は常に null、操作フェーズの開始時刻は 0 にする（残り時間は同期情報の remainingMs を使う）。
+ * それ以外のフェーズの開始時刻は両社に共通なのでそのまま残す。
+ */
+function buildTurnState(turnState: TurnState): TurnState {
+  const { timer } = turnState;
+  return {
+    ...turnState,
+    timer: { ...timer, startedAt: timer.phase === "operation" ? 0 : timer.startedAt, endsAt: null },
+  };
+}
+
+/**
  * 閲覧会社向けの表示状態を組み立てる。
  * lastResolution は、その会社に公開できる直近の解決結果（なければ null）。
  */
@@ -112,7 +129,7 @@ export function buildClientGameView(
     mode: state.mode,
     difficulty: state.difficulty,
     participants: state.participants,
-    turnState: state.turnState,
+    turnState: buildTurnState(state.turnState),
     board,
     trains: buildClientTrains(state, board, viewer),
     deckCounts: buildDeckCounts(state, viewer),
