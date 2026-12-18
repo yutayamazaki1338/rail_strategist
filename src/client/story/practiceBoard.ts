@@ -7,6 +7,7 @@
 
 import type { AdvanceEdge, Board, LineColor, SectionBlock, Station, StationBlock } from "../../shared/types/board";
 import { LINE_DIRECTIONS } from "../../shared/types/board";
+import { computeSpawnCountdowns } from "../../shared/engine/specialTrains";
 import type { GameState } from "../../shared/types/game";
 import { createEmptyRequestState, createEmptyScoreState } from "../../shared/types/game";
 import { createEmptyCompanyDecks, createEmptyPassengerCounts } from "../../shared/types/passenger";
@@ -197,10 +198,7 @@ function createPracticeGameState(id: string, raw: Obj): GameState {
     rngState: 0,
     requests: { A: createEmptyRequestState(), B: createEmptyRequestState() },
     score: createEmptyScoreState(),
-    countdowns: [
-      { kind: "freight", nextTurn: null },
-      { kind: "royal", nextTurn: null },
-    ],
+    countdowns: computeSpawnCountdowns({ freight: [], royal: [] }, 1),
     turnLogs: [],
     startedAt: 0,
     endedAt: null,

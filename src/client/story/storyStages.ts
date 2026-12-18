@@ -39,7 +39,7 @@ export const STORY_STAGES = [
       "5A_Very_Polite_Delay": aVeryPoliteDelay,
     },
   },
-] as const;
+] as const satisfies readonly StoryStage[];
 
 /** ステージ1つ分の登録内容（表示名・台本・盤面と、台本に書かれた名前に対応する素材）。 */
 export interface StoryStage {

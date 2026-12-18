@@ -330,7 +330,7 @@ export function BoardCanvas({
    * 渡されたときは、確定状態がサーバー側にあるため「最初からやり直す」は出さない。
    */
   resolveTurn?: ResolveTurn;
-  /** 渡すとストーリーの盤面になる。設定・やり直し・退出はストーリー側の画面で扱うため、盤面には出さない。 */
+  /** 渡すとストーリーの盤面になる。やり直しは出さない。設定と退出はストーリー側の画面で扱うので onExit・onOpenSettings は渡さない。 */
   story?: StoryBoardControl;
   onExit?: () => void;
   /** 音量設定を開く。押したボタンを渡す。 */
@@ -339,15 +339,7 @@ export function BoardCanvas({
   const { display, phase, busy, locked, fx, pendingMessages, log, commitError, cycleTrain, cycleExit, next, ready, reset } = useBoardTurn(
     mode,
     PLAYER,
-    {
-      initialState,
-      resolveTurn,
-      inputLocked: story?.inputLocked,
-      turnLocked: story?.turnLocked,
-      paused: story?.paused,
-      onOrderAccepted: story?.onOrderAccepted,
-      onResolved: story?.onResolved,
-    },
+    { initialState, resolveTurn, ...story },
   );
   const view = useMemo(() => fromGameState(display, PLAYER), [display]);
 
@@ -380,8 +372,8 @@ export function BoardCanvas({
       commitError={commitError}
       objective={story?.objective}
       onReset={story ? undefined : reset}
-      onExit={story ? undefined : onExit}
-      onOpenSettings={story ? undefined : onOpenSettings}
+      onExit={onExit}
+      onOpenSettings={onOpenSettings}
     />
   );
 }

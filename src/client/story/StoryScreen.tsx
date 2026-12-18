@@ -5,7 +5,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { GameState } from "../../shared/types/game";
-import type { TrainControl } from "../../shared/types/train";
+import { getTrainBlock, type TrainControl } from "../../shared/types/train";
 import { setBgm } from "../audio/gameAudio";
 import { BoardCanvas } from "../components/BoardCanvas";
 import { StoryDialogue, type Portrait } from "./StoryDialogue";
@@ -105,8 +105,8 @@ function StoryPlayer({
   };
   const onResolved = (before: GameState, after: GameState) => {
     const blockOf = (state: GameState, id: string) => {
-      const placement = state.trains[id]?.placement;
-      return placement?.where === "block" ? placement.blockId : null;
+      const train = state.trains[id];
+      return train ? (getTrainBlock(state.board, train)?.id ?? null) : null;
     };
     const moves = Object.fromEntries(
       Object.keys(before.trains).map((id) => [id, { from: blockOf(before, id), to: blockOf(after, id) }]),

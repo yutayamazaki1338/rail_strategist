@@ -147,9 +147,6 @@
   border-radius: 12px;
   cursor: pointer;
 }
-/* 設定内の「タイトルに戻る」は「閉じる」と離して置く */
-.as-actions .as-open { margin-right: auto; }
-
 .st-clear {
   position: fixed;
   inset: 0;

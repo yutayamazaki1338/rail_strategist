@@ -166,15 +166,12 @@ export function setBgm(track: BgmTrack | BgmSource | null) {
   if (typeof window === "undefined") return;
   const source = typeof track === "string" ? { url: audioUrl(BGM_FILE[track]), loop: true } : track;
   const previous = wanted;
+  wanted = source;
   if (source?.url === previous?.url) {
-    const el = source ? bgmElements[source.url] : undefined;
-    if (source && el) {
-      wanted = source;
-      el.loop = source.loop;
-    }
+    const el = source && bgmElements[source.url];
+    if (el) el.loop = source.loop;
     return;
   }
-  wanted = source;
   if (previous) stopBgm(previous.url);
   startWanted();
 }

@@ -122,7 +122,7 @@ export function AudioSettingsDialog({
         })}
         <div className="as-actions">
           {onReturnToTitle && (
-            <button type="button" className="as-open" onClick={onReturnToTitle}>
+            <button type="button" className="as-return" onClick={onReturnToTitle}>
               ⌂ タイトルに戻る
             </button>
           )}

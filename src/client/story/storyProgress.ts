@@ -20,10 +20,8 @@ export interface StoryProgress {
   line: { speaker: string | null; text: string; line: number } | null;
   /** 表示中の練習盤面。generation は盤面表示のたびに増え、同じ値の間は盤面と操作状態を引き継ぐ。 */
   board: { boardId: string; generation: number } | null;
-  boardCount: number;
   /** 再生中のBGM。session は停止後の再生や曲の切り替えで増え、同じ値の間は再生位置を保つ。 */
   bgm: { track: string; loop: boolean; session: number } | null;
-  bgmCount: number;
   mode: "dialogue" | "operation" | "cleared";
   /** 達成を待っている操作条件（mode が operation のとき）。 */
   condition: StoryCondition | null;
@@ -54,7 +52,7 @@ function advance(state: StoryProgress): StoryProgress {
         if (command.type === "enter") next.stage[command.side] = command.name;
         break;
       case "bgmPlay": {
-        const session = next.bgm?.track === command.track ? next.bgm.session : ++next.bgmCount;
+        const session = next.bgm?.track === command.track ? next.bgm.session : next.cursor;
         next.bgm = { track: command.track, loop: command.loop, session };
         break;
       }
@@ -62,7 +60,7 @@ function advance(state: StoryProgress): StoryProgress {
         next.bgm = null;
         break;
       case "boardShow":
-        next.board = { boardId: command.boardId, generation: ++next.boardCount };
+        next.board = { boardId: command.boardId, generation: next.cursor };
         break;
       case "speech":
         next.line = { speaker: command.speaker, text: command.text, line: command.line };
@@ -92,9 +90,7 @@ export function startStory(commands: readonly StoryCommand[]): StoryProgress {
     stage: { left: null, right: null },
     line: null,
     board: null,
-    boardCount: 0,
     bgm: null,
-    bgmCount: 0,
     mode: "dialogue",
     condition: null,
     handled: [],

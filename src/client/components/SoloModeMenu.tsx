@@ -5,6 +5,7 @@
  */
 
 import { STORY_STAGES } from "../story/storyStages";
+import { MenuPlate } from "./TitleMenu";
 import "./Screens.css";
 
 interface Plate {
@@ -52,17 +53,8 @@ export function SoloModeMenu({
         </header>
 
         <nav className="sc-menu" aria-label={view === "mode" ? "モード選択" : "ステージ選択"}>
-          {plates.map((plate, i) => (
-            <button key={plate.id} type="button" className="sc-plate" onClick={plate.onClick}>
-              <span className="sc-plate__no">{String(i + 1).padStart(2, "0")}</span>
-              <span className="sc-plate__body">
-                <span className="sc-plate__name">{plate.name}</span>
-                <span className="sc-plate__reading">{plate.reading}</span>
-              </span>
-              <span className="sc-plate__desc">{plate.description}</span>
-              <span className="sc-plate__go">▶</span>
-              <span className="sc-plate__band" />
-            </button>
+          {plates.map(({ id, ...plate }, i) => (
+            <MenuPlate key={id} no={i + 1} {...plate} />
           ))}
         </nav>
 

@@ -3,6 +3,7 @@
 import { describe, expect, it } from "vitest";
 import { resolveSampleTurn } from "../../shared/engine/resolveSampleTurn";
 import type { GameState } from "../../shared/types/game";
+import { getTrainBlock } from "../../shared/types/train";
 import { getTrainCycle } from "../components/boardOrders";
 import { parsePracticeBoards } from "./practiceBoard";
 import { parseStoryScript } from "./storyScript";
@@ -27,8 +28,7 @@ function readLines(start: StoryProgress) {
 }
 
 function blockOf(state: GameState): string | null {
-  const placement = state.trains["train-a"]!.placement;
-  return placement.where === "block" ? placement.blockId : null;
+  return getTrainBlock(state.board, state.trains["train-a"]!)?.id ?? null;
 }
 
 /** 1ターン解決して、進行への通知を作る。 */

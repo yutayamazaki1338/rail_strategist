@@ -31,6 +31,43 @@ const PREVIEW_ITEM: MenuItem = {
   enabled: true,
 };
 
+/** 駅名標風のメニュー項目。タイトルと、ソロのモード選択・ステージ選択で使う。 */
+export function MenuPlate({
+  no,
+  name,
+  reading,
+  description,
+  enabled = true,
+  onClick,
+}: {
+  no: number;
+  name: string;
+  reading: string;
+  description: string;
+  /** false なら押せない「準備中」の表示にする。 */
+  enabled?: boolean;
+  onClick?: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      className={`sc-plate${enabled ? "" : " is-disabled"}`}
+      onClick={enabled ? onClick : undefined}
+      disabled={!enabled}
+      aria-disabled={!enabled}
+    >
+      <span className="sc-plate__no">{String(no).padStart(2, "0")}</span>
+      <span className="sc-plate__body">
+        <span className="sc-plate__name">{name}</span>
+        <span className="sc-plate__reading">{reading}</span>
+      </span>
+      <span className="sc-plate__desc">{description}</span>
+      {enabled ? <span className="sc-plate__go">▶</span> : <span className="sc-plate__badge">準備中</span>}
+      <span className="sc-plate__band" />
+    </button>
+  );
+}
+
 export function TitleMenu({
   onSolo,
   onCoop,
@@ -64,28 +101,9 @@ export function TitleMenu({
 
         {/* 駅名標風のメニュー */}
         <nav className="sc-menu" aria-label="メインメニュー">
-          {items.map((item, i) => {
-            const onClick = handlers[item.id];
-            return (
-              <button
-                key={item.id}
-                type="button"
-                className={`sc-plate${item.enabled ? "" : " is-disabled"}`}
-                onClick={item.enabled ? onClick : undefined}
-                disabled={!item.enabled}
-                aria-disabled={!item.enabled}
-              >
-                <span className="sc-plate__no">{String(i + 1).padStart(2, "0")}</span>
-                <span className="sc-plate__body">
-                  <span className="sc-plate__name">{item.name}</span>
-                  <span className="sc-plate__reading">{item.reading}</span>
-                </span>
-                <span className="sc-plate__desc">{item.description}</span>
-                {item.enabled ? <span className="sc-plate__go">▶</span> : <span className="sc-plate__badge">準備中</span>}
-                <span className="sc-plate__band" />
-              </button>
-            );
-          })}
+          {items.map((item, i) => (
+            <MenuPlate key={item.id} no={i + 1} {...item} onClick={handlers[item.id]} />
+          ))}
         </nav>
 
         {onOpenSettings && (
