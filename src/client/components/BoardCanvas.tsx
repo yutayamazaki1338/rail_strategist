@@ -16,6 +16,7 @@
  */
 
 import { useEffect, useMemo, useState } from "react";
+import type { ReactNode } from "react";
 import { getIntendedEdge, getMoveOptions } from "../../shared/engine/resolveSampleTurn";
 import type { SampleMessage } from "../../shared/engine/resolveSampleTurn";
 import type { LineColor, NodeId, TrainId } from "../../shared/types/board";
@@ -279,20 +280,12 @@ function BoardScreen({
             )}
           </div>
 
-          <div className="bc-legend">
-            <span className="bc-legend__item bc-legend__item--green">緑線 ◀ 西行き</span>
-            <span className="bc-legend__item bc-legend__item--blue">青線 ▶ 東行き</span>
-            <span className="bc-legend__item">┃□┃ 閉塞区間（境界標の間が1マス）</span>
-            <span className="bc-legend__item bc-legend__item--occupied">■ 列車がいる区間</span>
-            <span className="bc-legend__item">↺ 引き返し線（待避線どうし）</span>
-            <span className="bc-legend__item bc-legend__item--depot">┄ 車両基地への線</span>
-            <span className="bc-legend__item">┈ 積み込み基地への線（茶）・━ 終点車庫への線（焦げ茶）</span>
-            <span className="bc-legend__item">金の枕木・境界標 直通境界</span>
+          <BoardLegend>
             <span className="bc-legend__item bc-legend__item--arrow">➜ 次のターンの進行先</span>
             {hideForeignBorders && (
               <span className="bc-legend__item bc-legend__item--hidden">▨ 相手管轄の境界（列車・占有は非公開）</span>
             )}
-          </div>
+          </BoardLegend>
         </main>
 
         <BoardSidePanel
@@ -535,5 +528,22 @@ export function CoopBoardCanvas({
       onExit={onExit ? exit : undefined}
       onOpenSettings={onOpenSettings}
     />
+  );
+}
+
+/** 盤面の下の凡例。画面ごとの項目は children で後ろに足す。 */
+export function BoardLegend({ borderNote = "", children }: { borderNote?: string; children?: ReactNode }) {
+  return (
+    <div className="bc-legend">
+      <span className="bc-legend__item bc-legend__item--green">緑線 ◀ 西行き</span>
+      <span className="bc-legend__item bc-legend__item--blue">青線 ▶ 東行き</span>
+      <span className="bc-legend__item">┃□┃ 閉塞区間（境界標の間が1マス）</span>
+      <span className="bc-legend__item bc-legend__item--occupied">■ 列車がいる区間</span>
+      <span className="bc-legend__item">↺ 引き返し線（待避線どうし）</span>
+      <span className="bc-legend__item bc-legend__item--depot">┄ 車両基地への線</span>
+      <span className="bc-legend__item">┈ 積み込み基地への線（茶）・━ 終点車庫への線（焦げ茶）</span>
+      <span className="bc-legend__item">金の枕木・境界標 直通境界{borderNote}</span>
+      {children}
+    </div>
   );
 }
