@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { buildClientBoard } from "../../server/engine/clientGameView";
+import boardsSource from "../../../docs/assets/story/stage-01/ステージ1_99.boards.json?raw";
 import { createFullBoard } from "../../shared/board/fullBoard";
 import { createSampleBoard } from "../../shared/fixtures/sampleBoardState";
-import type { ReversalEdge } from "../../shared/types/board";
+import { isBlock, type Board, type ReversalEdge } from "../../shared/types/board";
 import type { CompanyId } from "../../shared/types/game";
-import type { NodeLayout } from "./boardLayout";
+import { parsePracticeBoards } from "../story/practiceBoard";
+import type { BoardLayout, NodeLayout } from "./boardLayout";
 import { LAYOUT, computeBoardLayout, edgePath } from "./boardLayout";
 
 const full = createFullBoard();
@@ -121,15 +123,28 @@ describe("全盤面のレイアウト", () => {
   });
 });
 
-describe("チュートリアル盤面のレイアウト（変更前と同じ）", () => {
+/** 論理座標に対応する中心の座標。 */
+const X = (col: number) => LAYOUT.padX + col * LAYOUT.colW;
+const Y = (row: number) => LAYOUT.padTop + row * LAYOUT.rowH;
+
+describe("チュートリアル盤面のレイアウト", () => {
   const sample = createSampleBoard();
   const layout = computeBoardLayout(sample);
 
-  it("盤面の大きさと駅エリア・拠点の座標が変わらない", () => {
-    expect(layout.width).toBe(1092);
-    expect(layout.height).toBe(510);
-    expect(layout.nodes["A-DEPOT"]).toEqual({ id: "A-DEPOT", shape: "depot", cx: 471, cy: 432, w: 236, h: 76 });
-    expect(layout.stations["A-ST-FENTON"]).toEqual({ id: "A-ST-FENTON", cx: 96, x: 32, y: 138, w: 128, h: 258 });
+  it("盤面の大きさと駅エリア・拠点の座標が寸法の定義どおりになる", () => {
+    const maxX = Math.max(...Object.values(sample.nodes).map((n) => n.position!.x));
+    expect(layout.width).toBe(LAYOUT.padX * 2 + maxX * LAYOUT.colW);
+    const depot = layout.nodes["A-DEPOT"]!;
+    expect(depot).toEqual({ id: "A-DEPOT", shape: "depot", cx: X(2.5), cy: Y(4), w: 236, h: 76 });
+    expect(layout.height).toBe(Y(4) + 76 / 2 + LAYOUT.bandGap + LAYOUT.sceneryH);
+    expect(layout.stations["A-ST-FENTON"]).toEqual({
+      id: "A-ST-FENTON",
+      cx: X(0),
+      x: X(0) - 64,
+      y: Y(0) - 36,
+      w: 128,
+      h: 3 * LAYOUT.rowH + 84,
+    });
   });
 
   it("会社は A社のみで、直通境界はない", () => {
@@ -139,18 +154,23 @@ describe("チュートリアル盤面のレイアウト（変更前と同じ）"
 
   it("引き返し線・車両基地への線・隣接移動の経路が変わらない", () => {
     const path = (id: string, trim?: number) => edgePath(sample.edges[id]!, layout, trim);
+    const [y0, y1, y2, y3, y4] = [Y(0), Y(1), Y(2), Y(3), Y(4)];
+    // 引き返し線は、ホーム（幅104）の外側へ 58px 張り出し、ラベルはさらに 50px 外側
+    const west = X(0) - 52;
     expect(path("E-REV-A-FEN-G-SIDING-A-FEN-B-SIDING")).toEqual({
-      d: "M 44 168 C -14 168, -14 366, 44 366",
-      label: { x: -6, y: 267 },
+      d: `M ${west} ${y0} C ${west - 58} ${y0}, ${west - 58} ${y3}, ${west} ${y3}`,
+      label: { x: west - 50, y: (y0 + y3) / 2 },
     });
+    const east = X(6) + 52;
     expect(path("E-REV-A-BEX-B-SIDING-A-BEX-G-SIDING")).toEqual({
-      d: "M 1048 366 C 1106 366, 1106 168, 1048 168",
-      label: { x: 1098, y: 267 },
+      d: `M ${east} ${y3} C ${east + 58} ${y3}, ${east + 58} ${y0}, ${east} ${y0}`,
+      label: { x: east + 50, y: (y0 + y3) / 2 },
     });
-    expect(path("E-IN-A-WIS-G-A-DEPOT")!.d).toBe("M 546 234 L 482 298 L 482 432");
-    expect(path("E-IN-A-FW-B2-A-DEPOT")!.d).toBe("M 396 300 L 396 432");
-    expect(path("E-OUT-A-DEPOT-A-FW-G2")!.d).toBe("M 460 432 L 460 298 L 396 234");
-    expect(path("E-OUT-A-DEPOT-A-WIS-B")!.d).toBe("M 546 432 L 546 300");
+    // 拠点から2行より遠いブロックは、64px 内側へ 45 度でずらしてから下ろす
+    expect(path("E-IN-A-WIS-G-A-DEPOT")!.d).toBe(`M ${X(3)} ${y1} L ${X(3) - 64} ${y1 + 64} L ${X(3) - 64} ${y4}`);
+    expect(path("E-IN-A-FW-B2-A-DEPOT")!.d).toBe(`M ${X(2)} ${y2} L ${X(2)} ${y4}`);
+    expect(path("E-OUT-A-DEPOT-A-FW-G2")!.d).toBe(`M ${X(2) + 64} ${y4} L ${X(2) + 64} ${y1 + 64} L ${X(2)} ${y1}`);
+    expect(path("E-OUT-A-DEPOT-A-WIS-B")!.d).toBe(`M ${X(3)} ${y4} L ${X(3)} ${y2}`);
   });
 });
 
@@ -241,5 +261,72 @@ describe("担当会社別の公開盤面のレイアウト", () => {
         else expect(startX, edge.id).toBeGreaterThan(a.cx);
       }
     });
+  });
+});
+
+describe("景観の帯とラベルの余白", () => {
+  const story = parsePracticeBoards(boardsSource, "boards.json").boards["practice-mxsih5gk"]!.board;
+  const boards: [string, Board][] = [
+    ["全盤面", full],
+    ["A社公開", buildClientBoard(full, "A")],
+    ["B社公開", buildClientBoard(full, "B")],
+    ["サンプル", createSampleBoard()],
+    ["ストーリー", story],
+  ];
+
+  /** 曲線の制御点まで含めた、全経路の点。 */
+  function pathPoints(board: Board, layout: BoardLayout): { x: number; y: number }[] {
+    return Object.values(board.edges).flatMap((edge) => {
+      const p = edgePath(edge, layout)!;
+      const nums = p.d.match(/-?\d+(\.\d+)?/g)!.map(Number);
+      const points = nums.flatMap((x, i) => (i % 2 === 0 ? [{ x, y: nums[i + 1]! }] : []));
+      return p.label ? [...points, p.label] : points;
+    });
+  }
+
+  describe.each(boards)("%s", (_name, board) => {
+    const layout = computeBoardLayout(board);
+    const { top, bottom } = layout.scenery;
+
+    it("装飾帯は盤面の上端と下端にあり、盤面の幅いっぱい", () => {
+      expect(top).toEqual({ x: 0, y: 0, w: layout.width, h: LAYOUT.sceneryH });
+      expect(bottom).toEqual({ x: 0, y: layout.height - LAYOUT.sceneryH, w: layout.width, h: LAYOUT.sceneryH });
+      expect(top.h).toBeLessThan(LAYOUT.signTop);
+    });
+
+    it("ノード・駅・経路は装飾帯に入らず、左右にも切れない", () => {
+      for (const n of Object.values(layout.nodes)) {
+        const below = isBlock(board.nodes[n.id]!) ? LAYOUT.blockBelow : n.h / 2;
+        expect(n.cy - n.h / 2, n.id).toBeGreaterThanOrEqual(top.y + top.h);
+        expect(n.cy + below, n.id).toBeLessThanOrEqual(bottom.y);
+        expect(n.cx - n.w / 2, n.id).toBeGreaterThanOrEqual(0);
+        expect(n.cx + n.w / 2, n.id).toBeLessThanOrEqual(layout.width);
+      }
+      for (const p of pathPoints(board, layout)) {
+        expect(p.x).toBeGreaterThanOrEqual(0);
+        expect(p.x).toBeLessThanOrEqual(layout.width);
+        expect(p.y).toBeGreaterThanOrEqual(top.y + top.h);
+        expect(p.y).toBeLessThanOrEqual(bottom.y);
+      }
+      for (const s of Object.values(layout.stations)) {
+        expect(s.y, s.id).toBeGreaterThan(LAYOUT.slotsY);
+        expect(s.y + s.h, s.id).toBeLessThanOrEqual(bottom.y);
+      }
+    });
+  });
+
+  it("上の行のラベルは、下の行の列車アイコンに重ならない", () => {
+    // 列車は中心の 34px 上から描く
+    expect(LAYOUT.labelDy + 4).toBeLessThan(LAYOUT.rowH - 34);
+  });
+
+  it("ストーリーの小盤面は2本線・1駅・10ブロックで、原点から配置する", () => {
+    const layout = computeBoardLayout(story);
+    expect(Object.keys(layout.nodes)).toHaveLength(10);
+    expect(Object.keys(layout.stations)).toEqual(["central-station"]);
+    expect(new Set(Object.values(layout.nodes).map((n) => n.cy))).toEqual(new Set([Y(0), Y(1)]));
+    expect(Math.min(...Object.values(layout.nodes).map((n) => n.cx))).toBe(X(0));
+    expect(layout.width).toBe(X(4) + LAYOUT.padX);
+    expect(Object.keys(story.edges)).toHaveLength(8);
   });
 });
