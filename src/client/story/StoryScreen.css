@@ -27,7 +27,7 @@
 html:has(.st-screen--board) { scrollbar-gutter: stable both-edges; }
 .st-screen .bc-body {
   display: grid;
-  grid-template-columns: 260px minmax(0, 1fr) 260px;
+  grid-template-columns: var(--bc-side-w) minmax(0, 1fr) var(--bc-side-w);
 }
 .st-screen .bc-stage {
   grid-column: 2;
@@ -43,7 +43,11 @@ html:has(.st-screen--board) { scrollbar-gutter: stable both-edges; }
 }
 .st-screen .bc-side { grid-column: 3; }
 
-/* 左右のパネル幅を確保すると盤面が収まらない画面では、操作パネルを盤面の下に置く */
+/*
+ * 左右のパネル幅を確保すると盤面が収まらない画面では、操作パネルを盤面の下に置く。
+ * 切り替え幅＝パネル260px×2＋列の間16px×2＋左右の余白16px×2＋ステージ1の盤面798px＋スクロールバーの確保30px−1
+ * （メディアクエリでは変数を使えない。盤面の幅が違うステージを追加するときは見直す）
+ */
 @media (max-width: 1419px) {
   .st-screen .bc-body { grid-template-columns: minmax(0, 1fr); }
   .st-screen .bc-stage,

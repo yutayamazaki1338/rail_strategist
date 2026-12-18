@@ -3,7 +3,7 @@
  * - BGM：画面に対応する曲、またはストーリーの台本が指定した曲（URLとループ指定）を1つだけ流す（setBgm）。
  *   同じ曲の指定は再生位置を変えない（ループ指定だけ反映する）ので途切れない。
  *   流れる曲は常に最大1つ：切り替え・停止のたびに他の曲を止め、以前の指定の再生完了・再試行は無効にする。
- *   開発サーバーでこのモジュールが更新されるときも、更新前の曲を止める（disposeBgm）。
+ *   開発サーバーでこのモジュールが更新されるときも、更新前の曲を止める。
  *   自動再生が制限されたら、次のユーザー操作でその時点の曲を始める。再生に失敗しても画面操作は止めない。
  * - 汽笛：提供音源（steam-whistle.mp3）。残りの効果音は Web Audio で生成する。
  * - 音量：BGMと効果音を0〜100%で別々に持つ（getAudioVolumes / setAudioVolume）。変更は作成済み・次回作成の音声へ即時に反映し、
@@ -108,7 +108,7 @@ export function setAudioVolume(kind: VolumeKind, value: number) {
 /** 曲のURL → 再生用の要素。 */
 const bgmElements: Record<string, HTMLAudioElement> = {};
 let wanted: BgmSource | null = null;
-/** 指定の世代。曲の切り替え・停止で進め、以前の指定の再生完了・再試行を無効にする。 */
+/** 指定の世代。曲の切り替え・停止で進め、以前の指定の再生が遅れて拒否されても再試行を登録しない。 */
 let generation = 0;
 /** 登録中の再試行を外す関数（登録していなければ null）。 */
 let disarmUnlock: (() => void) | null = null;
@@ -158,15 +158,12 @@ function startWanted() {
 
 function armUnlock() {
   if (disarmUnlock || typeof window === "undefined") return;
-  const requested = generation;
   const disarm = () => {
     window.removeEventListener("pointerdown", fire, true);
     window.removeEventListener("keydown", fire, true);
     disarmUnlock = null;
   };
   const fire = () => {
-    // 外した後に届いた操作では何もしない
-    if (requested !== generation) return;
     disarm();
     startWanted();
   };
@@ -193,18 +190,10 @@ export function setBgm(track: BgmTrack | BgmSource | null) {
   startWanted();
 }
 
-/** すべてのBGMと再試行を破棄する。 */
-export function disposeBgm() {
-  generation++;
-  wanted = null;
-  disarmUnlock?.();
-  Object.keys(bgmElements).forEach(stopBgm);
-}
-
 // 開発サーバーの更新で、更新前のモジュールの曲が流れ続けないようにする。
 // dispose は更新を受け付けたモジュールでしか呼ばれないので、いったん受け付けてから読み込み元へ更新を引き継ぐ
 if (import.meta.hot) {
-  import.meta.hot.dispose(disposeBgm);
+  import.meta.hot.dispose(() => setBgm(null));
   import.meta.hot.accept(() => import.meta.hot?.invalidate());
 }
 
