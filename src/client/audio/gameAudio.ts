@@ -201,8 +201,12 @@ export function disposeBgm() {
   Object.keys(bgmElements).forEach(stopBgm);
 }
 
-// 開発サーバーの更新で、更新前のモジュールの曲が流れ続けないようにする
-import.meta.hot?.dispose(disposeBgm);
+// 開発サーバーの更新で、更新前のモジュールの曲が流れ続けないようにする。
+// dispose は更新を受け付けたモジュールでしか呼ばれないので、いったん受け付けてから読み込み元へ更新を引き継ぐ
+if (import.meta.hot) {
+  import.meta.hot.dispose(disposeBgm);
+  import.meta.hot.accept(() => import.meta.hot?.invalidate());
+}
 
 // ---- 効果音 ----
 
