@@ -21,6 +21,8 @@ import type { CompanyId, ParticipantKind } from "../../shared/types/game";
 import { MATCH_WAIT_LIMIT_SEC } from "../mocks/mockMatchmaking";
 import type { CoopRoomHandlers, CoopRoomSession, MatchmakingSession } from "../network/roomClient";
 import { joinCoopRoom, joinMatchmakingRoom, SeatReservationExpiredError } from "../network/roomClient";
+import { SatireNotes } from "./MenuSatire";
+import type { SatireState } from "./menuSatireContent";
 import "./Screens.css";
 
 /** 残り時間の表示を更新する間隔（ms）。1秒の切り替わりを取りこぼさないよう細かめにする。 */
@@ -292,8 +294,26 @@ export function MatchingScreen({
     );
   };
 
+  // 風刺は確定している表示の状態から選ぶ（状態の説明は下の各パネルが行う）
+  const satire: SatireState =
+    view.status === "connecting"
+      ? "matchingConnecting"
+      : view.status === "searching"
+        ? remainingSec === 0
+          ? "matchingWaiting"
+          : "matchingSearching"
+        : view.status === "matched"
+          ? view.joining
+            ? "matchingJoining"
+            : "matchingMatched"
+          : view.status === "roomsFull"
+            ? "matchingFull"
+            : view.status === "expired"
+              ? "matchingExpired"
+              : "matchingError";
+
   return (
-    <div className="sc-screen">
+    <div className="sc-screen sc-satire-screen">
       <div className="sc-frame sc-frame--narrow">
         <header className="sc-board sc-board--small">
           <span className="sc-board__kind">協力プレイ</span>
@@ -341,6 +361,8 @@ export function MatchingScreen({
             </button>
           </section>
         )}
+
+        <SatireNotes state={satire} />
       </div>
     </div>
   );
