@@ -376,7 +376,7 @@ describe("ストーリーのBGM", () => {
     expect(bgm.currentTime).toBe(0);
     audio.setBgm("title");
     expect(playing()).toHaveLength(1);
-    expect(playing()[0]!.src).toContain("audio/evening-commute.mp3");
+    expect(playing()[0]!.src).toContain("audio/table-a-minor.mp3");
     expect(playing()[0]!.loop).toBe(true);
     audio.setBgm(first);
     expect(playing().map((a) => a.src)).toEqual([first.url]);
@@ -428,7 +428,7 @@ describe("BGMは最大1曲（切り替え後に届く以前の要求）", () => 
       expect(playingUrls()).toEqual([stage.url]);
       audio.setBgm("title");
       expect(playingUrls()).toHaveLength(1);
-      expect(playingUrls()[0]).toContain("evening-commute");
+      expect(playingUrls()[0]).toContain("table-a-minor");
     }
     // 同じ曲の要素は使い回し、増えない
     expect(FakeAudio.instances).toHaveLength(2);

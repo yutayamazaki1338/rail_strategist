@@ -27,7 +27,7 @@ export interface BgmSource {
 }
 
 const BGM_FILE: Record<BgmTrack, string> = {
-  title: "audio/evening-commute.mp3",
+  title: "audio/table-a-minor.mp3",
   coop: "audio/departure-schedule.mp3",
 };
 const WHISTLE_FILE = "audio/steam-whistle.mp3";

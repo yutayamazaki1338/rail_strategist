@@ -1,250 +1,214 @@
 /*
- * タイトル・マッチング画面（運行画面と同じモダン・カントリー調）。
- * 色の変数は BoardCanvas.css の :root を共有する。
+ * タイトル・モード選択・入室・マッチング・注意の各画面（docs/22）。
+ * 19世紀の英国の鉄道案内板を意識した、チャコール・深緑・真鍮・木材の茶・生成りの意匠。
+ * 色と書体はメニュー画面の中だけで定義し、盤面（BoardCanvas.css の :root）には影響させない。
  */
 
 .sc-screen {
+  --sc-charcoal: #171a19;
+  --sc-green: rgba(27, 43, 35, 0.9);
+  --sc-wood: rgba(47, 35, 26, 0.92);
+  --sc-wood-hover: #5a4128;
+  --sc-brass: #b99b5c;
+  --sc-brass-bright: #e6cc8b;
+  --sc-cream: #f0e8d2;
+  --sc-muted: #c9bea2;
+  --sc-serif: "Bodoni MT", "Palatino Linotype", "Book Antiqua", Georgia, serif;
+  --sc-mincho: "Yu Mincho", "YuMincho", "Hiragino Mincho ProN", "BIZ UDMincho", "MS PMincho", serif;
+  --sc-gothic: "BIZ UDPGothic", "Hiragino Kaku Gothic ProN", "Yu Gothic UI", Meiryo, sans-serif;
+
   min-height: 100vh;
   display: grid;
   place-items: center;
-  padding: 32px 16px;
+  padding: 24px 16px;
   box-sizing: border-box;
-  background-color: var(--bc-bg);
-  background-image:
-    radial-gradient(circle at 20% 10%, rgba(255, 255, 255, 0.5), transparent 55%),
-    linear-gradient(var(--bc-line-soft) 1px, transparent 1px),
-    linear-gradient(90deg, var(--bc-line-soft) 1px, transparent 1px);
-  background-size: auto, 30px 30px, 30px 30px;
+  background: var(--sc-charcoal);
+  color: var(--sc-cream);
+  font-family: var(--sc-gothic);
 }
 
 .sc-frame {
-  width: min(680px, 100%);
+  width: min(720px, 100%);
   display: flex;
   flex-direction: column;
-  gap: 22px;
+  gap: 18px;
 }
-.sc-frame--narrow { width: min(520px, 100%); }
+.sc-frame--narrow { width: min(540px, 100%); }
 
-/* ---------- 行先表示板 ---------- */
+/* ---------- 見出しの掲示板 ---------- */
+.sc-board,
+.sc-search,
+.sc-match {
+  border: 1px solid var(--sc-brass);
+  /* 内側にもう一本引いた二重の罫線 */
+  outline: 1px solid rgba(185, 155, 92, 0.45);
+  outline-offset: -6px;
+}
 .sc-board {
-  position: relative;
-  padding: 22px 26px 18px;
-  border-radius: 14px;
-  background: #3b3429;
-  color: #f6efdf;
-  border: 4px solid #8c6f4e;
-  box-shadow: 0 6px 0 #6b543a, 0 16px 30px rgba(60, 45, 25, 0.28);
+  padding: 20px 24px 18px;
+  background: var(--sc-green);
   text-align: center;
 }
-.sc-board::before,
-.sc-board::after {
-  /* 吊り金具 */
-  content: "";
-  position: absolute;
-  top: -18px;
-  width: 6px;
-  height: 16px;
-  background: #6b543a;
-  border-radius: 3px;
-}
-.sc-board::before { left: 22%; }
-.sc-board::after { right: 22%; }
-
 .sc-board__kind {
   display: inline-block;
-  font-size: 12px;
-  letter-spacing: 0.2em;
-  color: #cdbf9f;
+  font-family: var(--sc-mincho);
+  font-size: 14px;
+  letter-spacing: 0.24em;
+  color: var(--sc-muted);
 }
 .sc-board__title {
-  margin: 6px 0 10px;
-  font-size: clamp(30px, 7vw, 50px);
-  letter-spacing: 0.14em;
-  font-weight: 900;
-  color: #ffd98a;
-  text-shadow: 0 0 12px rgba(255, 196, 90, 0.35);
-  font-family: "Courier New", "BIZ UDGothic", monospace;
+  margin: 4px 0 10px;
+  font-family: var(--sc-serif);
+  font-size: clamp(30px, 6vw, 54px);
+  font-weight: 700;
+  line-height: 1.15;
+  letter-spacing: 0.1em;
+  color: var(--sc-brass-bright);
 }
-.sc-board__title--small { font-size: clamp(22px, 5vw, 30px); margin-bottom: 0; }
+.sc-board__title--small {
+  margin-bottom: 0;
+  font-family: var(--sc-mincho);
+  font-size: clamp(22px, 4vw, 28px);
+}
 .sc-board__row {
   display: flex;
+  flex-wrap: wrap;
   justify-content: center;
   align-items: center;
   gap: 12px;
+  padding-top: 10px;
+  border-top: 1px solid rgba(185, 155, 92, 0.45);
   font-size: 13px;
 }
-.sc-board__line { color: #e7dcc4; }
+.sc-board__line { color: var(--sc-muted); }
 .sc-board__tag {
   display: inline-block;
-  padding: 2px 10px;
-  border-radius: 4px;
+  padding: 2px 12px;
+  border: 1px solid rgba(240, 232, 210, 0.6);
   font-weight: 800;
   color: #fff;
 }
-.sc-board__tag--a { background: var(--bc-company-a); }
-.sc-board__tag--b { background: var(--bc-company-b); }
+.sc-board__tag--a { background: var(--bc-company-a, #b4533d); }
+.sc-board__tag--b { background: var(--bc-company-b, #2f6670); }
 
-/* ---------- 駅名標風のメニュー ---------- */
+/* ---------- メニュー項目 ---------- */
 .sc-menu {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
 }
 .sc-plate {
-  position: relative;
   display: grid;
-  grid-template-columns: 44px auto 1fr auto;
+  grid-template-columns: minmax(180px, auto) 1fr auto;
   align-items: center;
-  gap: 14px;
-  padding: 14px 18px 20px;
-  border: 2px solid #6b5a44;
-  border-radius: 10px;
-  background: #fffaf0;
-  color: var(--bc-ink);
+  gap: 16px;
+  padding: 13px 22px;
+  border: 1px solid var(--sc-brass);
+  border-radius: 2px;
+  background: var(--sc-wood);
+  color: var(--sc-cream);
   font: inherit;
   text-align: left;
   cursor: pointer;
-  overflow: hidden;
-  box-shadow: 0 4px 0 #cdbf9f;
-  transition: transform 0.1s, box-shadow 0.1s, background 0.15s;
+  transition: background 0.15s, border-color 0.15s;
 }
-.sc-plate:hover:not(:disabled) { background: #fff3dc; transform: translateY(-2px); box-shadow: 0 6px 0 #cdbf9f; }
-.sc-plate:active:not(:disabled) { transform: translateY(3px); box-shadow: 0 1px 0 #cdbf9f; }
-.sc-plate:focus-visible { outline: 3px solid var(--bc-accent); outline-offset: 2px; }
-.sc-plate__no {
-  display: grid;
-  place-items: center;
-  width: 40px;
-  height: 40px;
-  border-radius: 50%;
-  background: #3b3429;
-  color: #ffd98a;
-  font-weight: 800;
-  font-family: "Courier New", monospace;
+.sc-plate:hover:not(:disabled) { background: var(--sc-wood-hover); border-color: var(--sc-brass-bright); }
+.sc-plate:active:not(:disabled) { transform: translateY(2px); }
+.sc-plate:focus-visible,
+.sc-primary:focus-visible,
+.sc-secondary:focus-visible {
+  outline: 3px solid var(--sc-brass-bright);
+  outline-offset: 3px;
 }
-.sc-plate__body { display: flex; flex-direction: column; line-height: 1.15; }
-.sc-plate__name { font-size: 22px; font-weight: 900; letter-spacing: 0.06em; }
-.sc-plate__reading { font-size: 11px; letter-spacing: 0.2em; color: var(--bc-muted); }
-.sc-plate__desc { font-size: 13px; color: var(--bc-muted); }
-.sc-plate__go {
-  font-size: 18px;
-  color: var(--bc-accent);
-}
+.sc-plate__body { display: flex; flex-direction: column; line-height: 1.3; }
+.sc-plate__name { font-family: var(--sc-mincho); font-size: 22px; font-weight: 700; letter-spacing: 0.08em; }
+.sc-plate__reading { font-family: var(--sc-serif); font-size: 12px; letter-spacing: 0.22em; color: var(--sc-brass-bright); }
+.sc-plate__desc { font-size: 14px; color: var(--sc-muted); }
+.sc-plate__go { font-size: 14px; color: var(--sc-brass-bright); }
 .sc-plate__badge {
+  padding: 2px 10px;
+  border: 1px solid currentColor;
   font-size: 12px;
   font-weight: 800;
-  padding: 3px 10px;
-  border-radius: 999px;
-  background: #e6dcc6;
-  color: var(--bc-muted);
-}
-.sc-plate__band {
-  /* 駅名標下部の路線色の帯 */
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  height: 7px;
-  background: linear-gradient(90deg, var(--bc-green) 0 50%, var(--bc-blue) 50% 100%);
 }
 .sc-plate.is-disabled {
   cursor: not-allowed;
-  background: #efe8da;
-  box-shadow: 0 4px 0 #ddd2bd;
-  border-color: #b9ad99;
+  border-style: dashed;
+  border-color: #7c755f;
+  background: rgba(35, 36, 34, 0.9);
 }
-.sc-plate.is-disabled .sc-plate__name,
-.sc-plate.is-disabled .sc-plate__desc { color: #9c917f; }
-.sc-plate.is-disabled .sc-plate__no { background: #9c917f; color: #efe8da; }
-.sc-plate.is-disabled .sc-plate__band { background: repeating-linear-gradient(45deg, #c9bea9 0 8px, #ddd2bd 8px 16px); }
+.sc-plate.is-disabled * { color: #a29c8b; }
+/* 旧来の連番・路線色の帯・飾り列車は表示しない */
+.sc-plate__no,
+.sc-plate__band,
+.sc-rail { display: none; }
 
-/* ---------- 線路の飾り ---------- */
-.sc-rail { width: 100%; height: 60px; overflow: visible; }
-.sc-rail__bed { stroke: var(--bc-sleeper); stroke-width: 12; stroke-dasharray: 3 6; opacity: 0.6; }
-.sc-rail__line { stroke: #6b5a44; stroke-width: 4; }
-.sc-rail__car,
-.sc-rail__loco { fill: var(--bc-company-a); stroke: rgba(0, 0, 0, 0.3); }
-.sc-rail__window { fill: #fdf3d9; }
-.sc-rail__wheel { fill: #3b342c; stroke: #fffaf0; stroke-width: 1.5; }
-.sc-rail__train { animation: sc-run 9s linear infinite; }
-@keyframes sc-run {
-  from { transform: translateX(-130px); }
-  to { transform: translateX(660px); }
-}
-
-/* ---------- マッチング ---------- */
+/* ---------- 注意・入室・マッチング ---------- */
 .sc-search,
 .sc-match {
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 16px;
-  padding: 28px 24px;
-  border-radius: 14px;
-  background: #fffaf0;
-  border: 2px solid #6b5a44;
-  box-shadow: 0 5px 0 #cdbf9f;
+  padding: 28px 28px;
+  background: rgba(24, 29, 27, 0.92);
   text-align: center;
 }
-.sc-search__label { margin: 0; font-size: 20px; font-weight: 800; }
-.sc-search__note { margin: 0; font-size: 12px; color: var(--bc-muted); }
+.sc-search__label { margin: 0; font-family: var(--sc-mincho); font-size: 21px; font-weight: 700; }
+.sc-search__note {
+  margin: 0;
+  max-width: 100%;
+  font-size: 14px;
+  line-height: 1.7;
+  color: var(--sc-muted);
+  overflow-wrap: anywhere;
+}
 
-.sc-dots { display: inline-flex; gap: 4px; margin-left: 6px; }
+.sc-dots { display: inline-flex; gap: 4px; margin-left: 8px; }
 .sc-dots i {
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: var(--bc-accent);
+  background: var(--sc-brass-bright);
   animation: sc-dot 1.2s ease-in-out infinite;
 }
 .sc-dots i:nth-child(2) { animation-delay: 0.2s; }
 .sc-dots i:nth-child(3) { animation-delay: 0.4s; }
 @keyframes sc-dot {
-  0%, 100% { opacity: 0.25; transform: translateY(0); }
-  50% { opacity: 1; transform: translateY(-4px); }
+  0%, 100% { opacity: 0.25; }
+  50% { opacity: 1; }
 }
 
-/* 反転フラップ式の数字 */
+/* 残り秒数 */
 .sc-flap { display: flex; align-items: flex-end; gap: 6px; }
 .sc-flap__digit {
-  position: relative;
   display: grid;
   place-items: center;
-  width: 58px;
-  height: 78px;
-  border-radius: 8px;
-  background: #3b3429;
-  color: #ffd98a;
-  font-size: 52px;
-  font-weight: 900;
-  font-family: "Courier New", monospace;
-  box-shadow: inset 0 -4px 0 rgba(0, 0, 0, 0.3);
+  width: 54px;
+  height: 72px;
+  border: 1px solid var(--sc-brass);
+  background: #0f1110;
+  color: var(--sc-brass-bright);
+  font-family: var(--sc-serif);
+  font-size: 46px;
+  font-weight: 700;
+  font-variant-numeric: lining-nums tabular-nums;
 }
-.sc-flap__digit::after {
-  content: "";
-  position: absolute;
-  left: 0;
-  right: 0;
-  top: 50%;
-  height: 2px;
-  background: rgba(0, 0, 0, 0.45);
-}
-.sc-flap__unit { font-size: 18px; font-weight: 800; color: var(--bc-muted); margin-bottom: 6px; }
+.sc-flap__unit { margin-bottom: 6px; font-size: 18px; font-weight: 800; color: var(--sc-muted); }
 
 .sc-match__stamp {
-  padding: 8px 26px;
-  border: 4px double var(--bc-company-a);
-  border-radius: 10px;
-  color: var(--bc-company-a);
-  font-size: 30px;
-  font-weight: 900;
-  letter-spacing: 0.2em;
-  transform: rotate(-4deg);
+  padding: 6px 28px;
+  border: 3px double var(--sc-brass-bright);
+  color: var(--sc-brass-bright);
+  font-family: var(--sc-mincho);
+  font-size: 28px;
+  font-weight: 700;
+  letter-spacing: 0.24em;
   animation: sc-stamp 0.4s ease-out;
 }
 @keyframes sc-stamp {
-  from { transform: rotate(-4deg) scale(1.8); opacity: 0; }
-  to { transform: rotate(-4deg) scale(1); opacity: 1; }
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
 .sc-match__role { margin: 0; font-size: 20px; font-weight: 800; }
 .sc-match__list {
@@ -253,46 +217,51 @@
   padding: 0;
   width: 100%;
   max-width: 320px;
-  font-size: 14px;
+  font-size: 15px;
 }
 .sc-match__list li {
   display: flex;
   justify-content: space-between;
   padding: 8px 4px;
-  border-bottom: 1px dashed var(--bc-board-edge);
+  border-bottom: 1px solid rgba(185, 155, 92, 0.45);
 }
 
+/* ---------- 主要な操作と、戻る操作 ---------- */
 .sc-primary,
 .sc-secondary {
   appearance: none;
+  min-height: 42px;
+  border: 1px solid var(--sc-brass);
+  border-radius: 2px;
   font: inherit;
   font-weight: 800;
-  border-radius: 12px;
   cursor: pointer;
 }
 .sc-primary {
-  border: none;
-  padding: 14px 40px;
+  padding: 12px 44px;
   font-size: 18px;
-  color: #fff;
-  background: var(--bc-accent);
-  box-shadow: 0 5px 0 #9c4a1d;
+  color: #231a0d;
+  background: var(--sc-brass-bright);
 }
-.sc-primary:active { transform: translateY(4px); box-shadow: 0 1px 0 #9c4a1d; }
+.sc-primary:hover:not(:disabled) { background: #f5dfa6; }
 .sc-secondary {
-  padding: 10px 22px;
+  padding: 9px 24px;
   font-size: 14px;
-  color: var(--bc-ink);
-  background: #fffaf0;
-  border: 2px solid #6b5a44;
+  color: var(--sc-cream);
+  background: rgba(23, 26, 25, 0.88);
 }
-.sc-secondary:hover { background: #f3ead6; }
+.sc-secondary:hover:not(:disabled) { background: var(--sc-wood-hover); }
+.sc-primary:active:not(:disabled),
+.sc-secondary:active:not(:disabled) { transform: translateY(2px); }
+.sc-primary:disabled,
+.sc-secondary:disabled { cursor: not-allowed; opacity: 0.55; }
 
 @media (max-width: 560px) {
-  .sc-plate { grid-template-columns: 40px 1fr auto; }
-  .sc-plate__desc { grid-column: 2 / 4; grid-row: 2; }
+  .sc-plate { grid-template-columns: 1fr auto; row-gap: 4px; padding: 12px 16px; }
+  .sc-plate__desc { grid-column: 1 / 3; grid-row: 2; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .sc-rail__train, .sc-dots i, .sc-match__stamp { animation: none; }
+  .sc-dots i, .sc-match__stamp { animation: none; }
+  .sc-plate { transition: none; }
 }

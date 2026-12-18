@@ -4,11 +4,13 @@
  * - 開くとダイアログ内にフォーカスを移し、Tab はダイアログの中で循環する。Escape または「閉じる」で閉じ、
  *   閉じたときは起点の「設定」ボタン（returnFocusTo）へフォーカスを戻す。
  * - onReturnToTitle を渡すと「タイトルに戻る」を表示する（ストーリー中のみ。docs/20 7章）。
+ * - menuSatire を真にすると、余白に風刺の書き置きを添える（タイトルから開いた場合のみ。docs/22 9章）。
  * 親は閉じるときに、このコンポーネントを描画しない（アンマウントする）。画面本体は描画し続けるので再マウントされない。
  */
 
 import { useEffect, useId, useRef } from "react";
 import type { AudioVolumes, VolumeKind } from "../audio/gameAudio";
+import { SatireNotes } from "./MenuSatire";
 import "./AudioSettingsDialog.css";
 
 const ROWS: { kind: VolumeKind; label: string }[] = [
@@ -26,6 +28,7 @@ export function AudioSettingsDialog({
   onClose,
   returnFocusTo,
   onReturnToTitle,
+  menuSatire = false,
 }: {
   volumes: AudioVolumes;
   onChange: (kind: VolumeKind, value: number) => void;
@@ -34,6 +37,7 @@ export function AudioSettingsDialog({
   returnFocusTo?: HTMLElement | null;
   /** ステージを終了してタイトルへ戻る。省略するとボタンを出さない。 */
   onReturnToTitle?: () => void;
+  menuSatire?: boolean;
 }) {
   const titleId = useId();
   const noteId = useId();
@@ -130,6 +134,7 @@ export function AudioSettingsDialog({
             閉じる
           </button>
         </div>
+        {menuSatire && <SatireNotes state="titleSettings" />}
       </div>
     </div>
   );

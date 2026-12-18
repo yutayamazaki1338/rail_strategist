@@ -6,7 +6,9 @@
 rail_strategist/
 ├── docs/                          # 要件・設計ドキュメント
 ├── public/
-│   └── favicon.svg                # タブのアイコン（ビルド時に dist/ の直下へコピーされる）
+│   ├── favicon.svg                # タブのアイコン（ビルド時に dist/ の直下へコピーされる）
+│   ├── audio/table-a-minor.mp3    # タイトル系画面のBGM（旧曲 evening-commute.mp3 も残す。docs/18）
+│   └── video/menu/                # メニューの背景動画（MP4 4本。ビルド時に dist/video/menu/ へコピーされる。docs/22）
 ├── config/                        # （予定）
 │   └── presets/
 │       ├── easy.json              # （予定）難易度別パラメータ（初期配置・出現周期・減点値）
@@ -46,9 +48,22 @@ rail_strategist/
 │   │   │   └── fullBoardPreviewState.ts  # 全盤面に描画確認用の仮の列車・乗客・格納を載せたゲーム状態（正式な初期配置ではない）
 │   │   ├── components/
 │   │   │   ├── TitleMenu.tsx      # タイトルメニュー（開発時のみ盤面デザインのプレビューへの項目を表示）
+│   │   │   ├── SoloModeMenu.tsx   # ソロのモード選択と、ストーリーのステージ選択
+│   │   │   ├── MenuPlate.tsx      # タイトルとソロのメニューで共通の選択ボタン
+│   │   │   ├── menuVideoPlaylist.ts # 背景動画のURLと再生順、背景を使う画面の判定
+│   │   │   ├── menuVideoPlayback.ts # 背景動画の再生・フェード・失敗時の切り替え・停止（React 非依存）
+│   │   │   ├── menuVideoPlayback.test.ts # 再生リストと再生制御の検証
+│   │   │   ├── MenuBackground.tsx # 背景動画の表示。動きの軽減設定とタブの表示状態を反映する
+│   │   │   ├── MenuBackground.css # 背景の枠、動画の重ね順・暗幕・フェード
+│   │   │   ├── menuSatireContent.ts # メニューの風刺文の型・文面・配置領域・画面の状態ごとの定義（docs/22 9章）
+│   │   │   ├── MenuSatire.tsx     # 風刺文の表示（タイトルの4領域と、他の画面の状態別の書き込み。操作は持たない）
+│   │   │   ├── MenuSatire.css     # 掲示面の構成、書き込み4種の書式、画面幅による再配置。Screens.css は局所的に上書き
+│   │   │   ├── menuScreens.test.tsx # メニュー画面・背景・風刺の描画の回帰検証
+│   │   │   ├── AudioSettingsDialog.tsx # 音量設定ダイアログ
+│   │   │   ├── AudioSettingsDialog.css # 音量設定ダイアログと「設定」ボタンのスタイル
 │   │   │   ├── MatchingScreen.tsx # 協力プレイのマッチング画面
 │   │   │   ├── SoloJoinScreen.tsx # ソロ入室中と失敗時の画面
-│   │   │   ├── Screens.css        # タイトル・マッチング画面のスタイル
+│   │   │   ├── Screens.css        # タイトル・モード選択・入室・マッチング・注意の各画面の共通スタイル
 │   │   │   ├── BoardCanvas.tsx    # 運行画面の組み立て。共通の描画部分と、2つの入口（ソロ・Bot相手の BoardCanvas、人同士のサーバー同期の CoopBoardCanvas）
 │   │   │   ├── BoardCanvas.css    # 運行画面全体のスタイル（各レイヤー・パネル共通）
 │   │   │   ├── useBoardTurn.ts    # ターン進行（Ready・操作指示・ターン解決・演出タイマー）
