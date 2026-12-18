@@ -10,6 +10,7 @@ import { useMemo } from "react";
 import { getTrainOnBlock } from "../../shared/engine/resolveSampleTurn";
 import { isBlock, isFacility } from "../../shared/types/board";
 import { createFullBoardPreviewState } from "../mocks/fullBoardPreviewState";
+import { BoardLegend } from "./BoardCanvas";
 import { computeBoardLayout } from "./boardLayout";
 import { BlockShape, FacilityShape } from "./BoardNodes";
 import { BoardRails } from "./BoardRails";
@@ -90,17 +91,9 @@ export function BoardDesignPreview({ onExit }: { onExit: () => void }) {
             </svg>
           </div>
 
-          <div className="bc-legend">
-            <span className="bc-legend__item bc-legend__item--green">緑線 ◀ 西行き</span>
-            <span className="bc-legend__item bc-legend__item--blue">青線 ▶ 東行き</span>
-            <span className="bc-legend__item">┃□┃ 閉塞区間（境界標の間が1マス）</span>
-            <span className="bc-legend__item bc-legend__item--occupied">■ 列車がいる区間</span>
-            <span className="bc-legend__item">↺ 引き返し線（待避線どうし）</span>
-            <span className="bc-legend__item bc-legend__item--depot">┄ 車両基地への線</span>
-            <span className="bc-legend__item">┈ 積み込み基地への線（茶）・━ 終点車庫への線（焦げ茶）</span>
-            <span className="bc-legend__item">金の枕木・境界標 直通境界（A社↔B社）</span>
+          <BoardLegend borderNote="（A社↔B社）">
             <span className="bc-legend__item">配置は描画確認用の仮データです</span>
-          </div>
+          </BoardLegend>
         </main>
       </div>
     </div>
