@@ -322,3 +322,61 @@ describe("起動時の再生制御（音量注意画面から「了解」まで�
     expect(FakeAudio.instances[0]!.paused).toBe(false);
   });
 });
+
+describe("ストーリーのBGM", () => {
+  const first = { url: "/assets/first.mp3", loop: true };
+  const second = { url: "/assets/second.mp3", loop: true };
+  const playing = () => FakeAudio.instances.filter((a) => !a.paused);
+
+  it("指定した曲のURLとループ設定で再生し、保存した音量を反映する", async () => {
+    const audio = await load(makeStorage({ [KEY]: JSON.stringify({ bgm: 40, sfx: 100 }) }));
+    audio.setBgm({ url: "/assets/once.mp3", loop: false });
+    const bgm = FakeAudio.instances[0]!;
+    expect(bgm.src).toBe("/assets/once.mp3");
+    expect(bgm.loop).toBe(false);
+    expect(bgm.paused).toBe(false);
+    expect(bgm.volume).toBeCloseTo(0.4);
+    audio.setAudioVolume("bgm", 70);
+    expect(bgm.volume).toBeCloseTo(0.7);
+  });
+
+  it("同じ曲の指定は再生位置を保ち、ループ設定だけを反映する", async () => {
+    const audio = await load();
+    const playSpy = vi.spyOn(FakeAudio.prototype, "play");
+    audio.setBgm(first);
+    const bgm = FakeAudio.instances[0]!;
+    bgm.currentTime = 12;
+    audio.setBgm({ ...first, loop: false });
+    expect(bgm.currentTime).toBe(12);
+    expect(bgm.loop).toBe(false);
+    expect(FakeAudio.instances).toHaveLength(1);
+    expect(playSpy).toHaveBeenCalledTimes(1);
+    vi.restoreAllMocks();
+  });
+
+  it("曲を切り替えると前の曲を止め、同時に2曲は流れない", async () => {
+    const audio = await load();
+    audio.setBgm("title");
+    audio.setBgm(first);
+    audio.setBgm(second);
+    await Promise.resolve();
+    expect(playing().map((a) => a.src)).toEqual([second.url]);
+  });
+
+  it("停止後はタイトル曲へ切り替えられ、同じ曲を指定し直すと先頭から流れる", async () => {
+    const audio = await load();
+    audio.setBgm(first);
+    const bgm = FakeAudio.instances[0]!;
+    bgm.currentTime = 30;
+    audio.setBgm(null);
+    expect(playing()).toHaveLength(0);
+    expect(bgm.currentTime).toBe(0);
+    audio.setBgm("title");
+    expect(playing()).toHaveLength(1);
+    expect(playing()[0]!.src).toContain("audio/evening-commute.mp3");
+    expect(playing()[0]!.loop).toBe(true);
+    audio.setBgm(first);
+    expect(playing().map((a) => a.src)).toEqual([first.url]);
+    expect(bgm.currentTime).toBe(0);
+  });
+});
