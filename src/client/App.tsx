@@ -1,6 +1,6 @@
 import { Suspense, lazy, useEffect, useRef, useState, type ReactNode } from "react";
 import type { CompanyId, GameState } from "../shared/types/game";
-import type { BgmTrack, VolumeKind } from "./audio/gameAudio";
+import type { BgmSource, BgmTrack, VolumeKind } from "./audio/gameAudio";
 import { EXCLUSIVE_SOUND_ATTR, getAudioVolumes, playClick, setAudioVolume, setBgm } from "./audio/gameAudio";
 import { AudioSettingsDialog } from "./components/AudioSettingsDialog";
 import { BoardCanvas, CoopBoardCanvas } from "./components/BoardCanvas";
@@ -30,8 +30,8 @@ type Screen =
   /** ソロプレイのモード選択（通常プレイ／ストーリーモード）。 */
   | { name: "soloMenu" }
   | { name: "storyStages" }
-  /** ストーリーのステージ。進行は StoryScreen が持ち、離れると破棄する。 */
-  | { name: "story"; stageId: string }
+  /** ストーリーのステージ。進行は StoryScreen が持ち、離れると破棄する。run は入場ごとの番号。 */
+  | { name: "story"; stageId: string; run: number }
   | { name: "boardPreview" }
   | { name: "joining" }
   | { name: "matching" }
@@ -62,6 +62,9 @@ export function App() {
   const [matched, setMatched] = useState(false);
   const toTitle = () => setScreen({ name: "title" });
   const toSoloMenu = () => setScreen({ name: "soloMenu" });
+  /** ステージへの入場回数。以前のステージからのBGMの指示を区別する。 */
+  const storyRun = useRef(0);
+  const [storyBgm, setStoryBgm] = useState<StoryBgm | null>(null);
 
   // 音量設定：保存値の復元は最初の再生より前（初回描画）に済ませる。画面遷移とは独立して開閉する
   const [volumes, setVolumes] = useState(getAudioVolumes);
@@ -77,10 +80,10 @@ export function App() {
   };
 
   // 画面に対応するBGMだけを流す（ソロ・プレビュー・入室期限切れは無音。docs/18 1章）。
-  // ストーリー中は台本に従って StoryScreen が切り替える（undefined）
-  const bgm = bgmFor(screen, matched);
+  // 再生する曲はここで一か所で決める。ストーリー中は台本の指示に従う
+  const bgm = bgmFor(screen, matched, storyBgm);
   useEffect(() => {
-    if (bgm !== undefined) setBgm(bgm);
+    setBgm(bgm);
   }, [bgm]);
 
   // 通常のボタンの操作で共通クリック音を鳴らす。専用音のボタン（汽笛）は対象外
@@ -154,14 +157,22 @@ export function App() {
           view={screen.name === "soloMenu" ? "mode" : "stages"}
           onNormal={() => setScreen({ name: "joining" })}
           onStory={() => setScreen({ name: "storyStages" })}
-          onSelectStage={(stageId) => setScreen({ name: "story", stageId })}
+          onSelectStage={(stageId) => setScreen({ name: "story", stageId, run: ++storyRun.current })}
           onBack={screen.name === "soloMenu" ? toTitle : toSoloMenu}
         />
       );
     case "story": {
-      const stage = STORY_STAGES.find((s) => s.id === screen.stageId);
+      const { run, stageId } = screen;
+      const stage = STORY_STAGES.find((s) => s.id === stageId);
       return stage ? (
-        <StoryScreen stage={stage} paused={settingsOpen} onOpenSettings={openSettings} onExit={toTitle} />
+        <StoryScreen
+          key={run}
+          stage={stage}
+          paused={settingsOpen}
+          onOpenSettings={openSettings}
+          onExit={toTitle}
+          onBgmChange={(source) => setStoryBgm({ run, source })}
+        />
       ) : null;
     }
     case "boardPreview":
@@ -244,18 +255,24 @@ export function App() {
   );
 }
 
+/** ステージから伝えられた、台本の現在のBGM指示。 */
+interface StoryBgm {
+  run: number;
+  source: BgmSource | null;
+}
+
 /**
  * 画面に対応するBGM。タイトル・ソロのモード選択とステージ選択・マッチング成立前は同じ曲、成立後は無音、
- * 協力プレイの運行画面は運行用の曲。ストーリー中は undefined（ここでは切り替えない）。
+ * 協力プレイの運行画面は運行用の曲。ストーリー中は現在のステージの指示に従い、指示が届くまでは無音。
  */
-function bgmFor(screen: Screen, matched: boolean): BgmTrack | null | undefined {
+function bgmFor(screen: Screen, matched: boolean, storyBgm: StoryBgm | null): BgmTrack | BgmSource | null {
   switch (screen.name) {
     case "title":
     case "soloMenu":
     case "storyStages":
       return "title";
     case "story":
-      return undefined;
+      return storyBgm?.run === screen.run ? storyBgm.source : null;
     case "matching":
       return matched ? null : "title";
     case "game":
