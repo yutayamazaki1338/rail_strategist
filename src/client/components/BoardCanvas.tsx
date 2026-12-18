@@ -11,7 +11,7 @@
  *
  * 列車本体のクリックで「進行先1 → 停止 → 進行先2 → 進行先1」と指示を切り替える（08 2章）。
  * 車両基地の「出庫」ボタンで「予約なし → 出庫先1 → 出庫先2 → 予約なし」と予約を切り替える（08 3章）。
- * 描画の重ね順（下から）：駅（ホーム・看板・待機スロット）→ 線路 → ブロック・拠点 → 進行先の矢印 → 列車
+ * 描画の重ね順（下から）：景観 → 駅（ホーム・駅舎・看板・待機スロット）→ 線路 → ブロック・拠点 → 進行先の矢印 → 列車
  * 移動の可否・候補は有向エッジのみで判定し、座標は描画にだけ使う。
  */
 
@@ -29,6 +29,8 @@ import { computeWarnings } from "./boardOrders";
 import { computeBoardLayout } from "./boardLayout";
 import { BlockShape, FacilityShape } from "./BoardNodes";
 import { BoardRails } from "./BoardRails";
+import { BoardScenery } from "./BoardScenery";
+import type { SceneryContext } from "./boardSceneryProfiles";
 import { RouteArrows } from "./BoardRouteArrows";
 import type { PrimaryAction, SyncStatus } from "./BoardSidePanel";
 import { BoardSidePanel } from "./BoardSidePanel";
@@ -87,6 +89,8 @@ interface BoardScreenProps {
   onCycleExit: (nodeId: NodeId, line: LineColor) => void;
   /** 操作残り時間（ms）。サーバー同期の協力プレイだけが渡す。 */
   remainingMs?: number | null;
+  /** 景観の解決に使う文脈（ストーリーの練習盤面だけ）。描画にだけ使う。 */
+  sceneryContext?: SceneryContext;
   /** 同期状況の表示（サーバー同期の協力プレイだけ）。 */
   sync?: SyncStatus;
   /** 直通境界の管轄を区別して表示する（サーバー同期の協力プレイだけ）。 */
@@ -114,6 +118,7 @@ function BoardScreen({
   onCycleTrain,
   onCycleExit,
   remainingMs,
+  sceneryContext,
   sync,
   hideForeignBorders,
   helpNote,
@@ -177,6 +182,7 @@ function BoardScreen({
                 ))}
               </defs>
 
+              <BoardScenery board={board} layout={layout} context={sceneryContext} />
               <BoardStations board={board} layout={layout} fx={fx} />
               <BoardRails board={board} layout={layout} />
               <g className="bc-layer-blocks">
@@ -276,11 +282,15 @@ function BoardScreen({
           <div className="bc-legend">
             <span className="bc-legend__item bc-legend__item--green">緑線 ◀ 西行き</span>
             <span className="bc-legend__item bc-legend__item--blue">青線 ▶ 東行き</span>
+            <span className="bc-legend__item">┃□┃ 閉塞区間（境界標の間が1マス）</span>
+            <span className="bc-legend__item bc-legend__item--occupied">■ 列車がいる区間</span>
             <span className="bc-legend__item">↺ 引き返し線（待避線どうし）</span>
             <span className="bc-legend__item bc-legend__item--depot">┄ 車両基地への線</span>
+            <span className="bc-legend__item">┈ 積み込み基地への線（茶）・━ 終点車庫への線（焦げ茶）</span>
+            <span className="bc-legend__item">金の枕木・境界標 直通境界</span>
             <span className="bc-legend__item bc-legend__item--arrow">➜ 次のターンの進行先</span>
             {hideForeignBorders && (
-              <span className="bc-legend__item bc-legend__item--hidden">▭ 相手管轄の境界（列車・占有は非公開）</span>
+              <span className="bc-legend__item bc-legend__item--hidden">▨ 相手管轄の境界（列車・占有は非公開）</span>
             )}
           </div>
         </main>
@@ -312,6 +322,8 @@ function BoardScreen({
 export interface StoryBoardControl extends TurnControlOptions {
   /** 今こなす操作の説明。 */
   objective?: string;
+  /** 練習盤面の景観を解決する文脈。ターン進行には渡さない。 */
+  sceneryContext?: SceneryContext;
 }
 
 export function BoardCanvas({
@@ -336,10 +348,11 @@ export function BoardCanvas({
   /** 音量設定を開く。押したボタンを渡す。 */
   onOpenSettings?: (trigger: HTMLElement) => void;
 }) {
+  const { sceneryContext, ...turnControl } = story ?? {};
   const { display, phase, busy, locked, fx, pendingMessages, log, commitError, cycleTrain, cycleExit, next, ready, reset } = useBoardTurn(
     mode,
     PLAYER,
-    { initialState, resolveTurn, ...story },
+    { initialState, resolveTurn, ...turnControl },
   );
   const view = useMemo(() => fromGameState(display, PLAYER), [display]);
 
@@ -371,6 +384,7 @@ export function BoardCanvas({
       onCycleExit={cycleExit}
       commitError={commitError}
       objective={story?.objective}
+      sceneryContext={sceneryContext}
       onReset={story ? undefined : reset}
       onExit={onExit}
       onOpenSettings={onOpenSettings}
