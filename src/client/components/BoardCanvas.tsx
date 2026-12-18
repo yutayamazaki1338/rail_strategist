@@ -3,7 +3,7 @@
  *
  * 入口は2つあり、どちらも共通の描画部分（BoardScreen）へ表示データと操作関数を渡す。
  * - BoardCanvas：ソロ・Bot相手のモード。useBoardTurn のターン進行（ソロはサーバーの GameRoom に解決を依頼、
- *   協力プレイのモックはローカルで解決）。A社を担当する（docs/12）
+ *   協力プレイのモックはローカルで解決）。A社を担当する（docs/12）。ストーリーモードもこの入口に story を渡して使う（docs/20）
  * - CoopBoardCanvas：人同士のサーバー同期の協力プレイ。useCoopBoardTurn が通信・下書き・演出を持ち、
  *   担当会社は呼び出し側から受け取る。クライアントではターン解決をしない（docs/15）
  * 共通の描画部分は公開情報だけの BoardViewState を描く。入口ごとにフックの呼び出し順が変わらないよう、
@@ -40,7 +40,7 @@ import { fromClientGameView, fromGameState, isHiddenBorder } from "./boardView";
 import type { ResolutionFx, TurnLog } from "./resolutionFx";
 import { AFTER_PENALTY } from "./resolutionFx";
 import type { BoardMode } from "./screenPhase";
-import type { ResolveTurn } from "./useBoardTurn";
+import type { ResolveTurn, TurnControlOptions } from "./useBoardTurn";
 import { useBoardTurn } from "./useBoardTurn";
 import type { CoopScreenPhase } from "./useCoopBoardTurn";
 import { useCoopBoardTurn } from "./useCoopBoardTurn";
@@ -92,7 +92,7 @@ interface BoardScreenProps {
   /** 直通境界の管轄を区別して表示する（サーバー同期の協力プレイだけ）。 */
   hideForeignBorders?: boolean;
   helpNote?: string;
-  tutorialInstruction?: string;
+  objective?: string;
   commitError?: string | null;
   onReset?: () => void;
   onExit?: () => void;
@@ -117,7 +117,7 @@ function BoardScreen({
   sync,
   hideForeignBorders,
   helpNote,
-  tutorialInstruction,
+  objective,
   commitError,
   onReset,
   onExit,
@@ -294,7 +294,7 @@ function BoardScreen({
           commitError={commitError}
           sync={sync}
           helpNote={helpNote}
-          tutorialInstruction={tutorialInstruction}
+          objective={objective}
           log={log}
           onReset={onReset}
           onExit={onExit}
@@ -308,11 +308,17 @@ function BoardScreen({
 // 入口1：ソロ・Bot相手（既存モード）
 // ---------------------------------------------------------------------------
 
+/** ストーリー進行から盤面を操作するための指定（docs/20 5章）。 */
+export interface StoryBoardControl extends TurnControlOptions {
+  /** 今こなす操作の説明。 */
+  objective?: string;
+}
+
 export function BoardCanvas({
   mode = "solo",
   initialState,
   resolveTurn,
-  tutorial,
+  story,
   onExit,
   onOpenSettings,
 }: {
@@ -324,15 +330,24 @@ export function BoardCanvas({
    * 渡されたときは、確定状態がサーバー側にあるため「最初からやり直す」は出さない。
    */
   resolveTurn?: ResolveTurn;
-  tutorial?: { title: string; instruction: string };
+  /** 渡すとストーリーの盤面になる。設定・やり直し・退出はストーリー側の画面で扱うため、盤面には出さない。 */
+  story?: StoryBoardControl;
   onExit?: () => void;
   /** 音量設定を開く。押したボタンを渡す。 */
   onOpenSettings?: (trigger: HTMLElement) => void;
 }) {
-  const { display, phase, busy, fx, pendingMessages, log, commitError, cycleTrain, cycleExit, next, ready, reset } = useBoardTurn(
+  const { display, phase, busy, locked, fx, pendingMessages, log, commitError, cycleTrain, cycleExit, next, ready, reset } = useBoardTurn(
     mode,
     PLAYER,
-    { initialState, resolveTurn },
+    {
+      initialState,
+      resolveTurn,
+      inputLocked: story?.inputLocked,
+      turnLocked: story?.turnLocked,
+      paused: story?.paused,
+      onOrderAccepted: story?.onOrderAccepted,
+      onResolved: story?.onResolved,
+    },
   );
   const view = useMemo(() => fromGameState(display, PLAYER), [display]);
 
@@ -340,8 +355,8 @@ export function BoardCanvas({
     phase === "ready"
       ? { label: "準備完了（Ready）", disabled: false, onClick: ready }
       : {
-          label: phase === "finished" ? (tutorial ? "練習終了" : "ゲーム終了") : busy ? "解決中…" : "次のターンへ進む ▶",
-          disabled: busy,
+          label: phase === "finished" ? "ゲーム終了" : busy ? "解決中…" : "次のターンへ進む ▶",
+          disabled: locked || !!story?.turnLocked,
           exclusiveSound: true,
           onClick: () => {
             if (next()) playWhistle();
@@ -352,9 +367,9 @@ export function BoardCanvas({
     <BoardScreen
       view={view}
       company={PLAYER}
-      modeLabel={tutorial?.title ?? (mode === "coop" ? "協力プレイ" : "ソロプレイ")}
+      modeLabel={story ? "ストーリー" : mode === "coop" ? "協力プレイ" : "ソロプレイ"}
       phase={phase}
-      locked={busy}
+      locked={locked}
       fx={fx}
       pendingMessages={pendingMessages}
       log={log}
@@ -363,10 +378,10 @@ export function BoardCanvas({
       onCycleTrain={cycleTrain}
       onCycleExit={cycleExit}
       commitError={commitError}
-      tutorialInstruction={tutorial?.instruction}
-      onReset={reset}
-      onExit={onExit}
-      onOpenSettings={onOpenSettings}
+      objective={story?.objective}
+      onReset={story ? undefined : reset}
+      onExit={story ? undefined : onExit}
+      onOpenSettings={story ? undefined : onOpenSettings}
     />
   );
 }
