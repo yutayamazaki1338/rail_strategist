@@ -6,6 +6,8 @@ import { AudioSettingsDialog } from "./components/AudioSettingsDialog";
 import { BoardCanvas, CoopBoardCanvas } from "./components/BoardCanvas";
 import type { CoopRoomHandoff } from "./components/MatchingScreen";
 import { MatchingScreen } from "./components/MatchingScreen";
+import { MenuBackground } from "./components/MenuBackground";
+import { isMenuShellScreen, isMenuVideoScreen } from "./components/menuVideoPlaylist";
 import { SoloJoinScreen } from "./components/SoloJoinScreen";
 import { SoloModeMenu } from "./components/SoloModeMenu";
 import { TitleMenu } from "./components/TitleMenu";
@@ -51,6 +53,7 @@ type Screen =
  * - 協力プレイ（Bot相手）：接続は保持するが、盤面とターン解決は従来のサンプル（モック）のまま（docs/14）。
  * 入室期限切れの通知が届いたら、どちらも接続を閉じて知らせる。
  * 画面を切り替えるたびに各画面を作り直すため、再入室は新しいルーム・初期状態から始まる。
+ * メニューの画面は共通の背景の枠に入れる（docs/22）。背景動画は画面の外側に置くので、メニュー間の移動では作り直さない。
  * 音量設定（docs/18）：タイトルと各運行画面の「設定」ボタン、ストーリーの設定アイコン・Esc から、画面に重ねて開く。画面の状態とは独立しており、
  * 開閉しても運行画面は再マウントしない（接続・操作の下書き・持ち時間はそのまま）。
  */
@@ -234,7 +237,14 @@ export function App() {
   // 画面は常に先頭の子として描画するので、ダイアログの開閉で画面が再マウントされることはない
   return (
     <>
-      {renderScreen()}
+      {isMenuShellScreen(screen.name) ? (
+        <div className="sc-menu-shell">
+          {isMenuVideoScreen(screen.name) && <MenuBackground />}
+          {renderScreen()}
+        </div>
+      ) : (
+        renderScreen()
+      )}
       {settingsOpen && (
         <AudioSettingsDialog
           volumes={volumes}
@@ -282,6 +292,7 @@ function StartupVolumeWarningScreen({ onAcknowledge }: { onAcknowledge: () => vo
     <div className="sc-screen">
       <div className="sc-frame sc-frame--narrow">
         <section className="sc-search">
+          <span className="sc-board__kind">ご利用の前に</span>
           <h1 className="sc-search__label">音量にご注意ください</h1>
           <p className="sc-search__note">
             大きな音が出ることがありますので、端末の音量を下げるか、ゲーム内の「設定」で音量を調整してください。
@@ -305,6 +316,7 @@ function CoopExpiredScreen({ onExit }: { onExit: () => void }) {
           <h1 className="sc-board__title sc-board__title--small">RAIL STRATEGIST</h1>
         </header>
         <section className="sc-search" aria-live="polite">
+          <span className="sc-board__kind">お知らせ</span>
           <p className="sc-search__label">相手がタイムアウトしたため、マッチは終了しました</p>
           <button type="button" className="sc-secondary" onClick={onExit}>
             タイトルへ戻る
