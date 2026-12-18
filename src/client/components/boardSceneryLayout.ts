@@ -143,9 +143,7 @@ function placeStation(
           w: size.w,
           h: size.h,
         };
-        // 端数の切り捨てで帯の外に出ないようにする
-        rect.x = Math.max(rect.x, Math.ceil(area.x));
-        if (rect.x + rect.w > area.x + area.w || blockers.some((b) => intersects(rect, b))) continue;
+        if (blockers.some((b) => intersects(rect, b))) continue;
         add(kind, n, rect);
         blockers.push(rect);
         placed++;
