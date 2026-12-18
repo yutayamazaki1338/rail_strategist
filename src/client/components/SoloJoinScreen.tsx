@@ -50,6 +50,7 @@ export function SoloJoinScreen({ onJoined, onCancel }: { onJoined: (session: Roo
             </p>
           ) : (
             <>
+              <span className="sc-board__kind">お知らせ</span>
               <p className="sc-search__label">入室できませんでした</p>
               <p className="sc-search__note">{error}</p>
             </>
