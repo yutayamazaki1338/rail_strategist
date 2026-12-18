@@ -7,6 +7,7 @@
 import { useEffect, useState } from "react";
 import type { RoomSession } from "../network/roomClient";
 import { joinSoloRoom } from "../network/roomClient";
+import { SatireNotes } from "./MenuSatire";
 import "./Screens.css";
 
 export function SoloJoinScreen({ onJoined, onCancel }: { onJoined: (session: RoomSession) => void; onCancel: () => void }) {
@@ -31,7 +32,7 @@ export function SoloJoinScreen({ onJoined, onCancel }: { onJoined: (session: Roo
   }, []);
 
   return (
-    <div className="sc-screen">
+    <div className="sc-screen sc-satire-screen">
       <div className="sc-frame sc-frame--narrow">
         <header className="sc-board sc-board--small">
           <span className="sc-board__kind">ソロプレイ</span>
@@ -59,6 +60,8 @@ export function SoloJoinScreen({ onJoined, onCancel }: { onJoined: (session: Roo
             {error === null ? "キャンセルしてタイトルへ" : "タイトルへ戻る"}
           </button>
         </section>
+
+        <SatireNotes state={error === null ? "joining" : "joinError"} />
       </div>
     </div>
   );
