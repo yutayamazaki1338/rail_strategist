@@ -3,22 +3,26 @@
  * 装飾だけのレイヤーで、読み上げと入力の対象にしない。
  */
 
-import { useMemo } from "react";
+import { memo, useMemo } from "react";
 import type { Board } from "../../shared/types/board";
 import type { BoardLayout } from "./boardLayout";
 import { SceneryArt } from "./BoardSceneryArt";
 import { computeSceneryLayout } from "./boardSceneryLayout";
 import type { SceneryContext } from "./boardSceneryProfiles";
 
-export function BoardScenery({
-  board,
-  layout,
-  context,
-}: {
-  board: Board;
-  layout: BoardLayout;
-  context?: SceneryContext;
-}) {
+type Props = { board: Board; layout: BoardLayout; context?: SceneryContext };
+
+/** context は呼び出し側が描画のたびに作り直すため、中身で比べる。 */
+function isSameScenery(a: Props, b: Props): boolean {
+  return (
+    a.board === b.board &&
+    a.layout === b.layout &&
+    a.context?.stageId === b.context?.stageId &&
+    a.context?.boardId === b.context?.boardId
+  );
+}
+
+export const BoardScenery = memo(function BoardScenery({ board, layout, context }: Props) {
   // 配置は駅の位置だけで決まるため、盤面（乗客数など）が変わって再計算しても同じになる
   const parts = useMemo(
     () => computeSceneryLayout(board, layout, context),
@@ -32,4 +36,4 @@ export function BoardScenery({
       ))}
     </g>
   );
-}
+}, isSameScenery);
