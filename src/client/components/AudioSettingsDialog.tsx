@@ -3,6 +3,7 @@
  * - BGMと効果音を0〜100%のスライダーで別々に調整する。値の変更は onChange でその都度渡す（即時反映）。
  * - 開くとダイアログ内にフォーカスを移し、Tab はダイアログの中で循環する。Escape または「閉じる」で閉じ、
  *   閉じたときは起点の「設定」ボタン（returnFocusTo）へフォーカスを戻す。
+ * - onReturnToTitle を渡すと「タイトルに戻る」を表示する（ストーリー中のみ。docs/20 7章）。
  * 親は閉じるときに、このコンポーネントを描画しない（アンマウントする）。画面本体は描画し続けるので再マウントされない。
  */
 
@@ -24,12 +25,15 @@ export function AudioSettingsDialog({
   onChange,
   onClose,
   returnFocusTo,
+  onReturnToTitle,
 }: {
   volumes: AudioVolumes;
   onChange: (kind: VolumeKind, value: number) => void;
   onClose: () => void;
   /** 閉じたときにフォーカスを戻す要素（開いた起点のボタン）。 */
   returnFocusTo?: HTMLElement | null;
+  /** ステージを終了してタイトルへ戻る。省略するとボタンを出さない。 */
+  onReturnToTitle?: () => void;
 }) {
   const titleId = useId();
   const noteId = useId();
@@ -117,6 +121,11 @@ export function AudioSettingsDialog({
           );
         })}
         <div className="as-actions">
+          {onReturnToTitle && (
+            <button type="button" className="as-open" onClick={onReturnToTitle}>
+              ⌂ タイトルに戻る
+            </button>
+          )}
           <button type="button" className="as-close" onClick={onClose}>
             閉じる
           </button>
