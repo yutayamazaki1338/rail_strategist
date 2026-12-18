@@ -6,6 +6,7 @@
 
 import { STORY_STAGES } from "../story/storyStages";
 import { MenuPlate } from "./MenuPlate";
+import { SatireNotes } from "./MenuSatire";
 import "./Screens.css";
 
 interface Plate {
@@ -44,10 +45,12 @@ export function SoloModeMenu({
         }));
 
   return (
-    <div className="sc-screen">
+    <div className="sc-screen sc-satire-screen">
       <div className="sc-frame">
         <header className="sc-board sc-board--small">
-          <span className="sc-board__kind">{view === "mode" ? "ソロプレイ" : "ストーリーモード"}</span>
+          <span className="sc-board__kind">
+            {view === "mode" ? "ソロプレイ｜配属手続き" : "ストーリーモード｜研修書類"}
+          </span>
           <h1 className="sc-board__title sc-board__title--small">{view === "mode" ? "モード選択" : "ステージ選択"}</h1>
         </header>
 
@@ -60,6 +63,8 @@ export function SoloModeMenu({
         <button type="button" className="sc-secondary" onClick={onBack}>
           {view === "mode" ? "← タイトルへ戻る" : "← モード選択へ戻る"}
         </button>
+
+        <SatireNotes state={view === "mode" ? "mode" : "stages"} />
       </div>
     </div>
   );
