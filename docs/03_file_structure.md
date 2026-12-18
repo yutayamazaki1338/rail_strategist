@@ -7,6 +7,7 @@ rail_strategist/
 ├── docs/                          # 要件・設計ドキュメント
 ├── public/
 │   ├── favicon.svg                # タブのアイコン（ビルド時に dist/ の直下へコピーされる）
+│   ├── audio/table-a-minor.mp3    # タイトル系画面のBGM（旧曲 evening-commute.mp3 も残す。docs/18）
 │   └── video/menu/                # メニューの背景動画（MP4 4本。ビルド時に dist/video/menu/ へコピーされる。docs/22）
 ├── config/                        # （予定）
 │   └── presets/
@@ -54,7 +55,10 @@ rail_strategist/
 │   │   │   ├── menuVideoPlayback.test.ts # 再生リストと再生制御の検証
 │   │   │   ├── MenuBackground.tsx # 背景動画の表示。動きの軽減設定とタブの表示状態を反映する
 │   │   │   ├── MenuBackground.css # 背景の枠、動画の重ね順・暗幕・フェード
-│   │   │   ├── menuScreens.test.tsx # メニュー画面と背景の描画の回帰検証
+│   │   │   ├── menuSatireContent.ts # メニューの風刺文の型・文面・配置領域・画面の状態ごとの定義（docs/22 9章）
+│   │   │   ├── MenuSatire.tsx     # 風刺文の表示（タイトルの4領域と、他の画面の状態別の書き込み。操作は持たない）
+│   │   │   ├── MenuSatire.css     # 掲示面の構成、書き込み4種の書式、画面幅による再配置。Screens.css は局所的に上書き
+│   │   │   ├── menuScreens.test.tsx # メニュー画面・背景・風刺の描画の回帰検証
 │   │   │   ├── AudioSettingsDialog.tsx # 音量設定ダイアログ
 │   │   │   ├── AudioSettingsDialog.css # 音量設定ダイアログと「設定」ボタンのスタイル
 │   │   │   ├── MatchingScreen.tsx # 協力プレイのマッチング画面
