@@ -1,5 +1,5 @@
 /**
- * 運行画面の列車レイヤー（機関車＋客車のシルエット、進行・停止アイコン、黄色客の数）。
+ * 運行画面の列車レイヤー（蒸気機関車＋客車・貨車、進行・停止アイコン、黄色客の数）。
  * BoardCanvas.tsx から切り出した。スタイルは BoardCanvas.css のクラスを使う。
  */
 
@@ -8,34 +8,59 @@ import type { Train } from "../../shared/types/train";
 import { getTrainDirection, isPlayerControllable } from "../../shared/types/train";
 import { describeOrder, getTrainCycle, getTrainOrder } from "./boardOrders";
 
+/** 客車・貨車・王宮の客車（後ろの車両）。x は -42〜-4。 */
+function TrailingCar({ kind }: { kind: Train["kind"] }) {
+  if (kind === "freight") {
+    return (
+      <>
+        <rect x={-42} y={-2} width={38} height={9} rx={1} className="bc-train__car" />
+        <path d="M -39 -2 V -9 H -26 V -2 Z M -23 -2 V -7 L -16 -11 L -9 -7 V -2 Z" className="bc-train__cargo" />
+      </>
+    );
+  }
+  return (
+    <>
+      {/* 王宮の客車は丸屋根と金の飾り */}
+      {kind === "royal" ? (
+        <path d="M -42 -7 Q -23 -17 -4 -7 Z" className="bc-train__trim" />
+      ) : (
+        <rect x={-43} y={-11} width={40} height={3} rx={1.5} className="bc-train__roof" />
+      )}
+      <rect x={-42} y={-8} width={38} height={15} rx={2} className="bc-train__car" />
+      {[-38, -27, -16].map((wx) => (
+        <rect key={wx} x={wx} y={-5} width={8} height={6} rx={kind === "royal" ? 3 : 1} className="bc-train__window" />
+      ))}
+      <rect x={-42} y={3} width={38} height={2} className="bc-train__stripe" />
+    </>
+  );
+}
+
+/** 蒸気機関車と後ろの車両（進行方向が右）。区間の幅（86）からはみ出さない長さにする。 */
 function TrainSilhouette({ kind }: { kind: Train["kind"] }) {
   return (
     <g className="bc-train__art">
-      {/* 後ろの車両 */}
-      {kind === "freight" ? (
-        <>
-          <rect x={-44} y={-3} width={40} height={11} rx={2} className="bc-train__car" />
-          <rect x={-41} y={-9} width={15} height={7} rx={1} className="bc-train__cargo" />
-          <rect x={-23} y={-9} width={15} height={7} rx={1} className="bc-train__cargo" />
-        </>
-      ) : (
-        <>
-          <rect x={-44} y={-9} width={40} height={17} rx={4} className="bc-train__car" />
-          <rect x={-40} y={-5} width={8} height={5} rx={1} className="bc-train__window" />
-          <rect x={-28} y={-5} width={8} height={5} rx={1} className="bc-train__window" />
-          <rect x={-16} y={-5} width={8} height={5} rx={1} className="bc-train__window" />
-          <rect x={-44} y={3} width={40} height={2.5} className="bc-train__stripe" />
-        </>
-      )}
-      <rect x={-5} y={1} width={6} height={2.5} className="bc-train__coupler" />
-      {/* 機関車（進行方向が右） */}
-      <path d="M 0 -9 H 28 Q 32 -9 34 -6 L 43 3 Q 45 8 40 8 H 0 Z" className="bc-train__loco" />
-      <rect x={4} y={-5} width={13} height={5} rx={1} className="bc-train__window" />
-      <path d="M 27 -6 H 31 L 36 -1 H 27 Z" className="bc-train__window" />
-      <rect x={0} y={3} width={42} height={2.5} className="bc-train__stripe" />
-      {[-36, -12, 8, 32].map((wx) => (
-        <circle key={wx} cx={wx} cy={9.5} r={3} className="bc-train__wheel" />
+      <TrailingCar kind={kind} />
+      <rect x={-5} y={2} width={7} height={2.5} className="bc-train__coupler" />
+      {/* 煙突と蒸気ドーム */}
+      <path d="M 30 -5 V -12 L 28 -15 H 37 L 35 -12 V -5 Z" className="bc-train__chimney" />
+      <path d="M 19 -5 Q 19 -11 23 -11 Q 27 -11 27 -5 Z" className="bc-train__dome" />
+      {/* ボイラーと煙室 */}
+      <rect x={14} y={-6} width={25} height={11} rx={4} className="bc-train__loco" />
+      <rect x={34} y={-6} width={5} height={11} className="bc-train__smokebox" />
+      {/* 運転台と屋根 */}
+      <rect x={1} y={-11} width={14} height={16} className="bc-train__loco" />
+      <rect x={-1} y={-13} width={18} height={3} rx={1} className="bc-train__roof" />
+      <rect x={4} y={-8} width={8} height={6} rx={1} className="bc-train__window" />
+      {/* 台枠と排障器 */}
+      <rect x={1} y={4} width={38} height={3} className="bc-train__stripe" />
+      <path d="M 39 2 L 43 9 H 37 Z" className="bc-train__coupler" />
+      {[-36, -12].map((wx) => (
+        <circle key={wx} cx={wx} cy={9} r={3.5} className="bc-train__wheel" />
       ))}
+      {[8, 19].map((wx) => (
+        <circle key={wx} cx={wx} cy={8} r={5} className="bc-train__wheel" />
+      ))}
+      <circle cx={32} cy={9} r={3.5} className="bc-train__wheel" />
     </g>
   );
 }
