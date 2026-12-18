@@ -7,6 +7,7 @@ import { BoardCanvas, CoopBoardCanvas } from "./components/BoardCanvas";
 import type { CoopRoomHandoff } from "./components/MatchingScreen";
 import { MatchingScreen } from "./components/MatchingScreen";
 import { MenuBackground } from "./components/MenuBackground";
+import { SatireNotes } from "./components/MenuSatire";
 import { isMenuShellScreen, isMenuVideoScreen } from "./components/menuVideoPlaylist";
 import { SoloJoinScreen } from "./components/SoloJoinScreen";
 import { SoloModeMenu } from "./components/SoloModeMenu";
@@ -251,6 +252,7 @@ export function App() {
           onChange={changeVolume}
           onClose={() => setSettingsOpen(false)}
           returnFocusTo={settingsTrigger}
+          menuSatire={screen.name === "title"}
           onReturnToTitle={
             screen.name === "story"
               ? () => {
@@ -309,7 +311,7 @@ function StartupVolumeWarningScreen({ onAcknowledge }: { onAcknowledge: () => vo
 /** 協力プレイ用ルームに入室したあと、入室期限が切れたときの表示。 */
 function CoopExpiredScreen({ onExit }: { onExit: () => void }) {
   return (
-    <div className="sc-screen">
+    <div className="sc-screen sc-satire-screen">
       <div className="sc-frame sc-frame--narrow">
         <header className="sc-board sc-board--small">
           <span className="sc-board__kind">協力プレイ</span>
@@ -322,6 +324,8 @@ function CoopExpiredScreen({ onExit }: { onExit: () => void }) {
             タイトルへ戻る
           </button>
         </section>
+
+        <SatireNotes state="coopExpired" />
       </div>
     </div>
   );
