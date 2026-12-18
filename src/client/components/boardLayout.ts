@@ -159,7 +159,7 @@ export function computeBoardLayout(board: Board): BoardLayout {
     const shape = isBlock(node) ? BLOCK_SHAPE[node.location] : FACILITY_SHAPE[node.facilityKind];
     const nl: NodeLayout = { id: node.id, shape, ...toPx(p.x, p.y, originX), ...SIZE[shape] };
     nodes[node.id] = nl;
-    const below = isBlock(node) ? Math.max(nl.h / 2, LAYOUT.blockBelow) : nl.h / 2;
+    const below = isBlock(node) ? LAYOUT.blockBelow : nl.h / 2;
     bottom = Math.max(bottom, nl.cy + below);
   }
 
