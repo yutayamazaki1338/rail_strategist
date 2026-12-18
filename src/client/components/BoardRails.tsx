@@ -6,6 +6,7 @@
  * 分岐で後の線路の道床が先の線路のレールを隠さないよう、全線路を層ごとに順に描く。
  */
 
+import { memo } from "react";
 import type { Board, BoardEdge } from "../../shared/types/board";
 import type { BoardLayout, NodeShape } from "./boardLayout";
 import { edgePath } from "./boardLayout";
@@ -53,7 +54,7 @@ interface Track {
   label?: { x: number; y: number };
 }
 
-export function BoardRails({ board, layout }: { board: Board; layout: BoardLayout }) {
+export const BoardRails = memo(function BoardRails({ board, layout }: { board: Board; layout: BoardLayout }) {
   const tracks: Track[] = [];
   // どのブロックにも、そのブロックの幅の中だけの線路を敷く（終端や単独のブロックで、列車の下の線路が欠けないように）
   for (const node of Object.values(board.nodes)) {
@@ -91,4 +92,4 @@ export function BoardRails({ board, layout }: { board: Board; layout: BoardLayou
       )}
     </g>
   );
-}
+});
