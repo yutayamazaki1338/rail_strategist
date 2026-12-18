@@ -57,19 +57,27 @@ rail_strategist/
 │   │   │   ├── boardView.test.ts # 表示データ・操作権・操作抽出の検証
 │   │   │   ├── coopClientState.ts # 確定状態、下書き、revision、操作受付状態、締切の管理（React 非依存）
 │   │   │   ├── coopClientState.test.ts # 同期順序・操作受付・締切・終了の検証
-│   │   │   ├── boardLayout.ts     # 盤面の描画座標と線路の経路の計算（全盤面の引き返し線の向き・終点車庫への線・拠点の寸法・会社の領域に対応）
-│   │   │   ├── boardLayout.test.ts # 全盤面とチュートリアル盤面の座標・経路の検証
+│   │   │   ├── boardLayout.ts     # 盤面の描画座標と線路の経路の計算（全盤面の引き返し線の向き・終点車庫への線・拠点の寸法・会社の領域・上下の景観帯に対応）
+│   │   │   ├── boardLayout.test.ts # 全盤面・公開盤面・チュートリアル盤面・練習盤面の座標・経路・装飾帯の検証
+│   │   │   ├── boardSceneryProfiles.json # 10駅の景観プロフィール（テーマ・シード・部品数・目印）と練習盤面の対応
+│   │   │   ├── boardSceneryProfiles.ts # 景観定義の型・検証・駅IDからの解決と汎用へのフォールバック
+│   │   │   ├── boardSceneryProfiles.test.ts # 定義の網羅性・解決・不正値の検証
+│   │   │   ├── boardSceneryLayout.ts # 駅ごとの区間と装飾帯に、シードで景観部品を配置する計算（描画に依存しない）
+│   │   │   ├── boardSceneryLayout.test.ts # 配置の収まり・安定性・公開盤面・練習盤面の検証
+│   │   │   ├── BoardSceneryArt.tsx # 景観・駅舎・拠点の建物の共通 SVG 部品
+│   │   │   ├── BoardScenery.tsx   # 地面と景観の最背面レイヤー（装飾のみ）
+│   │   │   ├── boardGraphics.test.tsx # SVG 描画・情報の保持・秘匿の回帰検証
 │   │   │   ├── BoardDesignPreview.tsx # 全盤面の表示専用プレビュー画面（開発用。操作・通信なし）
 │   │   │   ├── boardOrders.ts     # 指示の巡回順・指示の説明文・進路の警告
 │   │   │   ├── boardOrders.test.ts
 │   │   │   ├── resolutionFx.ts    # 解決演出の表示状態・ステップ名・ターンのログの型と、サーバー受信の公開イベントからの演出情報・ログの生成
 │   │   │   ├── resolutionFx.test.ts # 公開イベントに基づく演出・ログの検証
 │   │   │   ├── screenPhase.ts     # 画面フェーズ（ScreenPhase）とプレイモード（BoardMode）の型
-│   │   │   ├── BoardStations.tsx  # 駅（ホーム・駅名看板・待機スロット）
-│   │   │   ├── BoardRails.tsx     # 線路（本線・引き返し線・基地への線）
-│   │   │   ├── BoardNodes.tsx     # ブロック（駅構内・駅間・境界）と特殊拠点（出庫ボタンを含む）
+│   │   │   ├── BoardStations.tsx  # 駅（構内・番線ごとのホーム・駅舎・駅名看板・待機スロット）
+│   │   │   ├── BoardRails.tsx     # 線路（道床・枕木・レール・識別線。本線・引き返し線・拠点への線）
+│   │   │   ├── BoardNodes.tsx     # 閉塞区間（駅構内・駅間・境界）と特殊拠点（建物・出庫ボタンを含む）
 │   │   │   ├── BoardRouteArrows.tsx # 進行先・出庫予約・警告・候補の矢印
-│   │   │   ├── BoardTrains.tsx    # 列車
+│   │   │   ├── BoardTrains.tsx    # 列車（蒸気機関車と客車・貨車）
 │   │   │   ├── BoardTopBar.tsx    # 上部バー（担当会社・山札・ターン・カウントダウン・フェーズ・操作残り時間）と解決ステップの帯
 │   │   │   └── BoardSidePanel.tsx # 右側パネル（減点・主ボタン・同期状況・要請・警告・ヘルプ・ログ）
 │   │   ├── state/                 # （予定）
