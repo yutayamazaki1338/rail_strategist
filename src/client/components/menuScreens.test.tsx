@@ -12,6 +12,8 @@ import { AudioSettingsDialog } from "./AudioSettingsDialog";
 import { MatchingScreen } from "./MatchingScreen";
 import { MenuBackground } from "./MenuBackground";
 import { MenuPlate } from "./MenuPlate";
+import { SatireNotes, SatireRegion } from "./MenuSatire";
+import { SCREEN_SATIRE, TITLE_SATIRE, type SatireState } from "./menuSatireContent";
 import { SoloJoinScreen } from "./SoloJoinScreen";
 import { SoloModeMenu } from "./SoloModeMenu";
 import { TitleMenu } from "./TitleMenu";
@@ -19,6 +21,11 @@ import { TitleMenu } from "./TitleMenu";
 const noop = () => {};
 const html = renderToStaticMarkup;
 const count = (source: string, pattern: RegExp) => source.match(pattern)?.length ?? 0;
+/** 描かれた風刺文の ID を順に返す。 */
+const satireIds = (source: string) => [...source.matchAll(/data-satire-id="([^"]+)"/g)].map((m) => m[1]!);
+const stateIds = (state: SatireState) => SCREEN_SATIRE[state].map((note) => note.id);
+const REGIONS = ["top", "left", "right", "bottom"] as const;
+const KINDS = ["official", "grumble", "correction", "memo"] as const;
 
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -60,6 +67,56 @@ describe("TitleMenu", () => {
   });
 });
 
+describe("風刺の定義と表示", () => {
+  const all = [...TITLE_SATIRE, ...Object.values(SCREEN_SATIRE).flat()];
+
+  it("タイトル用は16件以上の異なる文面で、4領域に複数ずつ、4種類の型を持つ", () => {
+    expect(TITLE_SATIRE.length).toBeGreaterThanOrEqual(16);
+    expect(new Set(TITLE_SATIRE.map((note) => note.text)).size).toBe(TITLE_SATIRE.length);
+    for (const region of REGIONS) {
+      expect(TITLE_SATIRE.filter((note) => note.region === region).length).toBeGreaterThanOrEqual(2);
+    }
+    expect(new Set(TITLE_SATIRE.map((note) => note.kind))).toEqual(new Set(KINDS));
+  });
+
+  it("ID は重複せず、本文は空でなく、画面の状態ごとに1〜3件ある", () => {
+    expect(new Set(all.map((note) => note.id)).size).toBe(all.length);
+    for (const note of all) {
+      expect(note.text.trim()).not.toBe("");
+      expect(KINDS).toContain(note.kind);
+    }
+    for (const notes of Object.values(SCREEN_SATIRE)) {
+      expect(notes.length).toBeGreaterThanOrEqual(1);
+      expect(notes.length).toBeLessThanOrEqual(3);
+    }
+  });
+
+  it("操作やライブ通知を持たない文章として、毎回同じ順に描く", () => {
+    for (const region of REGIONS) {
+      const draw = () => html(<SatireRegion region={region} />);
+      expect(draw()).toBe(draw());
+      expect(draw()).not.toMatch(/<button|<a |tabindex|aria-live|role=/);
+      expect(satireIds(draw())).toEqual(TITLE_SATIRE.filter((n) => n.region === region).map((n) => n.id));
+    }
+    for (const state of Object.keys(SCREEN_SATIRE) as SatireState[]) {
+      const out = html(<SatireNotes state={state} />);
+      expect(satireIds(out)).toEqual(stateIds(state));
+      expect(out).not.toMatch(/<button|<a |tabindex|aria-live|role=/);
+    }
+  });
+
+  it("タイトルは、操作部を先頭にして4領域の掲示物をすべて別の要素で描く", () => {
+    const out = html(<TitleMenu onSolo={noop} onCoop={noop} onOpenSettings={noop} />);
+    expect(satireIds(out).sort()).toEqual(TITLE_SATIRE.map((note) => note.id).sort());
+    const nav = out.indexOf('aria-label="メインメニュー"');
+    for (const region of REGIONS) expect(out.indexOf(`sat-region--${region}`)).toBeGreaterThan(nav);
+    // 掲示物はボタンの中に入らず、ボタンも増えない
+    const buttons = out.match(/<button[\s\S]*?<\/button>/g)!;
+    expect(buttons).toHaveLength(3);
+    expect(buttons.join("")).not.toContain("data-satire-id");
+  });
+});
+
 describe("SoloModeMenu", () => {
   const menu = (view: "mode" | "stages") =>
     html(<SoloModeMenu view={view} onNormal={noop} onStory={noop} onSelectStage={noop} onBack={noop} />);
@@ -68,6 +125,7 @@ describe("SoloModeMenu", () => {
     const out = menu("mode");
     for (const text of ["通常プレイ", "ストーリーモード", "← タイトルへ戻る"]) expect(out).toContain(text);
     expect(out).toContain('aria-label="モード選択"');
+    expect(satireIds(out)).toEqual(stateIds("mode"));
   });
 
   it("ステージ選択は、登録済みのステージを順に並べる", () => {
@@ -78,6 +136,7 @@ describe("SoloModeMenu", () => {
     expect(positions).toEqual([...positions].sort((a, b) => a - b));
     expect(out).toContain('aria-label="ステージ選択"');
     expect(out).toContain("← モード選択へ戻る");
+    expect(satireIds(out)).toEqual(stateIds("stages"));
   });
 });
 
@@ -88,6 +147,9 @@ describe("入室とマッチング", () => {
     expect(out).toContain('aria-label="残り時間を確認中"');
     expect(out).toContain('aria-live="polite"');
     expect(out).toContain("キャンセルしてタイトルへ");
+    expect(satireIds(out)).toEqual(stateIds("matchingConnecting"));
+    // 風刺はライブ領域の外に置き、読み上げを繰り返させない
+    expect(out.match(/<section[\s\S]*?<\/section>/)![0]).not.toContain("data-satire-id");
   });
 
   it("ソロの入室画面は、入室中の表示と取消を持つ", () => {
@@ -95,13 +157,15 @@ describe("入室とマッチング", () => {
     expect(out).toContain("入室しています");
     expect(out).toContain('aria-live="polite"');
     expect(out).toContain("キャンセルしてタイトルへ");
+    expect(satireIds(out)).toEqual(stateIds("joining"));
   });
 });
 
 describe("AudioSettingsDialog", () => {
-  const dialog = (onReturnToTitle?: () => void) =>
+  const dialog = (onReturnToTitle?: () => void, menuSatire?: boolean) =>
     html(
       <AudioSettingsDialog
+        menuSatire={menuSatire}
         volumes={{ bgm: 40, sfx: 0 }}
         onChange={noop}
         onClose={noop}
@@ -117,6 +181,12 @@ describe("AudioSettingsDialog", () => {
     expect(out).toContain('value="40"');
     expect(out).toContain('aria-valuetext="消音"');
     expect(out).toContain("is-muted");
+  });
+
+  it("風刺の書き置きは、指定されたときだけ添える", () => {
+    expect(satireIds(dialog(undefined, true))).toEqual(stateIds("titleSettings"));
+    expect(dialog()).not.toContain("data-satire-id");
+    expect(dialog(noop)).not.toContain("data-satire-id");
   });
 
   it("「タイトルに戻る」は、渡されたときだけ表示する", () => {
@@ -142,5 +212,7 @@ describe("背景", () => {
     expect(out).toContain("音量にご注意ください");
     expect(out).toContain("了解");
     expect(out).not.toContain("<video");
+    // 起動時の注意は、風刺に埋もれさせない
+    expect(out).not.toMatch(/data-satire-id|sat-region/);
   });
 });
