@@ -43,7 +43,8 @@ describe("validatePreset: 正常系", () => {
     for (const company of ["A", "B"] as const) {
       const own = trains.filter((t) => t.owner === company);
       expect(own.filter((t) => t.placement.where === "block")).toHaveLength(0);
-      expect(own.filter((t) => t.placement.where === "facility" && t.placement.facilityId === `${company}-DEPOT`)).toHaveLength(18);
+      expect(own.filter((t) => t.placement.where === "facility" && t.placement.facilityId === `${company}-DEPOT`)).toHaveLength(15);
+      expect(own.filter((t) => t.placement.where === "facility" && t.placement.facilityId === `${company}-GARAGE`)).toHaveLength(3);
       expect(own).toHaveLength(VEHICLE_TOTALS.local[company]);
     }
   });
@@ -200,8 +201,10 @@ describe("validatePreset: 初期配置の異常", () => {
   });
 
   it("終点車庫の格納上限を超える配置を拒否する", () => {
+    // 初期状態で A-GARAGE には A-L16〜A-L18 の3編成が入っている。1編成加えて4編成にすると拒否される
+    expect(hasError(errorsOf(() => undefined), "格納上限")).toBe(false);
     const errors = errorsOf((p) => {
-      for (const i of [10, 11, 12, 13]) p.initialSetup.trains[i].placement.facilityId = "A-GARAGE";
+      p.initialSetup.trains[14].placement.facilityId = "A-GARAGE";
     });
     expect(hasError(errors, "格納上限")).toBe(true);
   });

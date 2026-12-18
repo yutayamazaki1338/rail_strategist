@@ -376,7 +376,7 @@ describe("入室と初期状態", () => {
       expect(Object.values(view.board.stations).every((s) => s.company === company)).toBe(true);
       expect(view.board.nodes["X-BORDER-G"]).toBeDefined();
       expect(view.board.nodes["X-BORDER-B"]).toBeDefined();
-      // 自社の編成（駅構内10・車両基地8）と、自社の山札の枚数のみ
+      // 自社の編成（車両基地15・終点車庫3）と、自社の山札の枚数のみ
       expect(Object.keys(view.trains).sort()).toEqual(trainIdsOf(company).sort());
       expect(Object.keys(view.trains)).toHaveLength(18);
       expect(DECK_KINDS.map((k) => view.deckCounts[k].drawPile)).toEqual([16, 5, 5, 5]);
@@ -392,13 +392,17 @@ describe("入室と初期状態", () => {
     expectNoLeak(players.B.received, foreignIds("B"));
   });
 
-  it("正式な初期配置（各社の車両基地18編成・駅構内と線路上は空）で始まり、車両ストックや設定は配信されない", async () => {
+  it("正式な初期配置（各社の車両基地15編成・終点車庫3編成・駅構内と線路上は空）で始まり、車両ストックや設定は配信されない", async () => {
     const players = await startMatch();
     for (const company of COMPANY_IDS) {
       const { view } = await initialStateOf(players[company]);
       const own = Object.values(view.trains);
       expect(own.filter((t) => t.placement.where === "block")).toHaveLength(0);
       expect(own.filter((t) => t.placement.where === "facility")).toHaveLength(18);
+      const at = (facilityId: string) =>
+        own.filter((t) => t.placement.where === "facility" && t.placement.facilityId === facilityId).map((t) => t.id);
+      expect(at(`${company}-DEPOT`)).toHaveLength(15);
+      expect(at(`${company}-GARAGE`).sort()).toEqual([`${company}-L16`, `${company}-L17`, `${company}-L18`]);
       expect(own.every((t) => t.owner === company)).toBe(true);
       expect(view.difficulty).toBe("normal");
       const json = JSON.stringify(players[company].received);

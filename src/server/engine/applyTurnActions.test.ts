@@ -155,7 +155,7 @@ describe("車両基地の上下線の出庫予約（docs/17 3章）", () => {
     const { state } = resolveSampleTurn(applied, undefined, 0);
     expect(state.trains["A-L01"]!.placement).toEqual({ where: "block", blockId: "A-FW-G2" });
     expect(state.trains["A-L02"]!.placement).toEqual({ where: "block", blockId: "A-WIS-B" });
-    expect((state.board.nodes["A-DEPOT"] as DepotNode).storedTrainIds).toHaveLength(16);
+    expect((state.board.nodes["A-DEPOT"] as DepotNode).storedTrainIds).toHaveLength(13);
 
     // 青線の出庫先を停止中の列車がふさいでいれば、緑線の編成だけが出庫する
     const blocked = structuredClone(applied);
@@ -171,6 +171,8 @@ describe("車両基地の上下線の出庫予約（docs/17 3章）", () => {
   it("終点車庫の1件の予約が成立する", () => {
     const full = createPresetGameState(preset, { gameId: "g", now: 0, seed: 1, mode: "multi" });
     const garage = full.board.nodes["A-GARAGE"] as TerminalGarageNode;
+    // 第1ターンから、格納済みの3編成を予約できる
+    expect(garage.storedTrainIds).toHaveLength(3);
     const edge = getExitOptions(full.board, garage)[0]!;
     const actions: TurnActions = { turn: 1, trains: {}, exitReservations: { "A-GARAGE": [edge.id] } };
     const next = applyTurnActions(full, actions, "A");

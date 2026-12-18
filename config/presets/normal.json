@@ -26,9 +26,9 @@
       {"id":"A-L13","kind":"local","owner":"A","placement":{"where":"facility","facilityId":"A-DEPOT"},"control":{"motion":"stop","selectedEdgeId":null},"yellowPassengers":0},
       {"id":"A-L14","kind":"local","owner":"A","placement":{"where":"facility","facilityId":"A-DEPOT"},"control":{"motion":"stop","selectedEdgeId":null},"yellowPassengers":0},
       {"id":"A-L15","kind":"local","owner":"A","placement":{"where":"facility","facilityId":"A-DEPOT"},"control":{"motion":"stop","selectedEdgeId":null},"yellowPassengers":0},
-      {"id":"A-L16","kind":"local","owner":"A","placement":{"where":"facility","facilityId":"A-DEPOT"},"control":{"motion":"stop","selectedEdgeId":null},"yellowPassengers":0},
-      {"id":"A-L17","kind":"local","owner":"A","placement":{"where":"facility","facilityId":"A-DEPOT"},"control":{"motion":"stop","selectedEdgeId":null},"yellowPassengers":0},
-      {"id":"A-L18","kind":"local","owner":"A","placement":{"where":"facility","facilityId":"A-DEPOT"},"control":{"motion":"stop","selectedEdgeId":null},"yellowPassengers":0},
+      {"id":"A-L16","kind":"local","owner":"A","placement":{"where":"facility","facilityId":"A-GARAGE"},"control":{"motion":"stop","selectedEdgeId":null},"yellowPassengers":0},
+      {"id":"A-L17","kind":"local","owner":"A","placement":{"where":"facility","facilityId":"A-GARAGE"},"control":{"motion":"stop","selectedEdgeId":null},"yellowPassengers":0},
+      {"id":"A-L18","kind":"local","owner":"A","placement":{"where":"facility","facilityId":"A-GARAGE"},"control":{"motion":"stop","selectedEdgeId":null},"yellowPassengers":0},
       {"id":"B-L01","kind":"local","owner":"B","placement":{"where":"facility","facilityId":"B-DEPOT"},"control":{"motion":"stop","selectedEdgeId":null},"yellowPassengers":0},
       {"id":"B-L02","kind":"local","owner":"B","placement":{"where":"facility","facilityId":"B-DEPOT"},"control":{"motion":"stop","selectedEdgeId":null},"yellowPassengers":0},
       {"id":"B-L03","kind":"local","owner":"B","placement":{"where":"facility","facilityId":"B-DEPOT"},"control":{"motion":"stop","selectedEdgeId":null},"yellowPassengers":0},
@@ -44,9 +44,9 @@
       {"id":"B-L13","kind":"local","owner":"B","placement":{"where":"facility","facilityId":"B-DEPOT"},"control":{"motion":"stop","selectedEdgeId":null},"yellowPassengers":0},
       {"id":"B-L14","kind":"local","owner":"B","placement":{"where":"facility","facilityId":"B-DEPOT"},"control":{"motion":"stop","selectedEdgeId":null},"yellowPassengers":0},
       {"id":"B-L15","kind":"local","owner":"B","placement":{"where":"facility","facilityId":"B-DEPOT"},"control":{"motion":"stop","selectedEdgeId":null},"yellowPassengers":0},
-      {"id":"B-L16","kind":"local","owner":"B","placement":{"where":"facility","facilityId":"B-DEPOT"},"control":{"motion":"stop","selectedEdgeId":null},"yellowPassengers":0},
-      {"id":"B-L17","kind":"local","owner":"B","placement":{"where":"facility","facilityId":"B-DEPOT"},"control":{"motion":"stop","selectedEdgeId":null},"yellowPassengers":0},
-      {"id":"B-L18","kind":"local","owner":"B","placement":{"where":"facility","facilityId":"B-DEPOT"},"control":{"motion":"stop","selectedEdgeId":null},"yellowPassengers":0}
+      {"id":"B-L16","kind":"local","owner":"B","placement":{"where":"facility","facilityId":"B-GARAGE"},"control":{"motion":"stop","selectedEdgeId":null},"yellowPassengers":0},
+      {"id":"B-L17","kind":"local","owner":"B","placement":{"where":"facility","facilityId":"B-GARAGE"},"control":{"motion":"stop","selectedEdgeId":null},"yellowPassengers":0},
+      {"id":"B-L18","kind":"local","owner":"B","placement":{"where":"facility","facilityId":"B-GARAGE"},"control":{"motion":"stop","selectedEdgeId":null},"yellowPassengers":0}
     ],
     "stationPassengers": {
       "A-ST-FLINT": {"green":0,"blue":0,"yellow":1},

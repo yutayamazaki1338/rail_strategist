@@ -3,6 +3,8 @@
  * - BGM：画面に対応する曲を1つだけ流す（setBgm）。同じ曲の指定は何もしないので途切れない。
  *   自動再生が制限されたら、次のユーザー操作でその時点の曲を始める。再生に失敗しても画面操作は止めない。
  * - 汽笛：提供音源（steam-whistle.mp3）。残りの効果音は Web Audio で生成する。
+ * - 音量：BGMと効果音を0〜100%で別々に持つ（getAudioVolumes / setAudioVolume）。変更は作成済み・次回作成の音声へ即時に反映し、
+ *   BGMの再生位置は変えない。値は localStorage に保存して最初の再生より前に復元する（保存先を使えなければこのタブ内だけで保つ）。
  * 読み込み時には window や AudioContext に触れない（テスト環境でも安全）。
  */
 
@@ -21,6 +23,77 @@ const WHISTLE_FILE = "audio/steam-whistle.mp3";
 
 const audioUrl = (file: string) => `${import.meta.env.BASE_URL}${file}`;
 
+// ---- 音量 ----
+
+export type VolumeKind = "bgm" | "sfx";
+export interface AudioVolumes {
+  /** BGMの音量（0〜100%）。 */
+  bgm: number;
+  /** 効果音（汽笛・クリック音・進路切り替え音・フェーズ切り替え音・減点音）の音量（0〜100%）。 */
+  sfx: number;
+}
+
+/** 音量設定の保存キー。 */
+export const VOLUME_STORAGE_KEY = "rail_strategist.audioVolumes";
+export const DEFAULT_VOLUMES: AudioVolumes = { bgm: 100, sfx: 100 };
+
+const volumes: AudioVolumes = { ...DEFAULT_VOLUMES };
+let volumesLoaded = false;
+
+/** 0〜100の整数にそろえる。数値でなければ null。 */
+function normalizeVolume(value: unknown): number | null {
+  if (typeof value !== "number" || !Number.isFinite(value)) return null;
+  return Math.min(100, Math.max(0, Math.round(value)));
+}
+
+/** 保存値の復元（最初の1回だけ）。保存先にアクセスできない・値が壊れているときは、その項目を既定値のままにする。 */
+function ensureVolumesLoaded() {
+  if (volumesLoaded) return;
+  volumesLoaded = true;
+  if (typeof window === "undefined") return;
+  try {
+    const raw = window.localStorage.getItem(VOLUME_STORAGE_KEY);
+    if (!raw) return;
+    const saved: unknown = JSON.parse(raw);
+    if (typeof saved !== "object" || saved === null) return;
+    for (const kind of ["bgm", "sfx"] as const) {
+      const v = normalizeVolume((saved as Record<string, unknown>)[kind]);
+      if (v !== null) volumes[kind] = v;
+    }
+  } catch {
+    // 読み出せなければ既定値のまま続ける
+  }
+}
+
+function saveVolumes() {
+  try {
+    window.localStorage.setItem(VOLUME_STORAGE_KEY, JSON.stringify(volumes));
+  } catch {
+    // 保存できなくても、このタブ内では調整した音量で動く
+  }
+}
+
+/** 現在の音量（復元済みの値）。 */
+export function getAudioVolumes(): AudioVolumes {
+  ensureVolumesLoaded();
+  return { ...volumes };
+}
+
+/** 音量を変えて即時に反映し、保存する。BGMの再生位置は変えない。 */
+export function setAudioVolume(kind: VolumeKind, value: number) {
+  ensureVolumesLoaded();
+  const v = normalizeVolume(value);
+  if (v === null) return;
+  volumes[kind] = v;
+  if (kind === "bgm") {
+    for (const el of Object.values(bgmElements)) if (el) el.volume = v / 100;
+  } else {
+    if (whistle) whistle.volume = v / 100;
+    if (sfxGain) sfxGain.gain.value = v / 100;
+  }
+  if (typeof window !== "undefined") saveVolumes();
+}
+
 const bgmElements: Partial<Record<BgmTrack, HTMLAudioElement>> = {};
 let wanted: BgmTrack | null = null;
 let unlockArmed = false;
@@ -28,7 +101,9 @@ let unlockArmed = false;
 function bgmElement(track: BgmTrack): HTMLAudioElement {
   let el = bgmElements[track];
   if (!el) {
+    ensureVolumesLoaded();
     el = new Audio(audioUrl(BGM_FILE[track]));
+    el.volume = volumes.bgm / 100;
     el.loop = true;
     el.preload = "auto";
     bgmElements[track] = el;
@@ -95,7 +170,11 @@ let whistle: HTMLAudioElement | null = null;
 export function playWhistle() {
   if (typeof window === "undefined") return;
   try {
-    whistle ??= new Audio(audioUrl(WHISTLE_FILE));
+    if (!whistle) {
+      ensureVolumesLoaded();
+      whistle = new Audio(audioUrl(WHISTLE_FILE));
+    }
+    whistle.volume = volumes.sfx / 100;
     whistle.currentTime = 0;
     void whistle.play().catch(() => undefined);
   } catch {
@@ -104,11 +183,19 @@ export function playWhistle() {
 }
 
 let context: AudioContext | null = null;
+/** Web Audio で生成する効果音の共通の出力ゲイン（効果音の音量）。 */
+let sfxGain: GainNode | null = null;
 
 function getContext(): AudioContext | null {
   if (typeof window === "undefined" || typeof AudioContext === "undefined") return null;
   try {
-    context ??= new AudioContext();
+    if (!context) {
+      ensureVolumesLoaded();
+      context = new AudioContext();
+      sfxGain = context.createGain();
+      sfxGain.gain.value = volumes.sfx / 100;
+      sfxGain.connect(context.destination);
+    }
     if (context.state === "suspended") void context.resume().catch(() => undefined);
     return context;
   } catch {
@@ -129,7 +216,9 @@ interface Tone {
 
 function playTones(tones: Tone[]) {
   const ctx = getContext();
-  if (!ctx) return;
+  if (!ctx || !sfxGain) return;
+  // 消音（0%）のときは鳴らさない
+  if (volumes.sfx === 0) return;
   try {
     const base = ctx.currentTime;
     for (const t of tones) {
@@ -143,7 +232,7 @@ function playTones(tones: Tone[]) {
       amp.gain.setValueAtTime(0.0001, start);
       amp.gain.exponentialRampToValueAtTime(t.gain, start + 0.01);
       amp.gain.exponentialRampToValueAtTime(0.0001, end);
-      osc.connect(amp).connect(ctx.destination);
+      osc.connect(amp).connect(sfxGain);
       osc.start(start);
       osc.stop(end + 0.02);
     }

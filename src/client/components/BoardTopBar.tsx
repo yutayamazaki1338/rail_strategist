@@ -12,6 +12,7 @@ import type { ResolutionFx } from "./resolutionFx";
 import { STEP_LABEL } from "./resolutionFx";
 import type { BoardViewState } from "./boardView";
 import type { CoopScreenPhase } from "./useCoopBoardTurn";
+import "./AudioSettingsDialog.css";
 
 const DECK_LABEL: Record<DeckKind, string> = { normal: "通常", green: "緑", blue: "青", yellow: "黄" };
 
@@ -36,6 +37,7 @@ export function TopBar({
   phase,
   modeLabel,
   remainingMs,
+  onOpenSettings,
 }: {
   view: BoardViewState;
   company: CompanyId;
@@ -43,6 +45,8 @@ export function TopBar({
   modeLabel: string;
   /** 操作フェーズの残り時間（ms）。サーバー同期の協力プレイだけが渡す。 */
   remainingMs?: number | null;
+  /** 音量設定を開く。押したボタンを渡す（閉じたときにフォーカスを戻す）。省略するとボタンを出さない。 */
+  onOpenSettings?: (trigger: HTMLElement) => void;
 }) {
   const decks = view.deckCounts;
   const turn = view.turnState.turn;
@@ -84,6 +88,16 @@ export function TopBar({
         </div>
         <span className={`bc-phase bc-phase--${phase}`}>{PHASE_LABEL[phase]}</span>
       </div>
+      {onOpenSettings && (
+        <button
+          type="button"
+          className="as-open bc-top__settings"
+          aria-haspopup="dialog"
+          onClick={(event) => onOpenSettings(event.currentTarget)}
+        >
+          ⚙ 設定
+        </button>
+      )}
     </header>
   );
 }
