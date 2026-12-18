@@ -23,6 +23,7 @@
 }
 .as-open:hover { background: #f3ead6; }
 .as-open:focus-visible,
+.as-return:focus-visible,
 .as-close:focus-visible,
 .as-slider:focus-visible {
   outline: 3px solid var(--bc-accent, #d2692f);
@@ -98,6 +99,23 @@
   justify-content: flex-end;
   margin-top: 14px;
 }
+/* 「タイトルに戻る」（ストーリー中だけ）は「閉じる」と離して置く */
+.as-return {
+  appearance: none;
+  min-height: 40px;
+  margin-right: auto;
+  padding: 6px 14px;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--bc-ink, #2f2a24);
+  background: var(--bc-panel, #fffaf0);
+  border: 2px solid var(--bc-garage, #6b5a44);
+  border-radius: 10px;
+  cursor: pointer;
+}
+.as-return:hover { background: #f3ead6; }
+
 .as-close {
   appearance: none;
   min-height: 40px;

@@ -1,8 +1,7 @@
 /**
  * タイトルメニュー（モック）。
  * 運行画面と同じ紙色・濃い茶色を基調に、行先表示板と駅名標の意匠でメニューを並べる。
- * - チュートリアル：機能別の練習メニューを開く。
- * - ソロプレイ：既存の運行モックを開く。
+ * - ソロプレイ：モード選択（通常プレイ／ストーリーモード）を開く。
  * - 協力プレイ：マッチング画面へ進む。
  * - 設定：音量設定を開く。開くコールバックが渡されたときだけ表示し、起点のボタンを渡す（閉じたあとのフォーカス戻し先）。
  * - 盤面デザイン（開発用）：全盤面のプレビューを開く。開発時（import.meta.env.DEV）に onPreview が渡されたときだけ表示する。
@@ -12,7 +11,7 @@ import "./AudioSettingsDialog.css";
 import "./Screens.css";
 
 interface MenuItem {
-  id: "tutorial" | "solo" | "coop" | "preview";
+  id: "solo" | "coop" | "preview";
   name: string;
   reading: string;
   description: string;
@@ -20,8 +19,7 @@ interface MenuItem {
 }
 
 const ITEMS: MenuItem[] = [
-  { id: "tutorial", name: "チュートリアル", reading: "TUTORIAL", description: "試したい操作を選んで練習する", enabled: true },
-  { id: "solo", name: "ソロプレイ", reading: "SOLO", description: "ひとりで運行盤面を試す", enabled: true },
+  { id: "solo", name: "ソロプレイ", reading: "SOLO", description: "通常プレイとストーリーモードを選ぶ", enabled: true },
   { id: "coop", name: "協力プレイ", reading: "CO-OP", description: "相手を探して A社・B社で運行する", enabled: true },
 ];
 
@@ -33,14 +31,49 @@ const PREVIEW_ITEM: MenuItem = {
   enabled: true,
 };
 
+/** 駅名標風のメニュー項目。タイトルと、ソロのモード選択・ステージ選択で使う。 */
+export function MenuPlate({
+  no,
+  name,
+  reading,
+  description,
+  enabled = true,
+  onClick,
+}: {
+  no: number;
+  name: string;
+  reading: string;
+  description: string;
+  /** false なら押せない「準備中」の表示にする。 */
+  enabled?: boolean;
+  onClick?: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      className={`sc-plate${enabled ? "" : " is-disabled"}`}
+      onClick={enabled ? onClick : undefined}
+      disabled={!enabled}
+      aria-disabled={!enabled}
+    >
+      <span className="sc-plate__no">{String(no).padStart(2, "0")}</span>
+      <span className="sc-plate__body">
+        <span className="sc-plate__name">{name}</span>
+        <span className="sc-plate__reading">{reading}</span>
+      </span>
+      <span className="sc-plate__desc">{description}</span>
+      {enabled ? <span className="sc-plate__go">▶</span> : <span className="sc-plate__badge">準備中</span>}
+      <span className="sc-plate__band" />
+    </button>
+  );
+}
+
 export function TitleMenu({
-  onTutorial,
   onSolo,
   onCoop,
   onPreview,
   onOpenSettings,
 }: {
-  onTutorial: () => void;
   onSolo: () => void;
   onCoop: () => void;
   /** 全盤面のプレビューを開く（開発時のみ渡す）。 */
@@ -49,7 +82,7 @@ export function TitleMenu({
   onOpenSettings?: (trigger: HTMLElement) => void;
 }) {
   const handlers: Partial<Record<MenuItem["id"], () => void>> = {
-    tutorial: onTutorial, solo: onSolo, coop: onCoop, preview: onPreview,
+    solo: onSolo, coop: onCoop, preview: onPreview,
   };
   const items = import.meta.env.DEV && onPreview ? [...ITEMS, PREVIEW_ITEM] : ITEMS;
   return (
@@ -68,28 +101,9 @@ export function TitleMenu({
 
         {/* 駅名標風のメニュー */}
         <nav className="sc-menu" aria-label="メインメニュー">
-          {items.map((item, i) => {
-            const onClick = handlers[item.id];
-            return (
-              <button
-                key={item.id}
-                type="button"
-                className={`sc-plate${item.enabled ? "" : " is-disabled"}`}
-                onClick={item.enabled ? onClick : undefined}
-                disabled={!item.enabled}
-                aria-disabled={!item.enabled}
-              >
-                <span className="sc-plate__no">{String(i + 1).padStart(2, "0")}</span>
-                <span className="sc-plate__body">
-                  <span className="sc-plate__name">{item.name}</span>
-                  <span className="sc-plate__reading">{item.reading}</span>
-                </span>
-                <span className="sc-plate__desc">{item.description}</span>
-                {item.enabled ? <span className="sc-plate__go">▶</span> : <span className="sc-plate__badge">準備中</span>}
-                <span className="sc-plate__band" />
-              </button>
-            );
-          })}
+          {items.map((item, i) => (
+            <MenuPlate key={item.id} no={i + 1} {...item} onClick={handlers[item.id]} />
+          ))}
         </nav>
 
         {onOpenSettings && (

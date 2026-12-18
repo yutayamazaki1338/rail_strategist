@@ -4,6 +4,8 @@
  */
 
 :root {
+  /* 右の操作パネルの幅。ストーリーの中央配置も使う */
+  --bc-side-w: 260px;
   --bc-bg: #e9e1cf;
   --bc-board: #f7f1e3;
   --bc-board-edge: #d8ccb2;
@@ -548,7 +550,7 @@ body {
 
 /* ---------- サイドバー ---------- */
 .bc-side {
-  flex: 0 0 260px;
+  flex: 0 0 var(--bc-side-w);
   display: flex;
   flex-direction: column;
   gap: 10px;

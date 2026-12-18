@@ -8,7 +8,13 @@ coverage
 # イメージに不要なもの
 .git
 .gitignore
-docs
+# docs はストーリーの素材（ビルドで取り込む）だけを含める
+docs/*
+!docs/assets
+docs/assets/*
+!docs/assets/story
+docs/assets/story/*
+!docs/assets/story/stage-01
 README.md
 LICENSE
 test.txt

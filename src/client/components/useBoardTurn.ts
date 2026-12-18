@@ -9,6 +9,9 @@
  *   依頼が失敗したら commitError に理由を入れて操作フェーズへ戻す（下書きは残す）
  * - reset()：予約中のタイマーを解除して最初の状態へ戻す。確定状態がサーバー側にある（resolveTurn あり）ときは返さない。
  *   アンマウント時もタイマーを解除し、届いていない解決結果は捨てる
+ * - ストーリー（docs/20 5章・7章）：inputLocked で操作とターン進行、turnLocked でターン進行だけを止める。
+ *   paused の間は解決演出のタイマーを止め、解除すると残り時間から続ける。受理した停止指示は onOrderAccepted、
+ *   演出を終えて確定した結果は onResolved で通知する
  */
 
 import { useEffect, useRef, useState } from "react";
@@ -16,6 +19,7 @@ import type { SampleMessage } from "../../shared/engine/resolveSampleTurn";
 import { resolveSampleTurn } from "../../shared/engine/resolveSampleTurn";
 import type { TurnResolvedMessage } from "../../shared/messages/protocol";
 import type { LineColor, NodeId, TrainId } from "../../shared/types/board";
+import type { TrainControl } from "../../shared/types/train";
 import { isExitReservable, isFacility } from "../../shared/types/board";
 import type { CompanyId, GameState } from "../../shared/types/game";
 import { playPenaltyIfOwn, playPhaseChange } from "../audio/gameAudio";
@@ -34,6 +38,20 @@ export type ResolveTurn = (draft: GameState) => Promise<TurnResolvedMessage>;
 /** ローカルで1ターン解決する（協力プレイのモック用。サーバーにつながっていないときに使う）。 */
 const resolveLocally: ResolveTurn = (state) => Promise.resolve(resolveSampleTurn(state));
 
+/** 外部（ストーリー進行）からの操作の制御と通知。省略した項目は何もしない。 */
+export interface TurnControlOptions {
+  /** 列車・出庫の操作とターン進行を止める。 */
+  inputLocked?: boolean;
+  /** ターン進行だけを止める（列車の指示は受け付ける）。 */
+  turnLocked?: boolean;
+  /** 操作と解決演出を一時停止する。 */
+  paused?: boolean;
+  /** 列車の指示を受理した。 */
+  onOrderAccepted?: (trainId: TrainId, control: TrainControl) => void;
+  /** 解決演出が終わり、ターンの結果を確定した。 */
+  onResolved?: (before: GameState, after: GameState) => void;
+}
+
 function initialPhaseFor(mode: BoardMode): ScreenPhase {
   return mode === "coop" ? "ready" : "operation";
 }
@@ -41,7 +59,15 @@ function initialPhaseFor(mode: BoardMode): ScreenPhase {
 export function useBoardTurn(
   mode: BoardMode,
   player: CompanyId,
-  { initialState, resolveTurn }: { initialState: GameState; resolveTurn?: ResolveTurn },
+  {
+    initialState,
+    resolveTurn,
+    inputLocked = false,
+    turnLocked = false,
+    paused = false,
+    onOrderAccepted,
+    onResolved,
+  }: { initialState: GameState; resolveTurn?: ResolveTurn } & TurnControlOptions,
 ) {
   const [state, setState] = useState<GameState>(() => structuredClone(initialState));
   /** 解決演出中に盤面へ表示する途中経過（なければ state を表示）。 */
@@ -53,11 +79,39 @@ export function useBoardTurn(
   /** 操作確定に失敗したときのメッセージ。 */
   const [commitError, setCommitError] = useState<string | null>(null);
 
-  const timers = useRef<number[]>([]);
-  const clearTimers = () => {
-    for (const t of timers.current) window.clearTimeout(t);
-    timers.current = [];
+  /** 解決演出の予約（先頭から順に、直前の予約からの遅れ delay で実行する）。 */
+  const queue = useRef<{ delay: number; run: () => void }[]>([]);
+  const timer = useRef<{ id: number; startedAt: number } | null>(null);
+  const pausedRef = useRef(paused);
+  pausedRef.current = paused;
+  const onResolvedRef = useRef(onResolved);
+  onResolvedRef.current = onResolved;
+
+  const runQueue = () => {
+    const head = queue.current[0];
+    if (!head || timer.current || pausedRef.current) return;
+    const id = window.setTimeout(() => {
+      timer.current = null;
+      queue.current.shift();
+      head.run();
+      runQueue();
+    }, head.delay);
+    timer.current = { id, startedAt: Date.now() };
   };
+  /** 実行中の予約を止め、残り時間を覚えておく。 */
+  const holdTimer = () => {
+    const current = timer.current;
+    if (!current) return;
+    window.clearTimeout(current.id);
+    timer.current = null;
+    const head = queue.current[0];
+    if (head) head.delay = Math.max(0, head.delay - (Date.now() - current.startedAt));
+  };
+  useEffect(() => {
+    if (paused) holdTimer();
+    else runQueue();
+  }, [paused]);
+
   /**
    * 解決依頼の世代。やり直し・アンマウントで進め、古い依頼の結果が後から届いても捨てる。
    * 予約中のタイマーもあわせて解除する。
@@ -65,12 +119,15 @@ export function useBoardTurn(
   const generation = useRef(0);
   const cancelPending = () => {
     generation.current++;
-    clearTimers();
+    holdTimer();
+    queue.current = [];
   };
   useEffect(() => cancelPending, []);
 
   const display = displayOverride ?? state;
   const busy = phase !== "operation";
+  /** 列車・出庫の指示を受け付けない。 */
+  const locked = busy || inputLocked || paused;
 
   const update = (mutate: (next: GameState) => void) => {
     setState((prev) => {
@@ -80,18 +137,24 @@ export function useBoardTurn(
     });
   };
 
-  const cycleTrain = (trainId: TrainId) =>
+  const cycleTrain = (trainId: TrainId) => {
+    const train = state.trains[trainId];
+    if (locked || !train) return;
+    const cycle = getTrainCycle(state.board, train);
+    const index = cycle.indexOf(getTrainOrder(state.board, train));
+    const order = cycle[(index + 1) % cycle.length] ?? "stop";
+    const control: TrainControl =
+      order === "stop" ? { motion: "stop", selectedEdgeId: null } : { motion: "go", selectedEdgeId: order };
     update((next) => {
-      const train = next.trains[trainId];
-      if (!train) return;
-      const cycle = getTrainCycle(next.board, train);
-      const index = cycle.indexOf(getTrainOrder(next.board, train));
-      const order = cycle[(index + 1) % cycle.length] ?? "stop";
-      train.control = order === "stop" ? { motion: "stop", selectedEdgeId: null } : { motion: "go", selectedEdgeId: order };
+      const target = next.trains[trainId];
+      if (target) target.control = control;
     });
+    onOrderAccepted?.(trainId, control);
+  };
 
   /** 拠点の出庫予約を、指定した方向（緑線・青線）だけ切り替える。もう一方の方向の予約は変えない。 */
-  const cycleExit = (facilityId: NodeId, line: LineColor) =>
+  const cycleExit = (facilityId: NodeId, line: LineColor) => {
+    if (locked) return;
     update((next) => {
       const facility = next.board.nodes[facilityId];
       if (!facility || !isFacility(facility) || !isExitReservable(facility)) return;
@@ -99,6 +162,7 @@ export function useBoardTurn(
       const index = cycle.indexOf(facility.exitReservation[line]);
       facility.exitReservation = { ...facility.exitReservation, [line]: cycle[(index + 1) % cycle.length] ?? null };
     });
+  };
 
   /** 解決結果を4段階の演出で見せてから、次のターンの状態にする。before は解決前の状態。 */
   const playResolution = (result: TurnResolvedMessage, before: GameState) => {
@@ -122,27 +186,27 @@ export function useBoardTurn(
 
     setFx(null);
     setPendingMessages(result.messages);
-    const at = (ms: number, fn: () => void) => timers.current.push(window.setTimeout(fn, ms));
-    at(CLOSING_MS, () => {
+    const after = (delay: number, run: () => void) => queue.current.push({ delay, run });
+    after(CLOSING_MS, () => {
       setPhase("resolving");
       playPhaseChange();
       setDisplayOverride(result.stages.afterMove);
       setFx({ ...base, step: "move" });
     });
-    at(CLOSING_MS + STEP_MS, () => {
+    after(STEP_MS, () => {
       setDisplayOverride(result.stages.afterCollect);
       setFx({ ...base, step: "collect" });
     });
-    at(CLOSING_MS + STEP_MS * 2, () => {
+    after(STEP_MS, () => {
       setFx({ ...base, step: "penalty" });
       // 自社に実際に加算された減点があるときだけ、減点表示の段階で1回鳴らす
       playPenaltyIfOwn(result.log.penaltyEvents, player);
     });
-    at(CLOSING_MS + STEP_MS * 3, () => {
+    after(STEP_MS, () => {
       setDisplayOverride(result.state);
       setFx({ ...base, step: "spawn" });
     });
-    at(CLOSING_MS + STEP_MS * 4 + 300, () => {
+    after(STEP_MS + 300, () => {
       const finished = result.state.turnState.timer.phase === "finished";
       // 協力プレイは次ターンの Ready 待ちへ（相手は準備済みとして扱う）。ソロプレイは従来どおり続けて操作できる
       setState(mode === "coop" && !finished ? markOpponentReady(result.state) : result.state);
@@ -150,12 +214,14 @@ export function useBoardTurn(
       setFx({ ...base, step: "done" });
       setLog({ turn: before.turnState.turn, messages: result.messages });
       setPhase(finished ? "finished" : mode === "coop" ? "ready" : "operation");
+      onResolvedRef.current?.(before, result.state);
     });
+    runQueue();
   };
 
-  /** 操作を締め切ってターンを解決する。解決を始めたら true、操作中でなく無視したら false。 */
+  /** 操作を締め切ってターンを解決する。解決を始めたら true、操作中でない・止められていて無視したら false。 */
   const next = (): boolean => {
-    if (busy) return false;
+    if (locked || turnLocked) return false;
     const before = state;
     // 結果が届くまでは「操作終了」の幕を出して操作を止める
     cancelPending();
@@ -198,6 +264,7 @@ export function useBoardTurn(
     display,
     phase,
     busy,
+    locked,
     fx,
     pendingMessages,
     log,
