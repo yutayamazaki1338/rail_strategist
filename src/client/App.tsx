@@ -7,11 +7,12 @@ import { BoardCanvas, CoopBoardCanvas } from "./components/BoardCanvas";
 import type { CoopRoomHandoff } from "./components/MatchingScreen";
 import { MatchingScreen } from "./components/MatchingScreen";
 import { SoloJoinScreen } from "./components/SoloJoinScreen";
+import { SoloModeMenu } from "./components/SoloModeMenu";
 import { TitleMenu } from "./components/TitleMenu";
-import { TutorialMenu } from "./components/TutorialMenu";
 import { createCoopSampleState } from "./mocks/mockMatchmaking";
-import { createTutorialState, type TutorialStage } from "./mocks/tutorialStages";
 import type { CoopRoomSession, RoomSession } from "./network/roomClient";
+import { StoryScreen } from "./story/StoryScreen";
+import { STORY_STAGES } from "./story/storyStages";
 import "./components/Screens.css";
 
 /**
@@ -26,8 +27,11 @@ type Screen =
   /** 起動・再読み込み直後の音量注意（無音）。「了解」でタイトルへ進む。ゲーム内からのタイトル復帰では挟まない。 */
   | { name: "startupWarning" }
   | { name: "title" }
-  | { name: "tutorialMenu" }
-  | { name: "tutorial"; stage: TutorialStage; initialState: GameState }
+  /** ソロプレイのモード選択（通常プレイ／ストーリーモード）。 */
+  | { name: "soloMenu" }
+  | { name: "storyStages" }
+  /** ストーリーのステージ。進行は StoryScreen が持ち、離れると破棄する。 */
+  | { name: "story"; stageId: string }
   | { name: "boardPreview" }
   | { name: "joining" }
   | { name: "matching" }
@@ -40,13 +44,14 @@ type Screen =
 
 /**
  * 画面エントリ。タイトル → 運行盤面 の流れを切り替える。
+ * - ストーリー：ソロのモード選択からステージを選び、ブラウザ内だけで進める（docs/20）。
  * - ソロ：サーバーの対戦ルームに入室し、受け取った初期盤面で運行画面を開く（docs/12）。
  * - 協力プレイ（人同士）：マッチング画面で入室した協力プレイ用ルームの接続を引き取り、担当会社とともに
  *   サーバー同期の運行画面へ渡す（docs/13、docs/15）。接続は運行画面の間だけ保持し、退出は運行画面が行う。
  * - 協力プレイ（Bot相手）：接続は保持するが、盤面とターン解決は従来のサンプル（モック）のまま（docs/14）。
  * 入室期限切れの通知が届いたら、どちらも接続を閉じて知らせる。
  * 画面を切り替えるたびに各画面を作り直すため、再入室は新しいルーム・初期状態から始まる。
- * 音量設定（docs/18）：タイトルと各運行画面の「設定」ボタンから、画面に重ねて開く。画面の状態とは独立しており、
+ * 音量設定（docs/18）：タイトルと各運行画面の「設定」ボタン、ストーリーの設定アイコン・Esc から、画面に重ねて開く。画面の状態とは独立しており、
  * 開閉しても運行画面は再マウントしない（接続・操作の下書き・持ち時間はそのまま）。
  */
 export function App() {
@@ -56,7 +61,7 @@ export function App() {
   /** マッチング成立後（運行画面に入るまで無音にする区間）か。マッチング画面から通知される。 */
   const [matched, setMatched] = useState(false);
   const toTitle = () => setScreen({ name: "title" });
-  const toTutorialMenu = () => setScreen({ name: "tutorialMenu" });
+  const toSoloMenu = () => setScreen({ name: "soloMenu" });
 
   // 音量設定：保存値の復元は最初の再生より前（初回描画）に済ませる。画面遷移とは独立して開閉する
   const [volumes, setVolumes] = useState(getAudioVolumes);
@@ -71,10 +76,11 @@ export function App() {
     setVolumes(getAudioVolumes());
   };
 
-  // 画面に対応するBGMだけを流す（ソロ・プレビュー・入室期限切れは無音。docs/18 1章）
+  // 画面に対応するBGMだけを流す（ソロ・プレビュー・入室期限切れは無音。docs/18 1章）。
+  // ストーリー中は台本に従って StoryScreen が切り替える（undefined）
   const bgm = bgmFor(screen, matched);
   useEffect(() => {
-    setBgm(bgm);
+    if (bgm !== undefined) setBgm(bgm);
   }, [bgm]);
 
   // 通常のボタンの操作で共通クリック音を鳴らす。専用音のボタン（汽笛）は対象外
@@ -135,30 +141,29 @@ export function App() {
     case "title":
       return (
         <TitleMenu
-          onTutorial={toTutorialMenu}
-          onSolo={() => setScreen({ name: "joining" })}
+          onSolo={toSoloMenu}
           onCoop={() => setScreen({ name: "matching" })}
           onPreview={BoardDesignPreview ? () => setScreen({ name: "boardPreview" }) : undefined}
           onOpenSettings={openSettings}
         />
       );
-    case "tutorialMenu":
+    case "soloMenu":
+    case "storyStages":
       return (
-        <TutorialMenu
-          onSelect={(stage) => setScreen({ name: "tutorial", stage, initialState: createTutorialState(stage.id) })}
-          onExit={toTitle}
+        <SoloModeMenu
+          view={screen.name === "soloMenu" ? "mode" : "stages"}
+          onNormal={() => setScreen({ name: "joining" })}
+          onStory={() => setScreen({ name: "storyStages" })}
+          onSelectStage={(stageId) => setScreen({ name: "story", stageId })}
+          onBack={screen.name === "soloMenu" ? toTitle : toSoloMenu}
         />
       );
-    case "tutorial":
-      return (
-        <BoardCanvas
-          key={screen.stage.id}
-          initialState={screen.initialState}
-          tutorial={screen.stage}
-          onExit={toTutorialMenu}
-          onOpenSettings={openSettings}
-        />
-      );
+    case "story": {
+      const stage = STORY_STAGES.find((s) => s.id === screen.stageId);
+      return stage ? (
+        <StoryScreen stage={stage} paused={settingsOpen} onOpenSettings={openSettings} onExit={toTitle} />
+      ) : null;
+    }
     case "boardPreview":
       // 開発時のみ到達できる（本番ビルドでは onPreview が渡らず、この画面へ遷移しない）
       return BoardDesignPreview ? (
@@ -225,17 +230,32 @@ export function App() {
           onChange={changeVolume}
           onClose={() => setSettingsOpen(false)}
           returnFocusTo={settingsTrigger}
+          onReturnToTitle={
+            screen.name === "story"
+              ? () => {
+                  setSettingsOpen(false);
+                  toTitle();
+                }
+              : undefined
+          }
         />
       )}
     </>
   );
 }
 
-/** 画面に対応するBGM。タイトルとマッチング成立前は同じ曲、成立後は無音、協力プレイの運行画面は運行用の曲。 */
-function bgmFor(screen: Screen, matched: boolean): BgmTrack | null {
+/**
+ * 画面に対応するBGM。タイトル・ソロのモード選択とステージ選択・マッチング成立前は同じ曲、成立後は無音、
+ * 協力プレイの運行画面は運行用の曲。ストーリー中は undefined（ここでは切り替えない）。
+ */
+function bgmFor(screen: Screen, matched: boolean): BgmTrack | null | undefined {
   switch (screen.name) {
     case "title":
+    case "soloMenu":
+    case "storyStages":
       return "title";
+    case "story":
+      return undefined;
     case "matching":
       return matched ? null : "title";
     case "game":
