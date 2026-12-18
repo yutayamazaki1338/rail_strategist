@@ -15,9 +15,7 @@
   --bc-line-soft: #e2d7c1;
 
   --bc-green: #3f8a57;
-  --bc-green-soft: #dcebdc;
   --bc-blue: #3a6aa3;
-  --bc-blue-soft: #dbe5f1;
   --bc-yellow: #dca128;
   --bc-depot: #84668f;
   --bc-depot-soft: #efe6f0;
@@ -240,7 +238,6 @@ body {
 .bc-ground { fill: var(--bc-ground); }
 
 /* パレット：壁と屋根の色だけを切り替える */
-.bc-scn { --scn-wall: #e8dcc2; --scn-roof: #8a5a44; --scn-brick: #b7795f; }
 .bc-scn--pal-sea { --scn-wall: #e9e6da; --scn-roof: #55707c; --scn-brick: #a9887a; }
 .bc-scn--pal-meadow { --scn-wall: #efe3c6; --scn-roof: #9a6b45; --scn-brick: #b8805c; }
 .bc-scn--pal-brick { --scn-wall: #e6d3bd; --scn-roof: #6f4a41; --scn-brick: #b26a55; }
@@ -510,7 +507,7 @@ body {
 .bc-train__chimney,
 .bc-train__smokebox,
 .bc-train__roof { fill: #33302c; }
-.bc-train__dome { fill: var(--bc-royal); }
+.bc-train__dome,
 .bc-train__trim { fill: var(--bc-royal); }
 .bc-train__wheel { fill: #3b342c; stroke: #fffaf0; stroke-width: 1; }
 .bc-train__id {
@@ -610,6 +607,7 @@ body {
 .bc-legend__item--blue { color: var(--bc-blue); font-weight: 700; }
 .bc-legend__item--depot { color: var(--bc-depot); font-weight: 700; }
 .bc-legend__item--arrow { color: var(--bc-accent); font-weight: 700; }
+.bc-legend__item--occupied { color: var(--bc-accent); font-weight: 700; }
 
 /* ---------- サイドバー ---------- */
 .bc-side {
