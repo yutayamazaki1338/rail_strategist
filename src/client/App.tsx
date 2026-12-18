@@ -123,8 +123,7 @@ export function App() {
   const renderScreen = (): ReactNode => {
   switch (screen.name) {
     case "startupWarning":
-      // 「了解」の操作の中で同期的にタイトルBGMの再生を試みる（再生の許可はこの操作から得る）。
-      // 画面変更後の useEffect も同じ曲を指定するが、setBgm が重複再生を防ぐ
+      // 再生の許可は「了解」の操作から得るので、その中で同期的にタイトルBGMを始める
       return (
         <StartupVolumeWarningScreen
           onAcknowledge={() => {
@@ -246,11 +245,7 @@ function bgmFor(screen: Screen, matched: boolean): BgmTrack | null {
   }
 }
 
-/**
- * 起動時の音量注意（docs/09、docs/18）。この画面では BGM・効果音を鳴らさない。
- * 進めるのは「了解」ボタンの操作（クリック・タップ・Enter・Space）だけで、背景の操作では進まない。
- * 「了解」には専用の属性を付け、共通クリック音を鳴らさない（共通音はキャプチャ段階で判定される）。
- */
+/** 起動時の音量注意（docs/09、docs/18）。無音で、「了解」ボタンの操作だけでタイトルへ進む。 */
 function StartupVolumeWarningScreen({ onAcknowledge }: { onAcknowledge: () => void }) {
   return (
     <div className="sc-screen">
@@ -260,7 +255,7 @@ function StartupVolumeWarningScreen({ onAcknowledge }: { onAcknowledge: () => vo
           <p className="sc-search__note">
             大きな音が出ることがありますので、端末の音量を下げるか、ゲーム内の「設定」で音量を調整してください。
           </p>
-          <button type="button" className="sc-primary" data-exclusive-sound="" onClick={onAcknowledge}>
+          <button type="button" className="sc-primary" {...{ [EXCLUSIVE_SOUND_ATTR]: "" }} onClick={onAcknowledge}>
             了解
           </button>
         </section>
