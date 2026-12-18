@@ -41,18 +41,23 @@ export function RouteArrows({
       arrows.push({ id: edge.id, cls: `is-exit${warn ? " is-warn" : ""}`, marker: warn ? "bc-head-warn" : "bc-head" });
     }
   }
+  // 線路や景観の上でも読めるよう、矢印と同じ経路の縁取りを下に敷く。すべての縁取りを先に描き、矢印を隠さない
+  const paths = [
+    ...ghostEdges.map((id) => ({ key: `ghost-${id}`, id, cls: "is-ghost", marker: "bc-head-ghost" })),
+    ...arrows.map((a) => ({ ...a, key: a.id as string })),
+  ].flatMap((a) => {
+    const edge = board.edges[a.id];
+    const p = edge ? edgePath(edge, layout, 5) : null;
+    return p ? [{ ...a, d: p.d }] : [];
+  });
   return (
-    <g className="bc-layer-arrows">
-      {ghostEdges.map((id) => {
-        const edge = board.edges[id];
-        const p = edge ? edgePath(edge, layout, 5) : null;
-        return p ? <path key={`ghost-${id}`} d={p.d} className="bc-arrow is-ghost" markerEnd="url(#bc-head-ghost)" /> : null;
-      })}
-      {arrows.map((a) => {
-        const edge = board.edges[a.id];
-        const p = edge ? edgePath(edge, layout, 5) : null;
-        return p ? <path key={a.id} d={p.d} className={`bc-arrow ${a.cls}`} markerEnd={`url(#${a.marker})`} /> : null;
-      })}
+    <g className="bc-layer-arrows" pointerEvents="none">
+      {paths.map((a) => (
+        <path key={`halo-${a.key}`} d={a.d} className={`bc-arrow-halo ${a.cls}`} />
+      ))}
+      {paths.map((a) => (
+        <path key={a.key} d={a.d} className={`bc-arrow ${a.cls}`} markerEnd={`url(#${a.marker})`} />
+      ))}
     </g>
   );
 }
