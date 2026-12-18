@@ -1,6 +1,6 @@
 /*
- * 運行画面（モダン・カントリー調）
- * 生成り色の盤面に、枕木つきの線路・木製風の駅名看板・落ち着いた色の列車を置く。
+ * 運行画面（19世紀の英国鉄道を題材にした二次元の鉄道マップ）
+ * 低彩度の地面と沿線の景観の上に、道床・枕木・2本のレール、駅舎とホーム、蒸気列車を置く。
  */
 
 :root {
@@ -15,9 +15,7 @@
   --bc-line-soft: #e2d7c1;
 
   --bc-green: #3f8a57;
-  --bc-green-soft: #dcebdc;
   --bc-blue: #3a6aa3;
-  --bc-blue-soft: #dbe5f1;
   --bc-yellow: #dca128;
   --bc-depot: #84668f;
   --bc-depot-soft: #efe6f0;
@@ -35,7 +33,10 @@
   --bc-go: #4f9a5d;
   --bc-stop: #c0453b;
   --bc-danger: #c63d33;
-  --bc-sleeper: #a58f72;
+  --bc-sleeper: #7d6447;
+  --bc-ground: #e8e6cf; /* 盤面の地面 */
+  --bc-ballast: #cfc4ab; /* 道床 */
+  --bc-steel: #4b4a48; /* レール */
 }
 
 body {
@@ -220,11 +221,7 @@ body {
 
 .bc-board {
   position: relative;
-  background-color: var(--bc-board);
-  background-image:
-    linear-gradient(var(--bc-line-soft) 1px, transparent 1px),
-    linear-gradient(90deg, var(--bc-line-soft) 1px, transparent 1px);
-  background-size: 30px 30px;
+  background-color: var(--bc-ground);
   border: 3px solid var(--bc-board-edge);
   border-radius: 14px;
   box-shadow: 0 6px 0 #cdbf9f, 0 14px 24px rgba(60, 45, 25, 0.18);
@@ -235,15 +232,61 @@ body {
   user-select: none;
 }
 
+/* ---------- 景観（装飾のみ。入力を受けない） ---------- */
+.bc-layer-scenery,
+.bc-layer-rails { pointer-events: none; }
+.bc-ground { fill: var(--bc-ground); }
+
+/* パレット：壁と屋根の色だけを切り替える */
+.bc-scn--pal-sea { --scn-wall: #e9e6da; --scn-roof: #55707c; --scn-brick: #a9887a; }
+.bc-scn--pal-meadow { --scn-wall: #efe3c6; --scn-roof: #9a6b45; --scn-brick: #b8805c; }
+.bc-scn--pal-brick { --scn-wall: #e6d3bd; --scn-roof: #6f4a41; --scn-brick: #b26a55; }
+.bc-scn--pal-earth { --scn-wall: #e3d4b4; --scn-roof: #7b5c3c; --scn-brick: #a8774f; }
+.bc-scn--pal-town { --scn-wall: #ddd5c6; --scn-roof: #5e5a57; --scn-brick: #a46f60; }
+.bc-scn--pal-stone { --scn-wall: #dcd6c6; --scn-roof: #6d665c; --scn-brick: #a89c87; }
+
+.bc-scn__wall { fill: var(--scn-wall); }
+.bc-scn__brick { fill: var(--scn-brick); }
+.bc-scn__roof { fill: var(--scn-roof); }
+.bc-scn__chimney { fill: #8c5a48; }
+.bc-scn__window { fill: #7f98a3; }
+.bc-scn__door { fill: #6a503a; }
+.bc-scn__awning { fill: #c99a5b; }
+.bc-scn__clock { fill: #fffaf0; stroke: #4b4036; stroke-width: 2; }
+.bc-scn__timber { fill: none; stroke: #6a503a; stroke-width: 3; }
+.bc-scn__wood { fill: #a98a64; }
+.bc-scn__trunk { fill: #7b6048; }
+.bc-scn__leaf { fill: #8aa571; }
+.bc-scn__leaf-light { fill: #a0b884; }
+.bc-scn__hill { fill: #bcc096; }
+.bc-scn__hill-near { fill: #a9ae84; }
+.bc-scn__field { fill: #dccb8c; }
+.bc-scn__furrow { fill: none; stroke: #b59f62; stroke-width: 2.5; }
+.bc-scn__meadow { fill: #cbd6a6; }
+.bc-scn__grass { fill: none; stroke: #8fa368; stroke-width: 1.5; }
+.bc-scn__road { fill: #cdbb99; }
+.bc-scn__road-mark { fill: none; stroke: #f3ead3; stroke-width: 1.5; stroke-dasharray: 6 6; vector-effect: non-scaling-stroke; }
+.bc-scn__water { fill: #a9c7cf; }
+.bc-scn__wave { fill: none; stroke: #e6f1f2; stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+.bc-scn__sand { fill: #e6d6a8; }
+.bc-scn__stone { fill: #b3a996; }
+.bc-scn__stone-cap { fill: #928775; }
+
 /* ---------- 駅 ---------- */
-.bc-station__platform {
-  fill: #efe4cc;
+.bc-station__yard {
+  fill: rgba(244, 235, 212, 0.75);
   stroke: #cbb894;
-  stroke-width: 1.5;
+  stroke-width: 1;
+  transition: fill 0.3s, stroke 0.3s;
+}
+.bc-station__platform {
+  fill: #c9b695;
+  stroke: #8f7b5c;
+  stroke-width: 1;
   transition: fill 0.3s, stroke 0.3s;
 }
 .bc-station__post {
-  stroke: #b79f7a;
+  stroke: #8f7b5c;
   stroke-width: 2;
   stroke-dasharray: 2 4;
 }
@@ -255,8 +298,9 @@ body {
 .bc-sign__band { fill: var(--bc-company-a); }
 .bc-station--B .bc-sign__band { fill: var(--bc-company-b); }
 /* B社の駅：A社を標準とし、B社だけを上書きする（主要駅・中間駅はホームの高さで見分けられるため、構造のクラスにはスタイルを付けない）。
-   ホームの規則は、回収の強調（.bc-station.is-collected）と詳細度が同じなので、それより前に置く */
-.bc-station--B .bc-station__platform { fill: #e6ece4; stroke: #aebfb4; }
+   構内・ホームの規則は、回収の強調（.bc-station.is-collected）と詳細度が同じなので、それより前に置く */
+.bc-station--B .bc-station__yard { fill: rgba(229, 236, 226, 0.75); stroke: #aebfb4; }
+.bc-station--B .bc-station__platform { fill: #b9c1b4; stroke: #6f8279; }
 .bc-station--B .bc-sign__board { stroke: #3d5f66; }
 .bc-sign__name {
   font-size: 14px;
@@ -288,69 +332,75 @@ body {
   animation: bc-pop 0.5s ease-out;
 }
 
+.bc-station.is-collected .bc-station__yard,
 .bc-station.is-collected .bc-station__platform {
   fill: #fbe6b8;
   stroke: var(--bc-yellow);
   stroke-width: 3;
 }
+.bc-station.is-overflow .bc-station__yard,
 .bc-station.is-overflow .bc-station__platform,
 .bc-station.is-overflow .bc-sign__board {
   animation: bc-blink-red 0.5s ease-in-out 4;
 }
 
 /* ---------- 線路 ---------- */
-.bc-rail__bed {
+/* 同じ中心線に太さの違う線を重ねる：道床 → 枕木 → レールの外形 → 内側 → 内側の枕木 → 識別線 */
+.bc-rail path {
   fill: none;
-  stroke: var(--bc-sleeper);
-  stroke-width: 11;
-  stroke-dasharray: 3 5;
-  opacity: 0.55;
-}
-.bc-rail__line {
-  fill: none;
-  stroke-width: 4;
-  stroke-linecap: round;
   stroke-linejoin: round;
 }
+.bc-rail__bed { stroke: var(--bc-ballast); stroke-width: 18; }
+.bc-rail__sleeper { stroke: var(--bc-sleeper); stroke-width: 15; stroke-dasharray: 3 5; }
+.bc-rail__steel { stroke: var(--bc-steel); stroke-width: 10; }
+.bc-rail__gauge { stroke: var(--bc-ballast); stroke-width: 6; }
+.bc-rail__tie { stroke: var(--bc-sleeper); stroke-width: 6; stroke-dasharray: 3 5; }
+.bc-rail__line { stroke-width: 2.5; }
 .bc-rail--green .bc-rail__line { stroke: var(--bc-green); }
 .bc-rail--blue .bc-rail__line { stroke: var(--bc-blue); }
-.bc-rail--reversal .bc-rail__line { stroke-width: 3; stroke-dasharray: 8 4; }
-.bc-rail--depot .bc-rail__line {
-  stroke: var(--bc-depot);
-  stroke-width: 3;
-  stroke-dasharray: 6 4;
-}
-.bc-rail--depot .bc-rail__bed { opacity: 0.3; }
+.bc-rail--reversal .bc-rail__line { stroke-width: 3.5; stroke-dasharray: 8 4; }
+/* 拠点への線：道床を細くし、識別線を破線にする */
+.bc-rail--depot .bc-rail__bed { stroke-width: 14; opacity: 0.7; }
+.bc-rail--depot .bc-rail__line { stroke: var(--bc-depot); stroke-width: 3; stroke-dasharray: 6 4; }
 /* 積み込み基地・終点車庫への線は、拠点への線（bc-rail--depot）に重ねて色と形を変える */
-.bc-rail--cargo .bc-rail__line { stroke: var(--bc-freight); }
-.bc-rail--garage .bc-rail__line { stroke: var(--bc-garage); stroke-width: 4; stroke-dasharray: none; }
-.bc-rail--garage .bc-rail__bed { opacity: 0.55; }
-/* 直通境界につながる線路は、枕木を金色にして会社の境目を示す */
-.bc-rail--border .bc-rail__bed { stroke: var(--bc-royal); opacity: 0.8; }
+.bc-rail--cargo .bc-rail__line { stroke: var(--bc-freight); stroke-dasharray: 2 4; }
+.bc-rail--garage .bc-rail__line { stroke: var(--bc-garage); stroke-width: 3.5; stroke-dasharray: none; }
+/* 直通境界につながる線路は、道床と枕木を金色にして会社の境目を示す */
+.bc-rail--border .bc-rail__bed,
+.bc-rail--border .bc-rail__gauge { stroke: #e4cf8e; }
+.bc-rail--border .bc-rail__sleeper,
+.bc-rail--border .bc-rail__tie { stroke: var(--bc-royal); }
 .bc-rail__label {
   font-size: 15px;
   font-weight: 700;
-  fill: var(--bc-muted);
+  fill: var(--bc-ink);
+  paint-order: stroke;
+  stroke: var(--bc-board);
+  stroke-width: 4;
 }
 
-/* ---------- ブロック ---------- */
+/* ---------- ブロック（閉塞区間） ---------- */
+/* 範囲はレールが透ける薄い色にし、両端の境界標とラベルで区切りを示す */
 .bc-block__body {
-  stroke-width: 1.5;
+  fill: rgba(255, 250, 240, 0.28);
+  stroke: #8f7b5c;
+  stroke-width: 1;
 }
-.bc-block--station .bc-block__body { fill: #fbf6ea; stroke: #b9a684; }
-.bc-block--section.bc-block--green .bc-block__body,
-.bc-block--border.bc-block--green .bc-block__body { fill: var(--bc-green-soft); stroke: var(--bc-green); }
-.bc-block--section.bc-block--blue .bc-block__body,
-.bc-block--border.bc-block--blue .bc-block__body { fill: var(--bc-blue-soft); stroke: var(--bc-blue); }
+.bc-block--green .bc-block__body { stroke: var(--bc-green); }
+.bc-block--blue .bc-block__body { stroke: var(--bc-blue); }
+.bc-block__edge { fill: none; stroke: var(--bc-ink); stroke-width: 2; }
 .bc-block__label {
   font-size: 10px;
-  font-weight: 700;
-  fill: var(--bc-muted);
+  font-weight: 800;
+  fill: var(--bc-ink);
+  paint-order: stroke;
+  stroke: var(--bc-board);
+  stroke-width: 3;
 }
-.bc-block__label--inside { font-size: 9px; }
-/* 直通境界ブロックは、枠線を太く・ラベルを濃くして駅間ブロックと見分ける */
+.bc-block.is-occupied .bc-block__body { fill: rgba(240, 176, 62, 0.45); stroke: var(--bc-accent); stroke-width: 2.5; }
+/* 直通境界ブロックは、枠線を太くして駅間ブロックと見分ける。自社管轄は実線のまま */
 .bc-block--border .bc-block__body { stroke-width: 3; }
-.bc-block--border .bc-block__label { fill: var(--bc-ink); font-weight: 800; }
+.bc-block--border .bc-block__edge { stroke: var(--bc-royal); stroke-width: 4; }
 
 /* ---------- 拠点 ---------- */
 .bc-facility__body {
@@ -358,20 +408,16 @@ body {
   stroke: var(--bc-depot);
   stroke-width: 2;
 }
-.bc-facility__icon { fill: var(--bc-depot); }
 .bc-facility__name { font-size: 13px; font-weight: 800; fill: var(--bc-ink); }
 .bc-facility__count { font-size: 12px; font-weight: 700; fill: var(--bc-depot); }
 .bc-facility__note { font-size: 11px; fill: var(--bc-muted); }
 .bc-facility.is-blocked .bc-facility__body { animation: bc-blink-red 0.5s ease-in-out 4; }
 /* 積み込み基地（茶系）。港湾は青みがかった灰色、山岳は土色で見分ける（複合セレクタにして、書く順序に依存させない） */
 .bc-facility--cargoBase .bc-facility__body { fill: #eee8da; stroke: var(--bc-freight); }
-.bc-facility--cargoBase .bc-facility__icon { fill: var(--bc-freight); }
 .bc-facility--cargoBase .bc-facility__count { fill: var(--bc-garage); }
 .bc-facility--cargoBase.bc-facility--port .bc-facility__body { fill: #e2ecee; stroke: var(--bc-port); }
-.bc-facility--cargoBase.bc-facility--port .bc-facility__icon { fill: var(--bc-port); }
 .bc-facility--cargoBase.bc-facility--port .bc-facility__count { fill: #3f6270; }
 .bc-facility--cargoBase.bc-facility--mountain .bc-facility__body { fill: #ece5d3; stroke: var(--bc-mountain); }
-.bc-facility--cargoBase.bc-facility--mountain .bc-facility__icon { fill: var(--bc-mountain); }
 .bc-facility--cargoBase.bc-facility--mountain .bc-facility__count { fill: #6e5a38; }
 /* 終点車庫（焦げ茶の太い枠）。出庫ボタンは枠線と文字色だけを変え、予約中・ホバーの配色（詳細度が高い）は邪魔しない */
 .bc-facility--terminalGarage .bc-facility__body { fill: #e9e3d6; stroke: var(--bc-garage); stroke-width: 2.5; }
@@ -404,6 +450,15 @@ body {
 .bc-exit-btn--blue.is-reserved .bc-exit-btn__text { fill: #fff; }
 
 /* ---------- 進行先の矢印 ---------- */
+.bc-arrow-halo {
+  fill: none;
+  stroke: var(--bc-panel);
+  stroke-width: 8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+.bc-arrow-halo.is-ghost { stroke-width: 5.5; opacity: 0.6; }
 .bc-arrow {
   fill: none;
   stroke: var(--bc-accent);
@@ -436,7 +491,7 @@ body {
 .bc-train.is-clickable { cursor: pointer; }
 .bc-train__hit { fill: transparent; }
 .bc-train__car,
-.bc-train__loco { stroke: rgba(0, 0, 0, 0.35); stroke-width: 1; }
+.bc-train__loco { stroke: rgba(0, 0, 0, 0.45); stroke-width: 1; }
 .bc-train--owner-A .bc-train__car,
 .bc-train--owner-A .bc-train__loco { fill: var(--bc-company-a); }
 .bc-train--owner-B .bc-train__car,
@@ -449,6 +504,11 @@ body {
 .bc-train__window { fill: #fdf3d9; }
 .bc-train__stripe { fill: #f3e6c8; }
 .bc-train__coupler { fill: #4a4036; }
+.bc-train__chimney,
+.bc-train__smokebox,
+.bc-train__roof { fill: #33302c; }
+.bc-train__dome,
+.bc-train__trim { fill: var(--bc-royal); }
 .bc-train__wheel { fill: #3b342c; stroke: #fffaf0; stroke-width: 1; }
 .bc-train__id {
   font-size: 10px;
@@ -547,6 +607,7 @@ body {
 .bc-legend__item--blue { color: var(--bc-blue); font-weight: 700; }
 .bc-legend__item--depot { color: var(--bc-depot); font-weight: 700; }
 .bc-legend__item--arrow { color: var(--bc-accent); font-weight: 700; }
+.bc-legend__item--occupied { color: var(--bc-accent); font-weight: 700; }
 
 /* ---------- サイドバー ---------- */
 .bc-side {
@@ -694,10 +755,11 @@ body {
 
 /* 相手管轄の直通境界：列車・占有は非公開（空きの保証ではない）ことを破線と淡色で示す */
 .bc-block.is-hidden .bc-block__body {
-  fill: #ece6d8;
+  fill: rgba(150, 140, 122, 0.55);
   stroke: var(--bc-muted);
   stroke-dasharray: 5 3;
 }
+.bc-block.is-hidden .bc-block__edge { stroke: var(--bc-muted); stroke-dasharray: 3 2; }
 .bc-block.is-hidden .bc-block__label { fill: var(--bc-muted); }
 .bc-legend__item--hidden { color: var(--bc-muted); font-weight: 700; }
 

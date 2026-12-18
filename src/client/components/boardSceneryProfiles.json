@@ -1,0 +1,110 @@
+{
+  "version": 1,
+  "stations": {
+    "A-ST-FLINT": {
+      "theme": "coast",
+      "seed": 101,
+      "palette": "sea",
+      "counts": { "house": 4, "tree": 2 },
+      "landmarks": [
+        { "type": "water", "band": "bottom", "x": 0.5, "y": 0.72 },
+        { "type": "coastline", "band": "bottom", "x": 0.5, "y": 0.4 },
+        { "type": "pier", "band": "bottom", "x": 0.62, "y": 0.6 }
+      ]
+    },
+    "A-ST-ASH": {
+      "theme": "countryside",
+      "seed": 202,
+      "palette": "meadow",
+      "counts": { "house": 3, "tree": 6 },
+      "landmarks": [
+        { "type": "meadow", "band": "top", "x": 0.25, "y": 0.55 },
+        { "type": "meadow", "band": "bottom", "x": 0.75, "y": 0.5 },
+        { "type": "road", "band": "bottom", "x": 0.4, "y": 0.65 }
+      ]
+    },
+    "A-ST-FENTON": {
+      "theme": "river-town",
+      "seed": 303,
+      "palette": "stone",
+      "counts": { "oldHouse": 5, "tree": 3 },
+      "landmarks": [
+        { "type": "river", "band": "bottom", "x": 0.5, "y": 0.55 },
+        { "type": "stoneBridge", "band": "bottom", "x": 0.5, "y": 0.55 }
+      ]
+    },
+    "A-ST-WISTER": {
+      "theme": "suburb",
+      "seed": 404,
+      "palette": "brick",
+      "counts": { "brickHouse": 8, "tree": 3 },
+      "landmarks": [
+        { "type": "road", "band": "top", "x": 0.5, "y": 0.8 },
+        { "type": "road", "band": "bottom", "x": 0.5, "y": 0.5 }
+      ]
+    },
+    "A-ST-BEXLEY": {
+      "theme": "farm",
+      "seed": 505,
+      "palette": "earth",
+      "counts": { "farmhouse": 2, "forest": 2, "tree": 3 },
+      "landmarks": [
+        { "type": "field", "band": "top", "x": 0.3, "y": 0.55 },
+        { "type": "field", "band": "bottom", "x": 0.7, "y": 0.5 },
+        { "type": "river", "band": "bottom", "x": 0.18, "y": 0.55 }
+      ]
+    },
+    "B-ST-LARK": {
+      "theme": "commercial",
+      "seed": 606,
+      "palette": "town",
+      "counts": { "shop": 6, "warehouse": 3 },
+      "landmarks": [
+        { "type": "road", "band": "top", "x": 0.5, "y": 0.82 },
+        { "type": "road", "band": "bottom", "x": 0.5, "y": 0.55 }
+      ]
+    },
+    "B-ST-GREY": {
+      "theme": "hill",
+      "seed": 707,
+      "palette": "earth",
+      "counts": { "forest": 4, "tree": 4 },
+      "landmarks": [
+        { "type": "hill", "band": "top", "x": 0.3, "y": 0.6 },
+        { "type": "hill", "band": "top", "x": 0.7, "y": 0.6 },
+        { "type": "road", "band": "bottom", "x": 0.5, "y": 0.55 }
+      ]
+    },
+    "B-ST-ELMS": {
+      "theme": "vale",
+      "seed": 808,
+      "palette": "meadow",
+      "counts": { "farmhouse": 3, "tree": 4 },
+      "landmarks": [
+        { "type": "field", "band": "bottom", "x": 0.28, "y": 0.5 },
+        { "type": "meadow", "band": "top", "x": 0.7, "y": 0.55 },
+        { "type": "meadow", "band": "bottom", "x": 0.75, "y": 0.55 }
+      ]
+    },
+    "B-ST-THOMAS": {
+      "theme": "crossroads",
+      "seed": 909,
+      "palette": "stone",
+      "counts": { "house": 5, "tree": 3 },
+      "landmarks": [{ "type": "crossroad", "band": "bottom", "x": 0.5, "y": 0.5 }]
+    },
+    "B-ST-RAVEN": {
+      "theme": "city",
+      "seed": 1010,
+      "palette": "town",
+      "counts": { "commercial": 8, "shop": 6 },
+      "landmarks": [
+        { "type": "road", "band": "top", "x": 0.5, "y": 0.84 },
+        { "type": "road", "band": "bottom", "x": 0.5, "y": 0.5 }
+      ]
+    }
+  },
+  "practiceAliases": [
+    { "stageId": "stage-01", "boardId": "practice-mxsih5gk", "stationId": "central-station", "profileId": "A-ST-ASH" }
+  ]
+}

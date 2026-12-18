@@ -5,6 +5,7 @@
  * ノードの position（仮の論理座標）を拡大して配置し、駅エリアは構内ブロックの範囲から求める。
  * 左端は表示対象のノードの最小 x に合わせる。担当会社別の公開盤面（B社など）で、非公開側の幅の空白を作らない（docs/15 4.2章）。
  * 駅名看板と待機スロットは、読みやすさのため盤面上部の帯にそろえて置く（08_operation_screen.md 1章）。
+ * 盤面の最上部と最下部には景観専用の帯を取り、文字・線路・操作要素を置かない（docs/21 4.2章）。
  */
 
 import type {
@@ -19,19 +20,28 @@ import type {
 } from "../../shared/types/board";
 import { LINE_DIRECTIONS, isBlock } from "../../shared/types/board";
 
+/** 景観専用の帯の高さ（px）。上下で同じ。 */
+const SCENERY_H = 96;
+
 /** レイアウトの基本寸法（px）。 */
 export const LAYOUT = {
   colW: 150,
-  rowH: 66,
-  padX: 96,
-  /** 1行目のブロックの中心 y。上部は駅名看板・待機スロットの帯。 */
-  padTop: 168,
-  padBottom: 40,
+  rowH: 88,
+  padX: 120,
+  sceneryH: SCENERY_H,
+  /** 1行目のブロックの中心 y。上部は景観の帯・駅名看板・待機スロット・駅舎。 */
+  padTop: SCENERY_H + 168,
   /** 駅名看板の上端 y。 */
-  signTop: 14,
+  signTop: SCENERY_H + 14,
   signH: 34,
   /** 待機スロット列の中心 y。 */
-  slotsY: 72,
+  slotsY: SCENERY_H + 72,
+  /** ブロックの中心から区間・番線ラベルのベースラインまで。列車の絵と列車IDより下に置く。 */
+  labelDy: 38,
+  /** ブロックの中心から、そのブロックの表示が占める下端まで。 */
+  blockBelow: 44,
+  /** 最下端の表示と下の景観帯との間隔。 */
+  bandGap: 8,
 } as const;
 
 /**
@@ -66,6 +76,14 @@ export interface StationLayout {
   h: number;
 }
 
+/** 矩形（左上の座標と大きさ）。 */
+export interface Rect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
 /** 横の範囲（左端 x と幅）。 */
 export interface Span {
   x: number;
@@ -81,6 +99,8 @@ export interface BoardLayout {
   companies: Partial<Record<CompanyId, Span>>;
   /** 会社間の直通境界ブロックが占める範囲。境界がない盤面は null。 */
   border: Span | null;
+  /** 装飾だけに使える上下の帯。 */
+  scenery: { top: Rect; bottom: Rect };
 }
 
 export interface Pt {
@@ -139,7 +159,8 @@ export function computeBoardLayout(board: Board): BoardLayout {
     const shape = isBlock(node) ? BLOCK_SHAPE[node.location] : FACILITY_SHAPE[node.facilityKind];
     const nl: NodeLayout = { id: node.id, shape, ...toPx(p.x, p.y, originX), ...SIZE[shape] };
     nodes[node.id] = nl;
-    bottom = Math.max(bottom, nl.cy + nl.h / 2);
+    const below = isBlock(node) ? LAYOUT.blockBelow : nl.h / 2;
+    bottom = Math.max(bottom, nl.cy + below);
   }
 
   const stations: Record<StationId, StationLayout> = {};
@@ -150,8 +171,8 @@ export function computeBoardLayout(board: Board): BoardLayout {
     const minY = Math.min(...blocks.map((b) => b.cy));
     const maxYb = Math.max(...blocks.map((b) => b.cy));
     const w = SIZE.platform.w + 24;
-    const y = minY - 30;
-    stations[station.id] = { id: station.id, cx, x: cx - w / 2, y, w, h: maxYb - minY + 60 };
+    const y = minY - 36;
+    stations[station.id] = { id: station.id, cx, x: cx - w / 2, y, w, h: maxYb - minY + 84 };
   }
 
   // 会社の領域と直通境界の横の範囲（ノードの枠の左右端から求める）
@@ -169,13 +190,20 @@ export function computeBoardLayout(board: Board): BoardLayout {
     companies[company] = toSpan(range);
   }
 
+  const width = LAYOUT.padX * 2 + (maxX - originX) * LAYOUT.colW;
+  const bandTop = bottom + LAYOUT.bandGap;
+
   return {
-    width: LAYOUT.padX * 2 + (maxX - originX) * LAYOUT.colW,
-    height: bottom + LAYOUT.padBottom,
+    width,
+    height: bandTop + LAYOUT.sceneryH,
     nodes,
     stations,
     companies,
     border: borderRange ? toSpan(borderRange) : null,
+    scenery: {
+      top: { x: 0, y: 0, w: width, h: LAYOUT.sceneryH },
+      bottom: { x: 0, y: bandTop, w: width, h: LAYOUT.sceneryH },
+    },
   };
 }
 

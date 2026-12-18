@@ -7,11 +7,15 @@ import type { BlockNode, Board, FacilityNode, LineColor, NodeId } from "../../sh
 import { getFacilityTrainCount, isBlock, isExitReservable } from "../../shared/types/board";
 import { getNodeDisplayName, getReservedExitEdges } from "../../shared/engine/resolveSampleTurn";
 import type { NodeLayout } from "./boardLayout";
+import { LAYOUT } from "./boardLayout";
 import { getExitLines } from "./boardOrders";
+import { FacilityArt } from "./BoardSceneryArt";
 
 /**
- * ブロック。hidden は協力プレイ（サーバー同期）で、直通境界の管轄を区別するときだけ渡す。
- * true は相手管轄（列車・占有は非公開で、空きの保証ではない）、false は自社管轄。省略すると従来の表示。
+ * ブロック（閉塞区間）。線路を覆わない薄い範囲と両端の境界標、ラベルで表す。ラベルは列車に隠れないよう下に置き、常に表示する。
+ * hidden は協力プレイ（サーバー同期）で、直通境界の管轄を区別するときだけ渡す。
+ * true は相手管轄（列車・占有は非公開で、空きの保証ではない）、false は自社管轄。省略すると区別しない。
+ * 相手管轄では、占有の有無にかかわらず同じ外観にする。
  */
 export function BlockShape({
   block,
@@ -26,36 +30,32 @@ export function BlockShape({
 }) {
   const x = node.cx - node.w / 2;
   const y = node.cy - node.h / 2;
+  const lineName = `${LINE_LABEL[block.line]}線`;
+  let label: string;
+  let title: string;
   if (block.location === "station") {
-    return (
-      <g className={`bc-block bc-block--station bc-block--${block.line}`}>
-        <rect x={x} y={y} width={node.w} height={node.h} rx={5} className="bc-block__body" />
-        {/* 列車がいるときは、列車のアイコンと重ならないよう番線名を隠す（ツールチップで確認できる） */}
-        {!occupied && (
-          <text x={x + 3} y={y - 4} className="bc-block__label">
-            {block.line === "green" ? "緑" : "青"}・{block.track === "main" ? "本線" : "待避線"}
-          </text>
-        )}
-        <title>
-          {block.line === "green" ? "緑線" : "青線"}
-          {block.track === "main" ? "本線" : "待避線"}
-        </title>
-      </g>
-    );
+    const track = block.track === "main" ? "本線" : "待避線";
+    label = block.label ?? `${LINE_LABEL[block.line]}・${track}`;
+    title = `${lineName}${track}`;
+  } else if (block.location === "section") {
+    label = block.label ?? `${block.line === "green" ? "G" : "B"}${block.index}`;
+    title = `${lineName} 駅間 ${label}`;
+  } else {
+    // 直通境界は、列車を送り出す側と受け取る側の会社を示す（04 6.3章）
+    const jurisdiction = hidden === undefined ? "" : hidden ? "（相手管轄・列車と占有状況は非公開）" : "（自社管轄）";
+    label = hidden === undefined ? "境界" : hidden ? "相手管轄" : "自社境界";
+    title = `会社間境界 ${lineName} ${block.fromCompany}社 → ${block.toCompany}社${jurisdiction}`;
   }
-  const label =
-    block.location === "section" ? `${block.line === "green" ? "G" : "B"}${block.index}` : hidden ? "相手管轄" : "境界";
-  const jurisdiction = hidden === undefined ? "" : hidden ? "（相手管轄・列車と占有状況は非公開）" : "（自社管轄）";
+  const state = hidden ? " is-hidden" : occupied ? " is-occupied" : "";
   return (
-    <g className={`bc-block bc-block--${block.location} bc-block--${block.line}${hidden ? " is-hidden" : ""}`}>
-      <rect x={x} y={y} width={node.w} height={node.h} rx={node.h / 2} className="bc-block__body" />
-      <text x={x + 10} y={node.cy + 4} className="bc-block__label bc-block__label--inside">
+    <g className={`bc-block bc-block--${block.location} bc-block--${block.line}${state}`}>
+      <title>{title}</title>
+      <rect x={x} y={y} width={node.w} height={node.h} rx={4} className="bc-block__body" />
+      {/* 区間の両端の境界標 */}
+      <path d={`M ${x} ${y - 3} v ${node.h + 6} M ${x + node.w} ${y - 3} v ${node.h + 6}`} className="bc-block__edge" />
+      <text x={node.cx} y={node.cy + LAYOUT.labelDy} textAnchor="middle" className="bc-block__label">
         {label}
       </text>
-      {/* 直通境界は、列車を送り出す側と受け取る側の会社を示す（04 6.3章） */}
-      {block.location === "border" && (
-        <title>{`会社間境界 ${block.line === "green" ? "緑線" : "青線"} ${block.fromCompany}社 → ${block.toCompany}社${jurisdiction}`}</title>
-      )}
     </g>
   );
 }
@@ -153,13 +153,17 @@ export function FacilityShape({
     return { line, reserved, lineName, fullLabel, text, bx: x + 10 + i * (btnW + gap), canPress: !disabled && (count > 0 || reserved !== null) };
   });
   const variant = facility.facilityKind === "cargoBase" ? ` bc-facility--${facility.variant}` : "";
+  const artKind =
+    facility.facilityKind === "cargoBase" ? facility.variant : facility.facilityKind === "depot" ? "depot" : "garage";
+  // 建物は文字とボタンを避けて置く。終点車庫は枠内に余白がないため、枠の上に描く
+  const art = compact ? { x: node.cx - 24, y: y - 34, w: 48, h: 32 } : { x: x + 7, y: y + 6, w: 24, h: 24 };
 
   return (
     <g
       className={`bc-facility bc-facility--${facility.facilityKind} bc-facility--company-${facility.company}${variant}${blocked ? " is-blocked" : ""}`}
     >
       <rect x={x} y={y} width={node.w} height={node.h} rx={10} className="bc-facility__body" />
-      {!compact && <path d={`M ${x + 12} ${y + 20} l 8 -8 l 8 8 v 8 h -16 z`} className="bc-facility__icon" />}
+      <FacilityArt kind={artKind} {...art} />
       <text x={text.nameX} y={y + 23} textAnchor={text.nameAnchor} className="bc-facility__name">
         {name}
       </text>

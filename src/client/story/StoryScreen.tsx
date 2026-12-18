@@ -130,6 +130,8 @@ function StoryPlayer({
             objective: condition ? describeObjective(condition, initialState) : undefined,
             onOrderAccepted,
             onResolved,
+            // 駅の景観を選ぶための描画専用の文脈
+            sceneryContext: { stageId: stage.id, boardId: board!.boardId },
           }}
         />
       ) : (
