@@ -2,6 +2,8 @@
  * BGM・効果音（docs/18）。
  * - BGM：画面に対応する曲、またはストーリーの台本が指定した曲（URLとループ指定）を1つだけ流す（setBgm）。
  *   同じ曲の指定は再生位置を変えない（ループ指定だけ反映する）ので途切れない。
+ *   流れる曲は常に最大1つ：切り替え・停止のたびに他の曲を止め、以前の指定の再生完了・再試行は無効にする。
+ *   開発サーバーでこのモジュールが更新されるときも、更新前の曲を止める（disposeBgm）。
  *   自動再生が制限されたら、次のユーザー操作でその時点の曲を始める。再生に失敗しても画面操作は止めない。
  * - 汽笛：提供音源（steam-whistle.mp3）。残りの効果音は Web Audio で生成する。
  * - 音量：BGMと効果音を0〜100%で別々に持つ（getAudioVolumes / setAudioVolume）。変更は作成済み・次回作成の音声へ即時に反映し、
@@ -20,6 +22,8 @@ export type BgmTrack = "title" | "coop";
 export interface BgmSource {
   url: string;
   loop: boolean;
+  /** 再生区間。同じURLでも値が変われば先頭から流し直す。 */
+  session?: number;
 }
 
 const BGM_FILE: Record<BgmTrack, string> = {
@@ -104,7 +108,10 @@ export function setAudioVolume(kind: VolumeKind, value: number) {
 /** 曲のURL → 再生用の要素。 */
 const bgmElements: Record<string, HTMLAudioElement> = {};
 let wanted: BgmSource | null = null;
-let unlockArmed = false;
+/** 指定の世代。曲の切り替え・停止で進め、以前の指定の再生完了・再試行を無効にする。 */
+let generation = 0;
+/** 登録中の再試行を外す関数（登録していなければ null）。 */
+let disarmUnlock: (() => void) | null = null;
 
 function bgmElement({ url, loop }: BgmSource): HTMLAudioElement {
   let el = bgmElements[url];
@@ -134,29 +141,36 @@ function stopBgm(url: string) {
 function startWanted() {
   const source = wanted;
   if (!source) return;
+  const requested = generation;
+  const retryLater = () => {
+    if (requested === generation) armUnlock();
+  };
   try {
     const result = bgmElement(source).play();
-    result?.then(
-      () => {
-        // 再生を待つ間に別の曲へ移っていたら止める
-        if (wanted?.url !== source.url) stopBgm(source.url);
-      },
-      () => armUnlock(),
-    );
+    result?.then(() => {
+      // 再生を待つ間に別の曲へ移っていたら止める（同じ曲の指定し直しなら流したままにする）
+      if (wanted?.url !== source.url) stopBgm(source.url);
+    }, retryLater);
   } catch {
-    armUnlock();
+    retryLater();
   }
 }
 
 function armUnlock() {
-  if (unlockArmed || typeof window === "undefined") return;
-  unlockArmed = true;
-  const fire = () => {
+  if (disarmUnlock || typeof window === "undefined") return;
+  const requested = generation;
+  const disarm = () => {
     window.removeEventListener("pointerdown", fire, true);
     window.removeEventListener("keydown", fire, true);
-    unlockArmed = false;
+    disarmUnlock = null;
+  };
+  const fire = () => {
+    // 外した後に届いた操作では何もしない
+    if (requested !== generation) return;
+    disarm();
     startWanted();
   };
+  disarmUnlock = disarm;
   window.addEventListener("pointerdown", fire, true);
   window.addEventListener("keydown", fire, true);
 }
@@ -164,17 +178,31 @@ function armUnlock() {
 /** 画面に対応する曲、または台本が指定した曲へ切り替える。null は無音。 */
 export function setBgm(track: BgmTrack | BgmSource | null) {
   if (typeof window === "undefined") return;
-  const source = typeof track === "string" ? { url: audioUrl(BGM_FILE[track]), loop: true } : track;
+  const source: BgmSource | null = typeof track === "string" ? { url: audioUrl(BGM_FILE[track]), loop: true } : track;
   const previous = wanted;
   wanted = source;
-  if (source?.url === previous?.url) {
+  if (source?.url === previous?.url && source?.session === previous?.session) {
     const el = source && bgmElements[source.url];
     if (el) el.loop = source.loop;
     return;
   }
-  if (previous) stopBgm(previous.url);
+  generation++;
+  disarmUnlock?.();
+  // 同じ曲の流し直しも含めて、いったんすべて止めてから指定の曲だけを流す
+  Object.keys(bgmElements).forEach(stopBgm);
   startWanted();
 }
+
+/** すべてのBGMと再試行を破棄する。 */
+export function disposeBgm() {
+  generation++;
+  wanted = null;
+  disarmUnlock?.();
+  Object.keys(bgmElements).forEach(stopBgm);
+}
+
+// 開発サーバーの更新で、更新前のモジュールの曲が流れ続けないようにする
+import.meta.hot?.dispose(disposeBgm);
 
 // ---- 効果音 ----
 
