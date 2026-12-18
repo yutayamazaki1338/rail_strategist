@@ -20,6 +20,37 @@
 /* 右上の設定アイコンと上部バーの表示が重ならないようにする */
 .st-screen .bc-top { padding-right: 72px; }
 
+/*
+ * 練習盤面の中央配置（docs/20 10章）。左右の列を操作パネルと同じ幅にして、盤面の中心を画面の中心に合わせる。
+ * 会話と操作で縦スクロールバーの有無が変わっても横位置がずれないよう、両側にその幅を確保する。
+ */
+html:has(.st-screen--board) { scrollbar-gutter: stable both-edges; }
+.st-screen .bc-body {
+  display: grid;
+  grid-template-columns: 260px minmax(0, 1fr) 260px;
+}
+.st-screen .bc-stage {
+  grid-column: 2;
+  display: grid;
+  grid-template-columns: max-content;
+  /* 盤面が表示幅を超えるときは左端から並べ、横スクロールで両端まで届くようにする */
+  justify-content: safe center;
+}
+/* 凡例は盤面の幅で折り返して、盤面の下に揃える */
+.st-screen .bc-legend {
+  width: 0;
+  min-width: 100%;
+}
+.st-screen .bc-side { grid-column: 3; }
+
+/* 左右のパネル幅を確保すると盤面が収まらない画面では、操作パネルを盤面の下に置く */
+@media (max-width: 1399px) {
+  .st-screen .bc-body { grid-template-columns: minmax(0, 1fr); }
+  .st-screen .bc-stage,
+  .st-screen .bc-side { grid-column: 1; }
+  .st-screen .bc-side { width: 100%; }
+}
+
 .st-bg {
   position: fixed;
   inset: 0;
