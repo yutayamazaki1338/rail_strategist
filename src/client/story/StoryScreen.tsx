@@ -10,6 +10,7 @@ import { getTrainBlock, type TrainControl } from "../../shared/types/train";
 import type { BgmSource } from "../audio/gameAudio";
 import { BoardCanvas } from "../components/BoardCanvas";
 import { StoryDialogue, type Portrait } from "./StoryDialogue";
+import { collectStageImageUrls } from "./storyAssets";
 import { nextLine, notifyStory, startStory, type StoryCondition, type StoryProgress } from "./storyProgress";
 import { loadStoryStage, type LoadedStoryStage, type StoryStage } from "./storyStages";
 import "../components/AudioSettingsDialog.css";
@@ -70,10 +71,10 @@ function StoryPlayer({
   const gearRef = useRef<HTMLButtonElement>(null);
   const { mode, bgm, board, line, condition } = progress;
 
-  // 画像は開始時に読み込み、場面の切り替えで表示が遅れないようにする
+  // このステージの台本で使う画像は開始時に読み込み、場面の切り替えで表示が遅れないようにする
   useEffect(() => {
-    for (const url of [...Object.values(stage.backgrounds), ...Object.values(stage.portraits)]) new Image().src = url;
-  }, [stage]);
+    for (const url of collectStageImageUrls(loaded.commands, stage)) new Image().src = url;
+  }, [stage, loaded]);
 
   // BGM：台本の指示と再生区間を伝える。会話・盤面操作・設定の開閉では区間が変わらない。クリア時は無音になる
   const bgmUrl = bgm ? stage.bgm[bgm.track] : undefined;
