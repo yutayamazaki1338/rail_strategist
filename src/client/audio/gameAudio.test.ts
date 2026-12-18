@@ -380,3 +380,136 @@ describe("ストーリーのBGM", () => {
     expect(bgm.currentTime).toBe(0);
   });
 });
+
+describe("BGMは最大1曲（切り替え後に届く以前の要求）", () => {
+  const stage = { url: "/assets/stage.mp3", loop: true, session: 1 };
+  const other = { url: "/assets/other.mp3", loop: true, session: 2 };
+  const playing = () => FakeAudio.instances.filter((a) => !a.paused).map((a) => a.src);
+
+  /** play() の完了を手動で決める。要求の時点で再生状態になり、拒否したら停止に戻る。 */
+  function controlPlay() {
+    const requests: { resolve: () => void; reject: () => Promise<void> }[] = [];
+    vi.spyOn(FakeAudio.prototype, "play").mockImplementation(function (this: FakeAudio) {
+      this.paused = false;
+      return new Promise<void>((resolve, reject) => {
+        requests.push({
+          resolve: () => resolve(),
+          reject: async () => {
+            this.paused = true;
+            reject(new Error("NotAllowedError"));
+            await Promise.resolve();
+          },
+        });
+      });
+    });
+    return requests;
+  }
+
+  /** 登録中の再試行を実際に保持する window。gesture() はユーザー操作にあたる。 */
+  async function loadWithListeners() {
+    const audio = await load();
+    const listeners = new Set<() => void>();
+    vi.mocked(window.addEventListener).mockImplementation((_type, fn) => void listeners.add(fn as () => void));
+    vi.mocked(window.removeEventListener).mockImplementation((_type, fn) => void listeners.delete(fn as () => void));
+    return { audio, listeners, gesture: () => [...listeners].forEach((fn) => fn()) };
+  }
+
+  afterEach(() => vi.restoreAllMocks());
+
+  it("入場・退出を繰り返しても、タイトル曲かステージの曲の1曲だけが流れる", async () => {
+    const audio = await load();
+    audio.setBgm("title");
+    for (let run = 0; run < 3; run++) {
+      audio.setBgm(null);
+      expect(playing()).toEqual([]);
+      audio.setBgm(stage);
+      expect(playing()).toEqual([stage.url]);
+      audio.setBgm("title");
+      expect(playing()).toHaveLength(1);
+      expect(playing()[0]).toContain("evening-commute");
+    }
+    // 同じ曲の要素は使い回し、増えない
+    expect(FakeAudio.instances).toHaveLength(2);
+  });
+
+  it("切り替え後に以前の再生が完了しても、前の曲は流れない", async () => {
+    const audio = await load();
+    const requests = controlPlay();
+    audio.setBgm("title");
+    audio.setBgm(stage);
+    FakeAudio.instances[0]!.paused = false; // 遅れて再生が始まった状態
+    requests[0]!.resolve();
+    await Promise.resolve();
+    expect(playing()).toEqual([stage.url]);
+  });
+
+  it("切り替え後に届く以前の拒否では、再試行を登録しない", async () => {
+    const { audio, listeners, gesture } = await loadWithListeners();
+    const requests = controlPlay();
+    audio.setBgm("title");
+    audio.setBgm(stage);
+    await requests[0]!.reject();
+    expect(listeners.size).toBe(0);
+    gesture();
+    expect(playing()).toEqual([stage.url]);
+    expect(requests).toHaveLength(2);
+  });
+
+  it("切り替え前に登録した再試行は外れ、後から呼ばれても旧曲を再生しない", async () => {
+    const { audio, listeners } = await loadWithListeners();
+    const requests = controlPlay();
+    audio.setBgm("title");
+    await requests[0]!.reject();
+    const stale = [...listeners];
+    expect(stale).not.toHaveLength(0);
+    audio.setBgm(stage);
+    expect(listeners.size).toBe(0);
+    stale.forEach((fn) => fn());
+    expect(playing()).toEqual([stage.url]);
+    expect(requests).toHaveLength(2);
+  });
+
+  it("同じURLへの再入場には、前回の要求の拒否が干渉しない", async () => {
+    const { audio, listeners } = await loadWithListeners();
+    const requests = controlPlay();
+    audio.setBgm(stage);
+    audio.setBgm(null);
+    audio.setBgm(stage);
+    // 前回の拒否では再試行を登録せず、今回の要求の完了もそのまま反映する
+    await requests[0]!.reject();
+    expect(listeners.size).toBe(0);
+    FakeAudio.instances[0]!.paused = false;
+    requests[1]!.resolve();
+    await Promise.resolve();
+    expect(playing()).toEqual([stage.url]);
+  });
+
+  it("再生区間が変わると同じ曲でも先頭から流し、同じ区間では位置を保つ", async () => {
+    const audio = await load();
+    audio.setBgm(stage);
+    const bgm = FakeAudio.instances[0]!;
+    bgm.currentTime = 20;
+    audio.setBgm({ ...stage });
+    expect(bgm.currentTime).toBe(20);
+    audio.setBgm({ ...stage, session: 5 });
+    expect(bgm.currentTime).toBe(0);
+    expect(playing()).toEqual([stage.url]);
+    audio.setBgm(other);
+    expect(playing()).toEqual([other.url]);
+  });
+
+  it("disposeBgm は曲と再試行を破棄する（開発サーバーの更新）", async () => {
+    const { audio, listeners } = await loadWithListeners();
+    const requests = controlPlay();
+    audio.setBgm("title");
+    await requests[0]!.reject();
+    const stale = [...listeners];
+    audio.disposeBgm();
+    expect(listeners.size).toBe(0);
+    stale.forEach((fn) => fn());
+    expect(requests).toHaveLength(1);
+    audio.setBgm(stage);
+    audio.disposeBgm();
+    expect(playing()).toEqual([]);
+  });
+});
