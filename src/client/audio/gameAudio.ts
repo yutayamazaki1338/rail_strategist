@@ -1,6 +1,7 @@
 /**
  * BGM・効果音（docs/18）。
- * - BGM：画面に対応する曲を1つだけ流す（setBgm）。同じ曲の指定は何もしないので途切れない。
+ * - BGM：画面に対応する曲、またはストーリーの台本が指定した曲（URLとループ指定）を1つだけ流す（setBgm）。
+ *   同じ曲の指定は再生位置を変えない（ループ指定だけ反映する）ので途切れない。
  *   自動再生が制限されたら、次のユーザー操作でその時点の曲を始める。再生に失敗しても画面操作は止めない。
  * - 汽笛：提供音源（steam-whistle.mp3）。残りの効果音は Web Audio で生成する。
  * - 音量：BGMと効果音を0〜100%で別々に持つ（getAudioVolumes / setAudioVolume）。変更は作成済み・次回作成の音声へ即時に反映し、
@@ -14,6 +15,12 @@ import type { CompanyId, PenaltyEvent } from "../../shared/types/game";
 export const EXCLUSIVE_SOUND_ATTR = "data-exclusive-sound";
 
 export type BgmTrack = "title" | "coop";
+
+/** URLで指定する曲（ストーリーの台本のBGM）。 */
+export interface BgmSource {
+  url: string;
+  loop: boolean;
+}
 
 const BGM_FILE: Record<BgmTrack, string> = {
   title: "audio/evening-commute.mp3",
@@ -94,25 +101,26 @@ export function setAudioVolume(kind: VolumeKind, value: number) {
   if (typeof window !== "undefined") saveVolumes();
 }
 
-const bgmElements: Partial<Record<BgmTrack, HTMLAudioElement>> = {};
-let wanted: BgmTrack | null = null;
+/** 曲のURL → 再生用の要素。 */
+const bgmElements: Record<string, HTMLAudioElement> = {};
+let wanted: BgmSource | null = null;
 let unlockArmed = false;
 
-function bgmElement(track: BgmTrack): HTMLAudioElement {
-  let el = bgmElements[track];
+function bgmElement({ url, loop }: BgmSource): HTMLAudioElement {
+  let el = bgmElements[url];
   if (!el) {
     ensureVolumesLoaded();
-    el = new Audio(audioUrl(BGM_FILE[track]));
+    el = new Audio(url);
     el.volume = volumes.bgm / 100;
-    el.loop = true;
     el.preload = "auto";
-    bgmElements[track] = el;
+    bgmElements[url] = el;
   }
+  el.loop = loop;
   return el;
 }
 
-function stopBgm(track: BgmTrack) {
-  const el = bgmElements[track];
+function stopBgm(url: string) {
+  const el = bgmElements[url];
   if (!el) return;
   try {
     el.pause();
@@ -124,14 +132,14 @@ function stopBgm(track: BgmTrack) {
 
 /** 指定中の曲を再生する。拒否されたら、次のユーザー操作で再試行する。 */
 function startWanted() {
-  const track = wanted;
-  if (!track) return;
+  const source = wanted;
+  if (!source) return;
   try {
-    const result = bgmElement(track).play();
+    const result = bgmElement(source).play();
     result?.then(
       () => {
-        // 再生を待つ間に別の画面へ移っていたら止める
-        if (wanted !== track) stopBgm(track);
+        // 再生を待つ間に別の曲へ移っていたら止める
+        if (wanted?.url !== source.url) stopBgm(source.url);
       },
       () => armUnlock(),
     );
@@ -153,12 +161,21 @@ function armUnlock() {
   window.addEventListener("keydown", fire, true);
 }
 
-/** 画面に対応するBGMへ切り替える。null は無音。 */
-export function setBgm(track: BgmTrack | null) {
-  if (typeof window === "undefined" || track === wanted) return;
+/** 画面に対応する曲、または台本が指定した曲へ切り替える。null は無音。 */
+export function setBgm(track: BgmTrack | BgmSource | null) {
+  if (typeof window === "undefined") return;
+  const source = typeof track === "string" ? { url: audioUrl(BGM_FILE[track]), loop: true } : track;
   const previous = wanted;
-  wanted = track;
-  if (previous) stopBgm(previous);
+  if (source?.url === previous?.url) {
+    const el = source ? bgmElements[source.url] : undefined;
+    if (source && el) {
+      wanted = source;
+      el.loop = source.loop;
+    }
+    return;
+  }
+  wanted = source;
+  if (previous) stopBgm(previous.url);
   startWanted();
 }
 
