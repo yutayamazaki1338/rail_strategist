@@ -1,6 +1,6 @@
 /**
  * タイトルメニュー（モック）。
- * 鉄道の案内板を意識した意匠で、タイトルを主役にメニューを並べる（docs/22）。
+ * 画面全体を会社の掲示面にして、中央の操作部の周りに風刺の掲示物を散らす（docs/22 9章）。
  * - ソロプレイ：モード選択（通常プレイ／ストーリーモード）を開く。
  * - 協力プレイ：マッチング画面へ進む。
  * - 設定：音量設定を開く。開くコールバックが渡されたときだけ表示し、起点のボタンを渡す（閉じたあとのフォーカス戻し先）。
@@ -8,6 +8,7 @@
  */
 
 import { MenuPlate } from "./MenuPlate";
+import { SatireRegion } from "./MenuSatire";
 import "./AudioSettingsDialog.css";
 import "./Screens.css";
 
@@ -48,36 +49,43 @@ export function TitleMenu({
   };
   const items = import.meta.env.DEV && onPreview ? [...ITEMS, PREVIEW_ITEM] : ITEMS;
   return (
-    <div className="sc-screen">
-      <div className="sc-frame">
-        {/* タイトルの掲示板 */}
-        <header className="sc-board">
-          <span className="sc-board__kind">協力型 鉄道運行ボードゲーム</span>
-          <h1 className="sc-board__title">RAIL STRATEGIST</h1>
-          <div className="sc-board__row">
-            <span className="sc-board__tag sc-board__tag--a">A社</span>
-            <span className="sc-board__line">緑線 ◀ ・ ▶ 青線</span>
-            <span className="sc-board__tag sc-board__tag--b">B社</span>
-          </div>
-        </header>
+    <div className="sc-screen sc-satire-screen sc-title-satire">
+      <div className="sat-board">
+        {/* 操作部は読み上げと Tab の順で先頭に置き、掲示物はその周りに並べる */}
+        <div className="sat-desk">
+          <header className="sat-masthead">
+            <span className="sat-masthead__kicker">協力型 鉄道運行ボードゲーム</span>
+            <h1 className="sat-masthead__title">RAIL STRATEGIST</h1>
+            <div className="sc-board__row">
+              <span className="sc-board__tag sc-board__tag--a">A社</span>
+              <span className="sc-board__line">緑線 ◀ ・ ▶ 青線</span>
+              <span className="sc-board__tag sc-board__tag--b">B社</span>
+            </div>
+          </header>
 
-        {/* メインメニュー */}
-        <nav className="sc-menu" aria-label="メインメニュー">
-          {items.map(({ id, ...item }) => (
-            <MenuPlate key={id} {...item} onClick={handlers[id]} />
-          ))}
-        </nav>
+          {/* メインメニュー */}
+          <nav className="sc-menu" aria-label="メインメニュー">
+            {items.map(({ id, ...item }) => (
+              <MenuPlate key={id} {...item} onClick={handlers[id]} />
+            ))}
+          </nav>
 
-        {onOpenSettings && (
-          <button
-            type="button"
-            className="as-open"
-            aria-haspopup="dialog"
-            onClick={(event) => onOpenSettings(event.currentTarget)}
-          >
-            ⚙ 設定
-          </button>
-        )}
+          {onOpenSettings && (
+            <button
+              type="button"
+              className="as-open"
+              aria-haspopup="dialog"
+              onClick={(event) => onOpenSettings(event.currentTarget)}
+            >
+              ⚙ 設定
+            </button>
+          )}
+        </div>
+
+        <SatireRegion region="top" />
+        <SatireRegion region="left" />
+        <SatireRegion region="right" />
+        <SatireRegion region="bottom" />
       </div>
     </div>
   );
