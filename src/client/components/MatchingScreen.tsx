@@ -327,6 +327,7 @@ export function MatchingScreen({
           </section>
         ) : (
           <section className="sc-search" aria-live="polite">
+            <span className="sc-board__kind">お知らせ</span>
             <p className="sc-search__label">
               {view.status === "roomsFull"
                 ? "空きがありません"
