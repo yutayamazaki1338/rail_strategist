@@ -30,7 +30,7 @@ export function BlockShape({
 }) {
   const x = node.cx - node.w / 2;
   const y = node.cy - node.h / 2;
-  const lineName = block.line === "green" ? "緑線" : "青線";
+  const lineName = `${LINE_LABEL[block.line]}線`;
   let label: string;
   let title: string;
   if (block.location === "station") {
@@ -46,7 +46,7 @@ export function BlockShape({
     label = hidden === undefined ? "境界" : hidden ? "相手管轄" : "自社境界";
     title = `会社間境界 ${lineName} ${block.fromCompany}社 → ${block.toCompany}社${jurisdiction}`;
   }
-  const state = hidden ? " is-hidden" : `${hidden === false ? " is-own" : ""}${occupied ? " is-occupied" : ""}`;
+  const state = hidden ? " is-hidden" : occupied ? " is-occupied" : "";
   return (
     <g className={`bc-block bc-block--${block.location} bc-block--${block.line}${state}`}>
       <title>{title}</title>
