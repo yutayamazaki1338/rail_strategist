@@ -23,6 +23,8 @@ const BoardDesignPreview = import.meta.env.DEV
   : null;
 
 type Screen =
+  /** 起動・再読み込み直後の音量注意（無音）。「了解」でタイトルへ進む。ゲーム内からのタイトル復帰では挟まない。 */
+  | { name: "startupWarning" }
   | { name: "title" }
   | { name: "tutorialMenu" }
   | { name: "tutorial"; stage: TutorialStage; initialState: GameState }
@@ -48,7 +50,7 @@ type Screen =
  * 開閉しても運行画面は再マウントしない（接続・操作の下書き・持ち時間はそのまま）。
  */
 export function App() {
-  const [screen, setScreen] = useState<Screen>({ name: "title" });
+  const [screen, setScreen] = useState<Screen>({ name: "startupWarning" });
   /** 運行画面で保持中の協力プレイ用接続。退出したら null にし、それ以降に届く通知を無視する。 */
   const coopSessionRef = useRef<CoopRoomSession | null>(null);
   /** マッチング成立後（運行画面に入るまで無音にする区間）か。マッチング画面から通知される。 */
@@ -120,6 +122,17 @@ export function App() {
 
   const renderScreen = (): ReactNode => {
   switch (screen.name) {
+    case "startupWarning":
+      // 「了解」の操作の中で同期的にタイトルBGMの再生を試みる（再生の許可はこの操作から得る）。
+      // 画面変更後の useEffect も同じ曲を指定するが、setBgm が重複再生を防ぐ
+      return (
+        <StartupVolumeWarningScreen
+          onAcknowledge={() => {
+            setBgm("title");
+            toTitle();
+          }}
+        />
+      );
     case "title":
       return (
         <TitleMenu
@@ -231,6 +244,29 @@ function bgmFor(screen: Screen, matched: boolean): BgmTrack | null {
     default:
       return null;
   }
+}
+
+/**
+ * 起動時の音量注意（docs/09、docs/18）。この画面では BGM・効果音を鳴らさない。
+ * 進めるのは「了解」ボタンの操作（クリック・タップ・Enter・Space）だけで、背景の操作では進まない。
+ * 「了解」には専用の属性を付け、共通クリック音を鳴らさない（共通音はキャプチャ段階で判定される）。
+ */
+function StartupVolumeWarningScreen({ onAcknowledge }: { onAcknowledge: () => void }) {
+  return (
+    <div className="sc-screen">
+      <div className="sc-frame sc-frame--narrow">
+        <section className="sc-search">
+          <h1 className="sc-search__label">音量にご注意ください</h1>
+          <p className="sc-search__note">
+            大きな音が出ることがありますので、端末の音量を下げるか、ゲーム内の「設定」で音量を調整してください。
+          </p>
+          <button type="button" className="sc-primary" data-exclusive-sound="" onClick={onAcknowledge}>
+            了解
+          </button>
+        </section>
+      </div>
+    </div>
+  );
 }
 
 /** 協力プレイ用ルームに入室したあと、入室期限が切れたときの表示。 */
