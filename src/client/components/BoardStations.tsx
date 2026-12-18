@@ -1,5 +1,5 @@
 /**
- * 運行画面の駅レイヤー（描画の重ね順の最下層：ホーム・駅名看板・待機スロット）。
+ * 運行画面の駅レイヤー（景観の上・線路の下：構内・ホーム・駅舎・駅名看板・待機スロット）。
  * BoardCanvas.tsx から切り出した。スタイルは BoardCanvas.css のクラスを使う。
  */
 
@@ -8,11 +8,17 @@ import type { PassengerColor, PassengerCounts } from "../../shared/types/passeng
 import { PASSENGER_COLORS, getTotalPassengers } from "../../shared/types/passenger";
 import type { BoardLayout } from "./boardLayout";
 import { LAYOUT } from "./boardLayout";
+import { StationHouse } from "./BoardSceneryArt";
 import type { ResolutionFx } from "./resolutionFx";
 import { AFTER_SPAWN } from "./resolutionFx";
 
 const SLOT_W = 20;
 const SLOT_GAP = 5;
+
+/** 駅舎の大きさ。構内の上端の直上に置く（待機スロットの下に収まる高さ）。 */
+const HOUSE = { major: { w: 76, h: 42 }, intermediate: { w: 46, h: 34 } } as const;
+/** ホーム：線路の下側に、ブロックより少し長く敷く（レールの中心はふさがない）。 */
+const PLATFORM = { dy: 10, h: 10, over: 6 } as const;
 
 /** 駅構造の表示名（看板のツールチップ用）。 */
 const STRUCTURE_LABEL = { major: "主要駅", intermediate: "中間駅" } as const;
@@ -91,13 +97,38 @@ export function BoardStations({ board, layout, fx }: { board: Board; layout: Boa
         const collected = !!fx && fx.step === "collect" && fx.collected.has(station.id);
         const before = fx && AFTER_SPAWN.has(fx.step) ? fx.beforeSpawn[station.id] ?? null : null;
         const signW = signWidth(station.name);
+        const house = HOUSE[station.structure];
         const cls = `${overflow ? " is-overflow" : ""}${collected ? " is-collected" : ""}`;
         return (
           <g key={station.id} className={`bc-station bc-station--${station.company} bc-station--${station.structure}${cls}`}>
-            {/* 看板からホームへの支柱 */}
-            <line x1={s.cx} y1={LAYOUT.slotsY + 16} x2={s.cx} y2={s.y} className="bc-station__post" />
-            {/* ホーム */}
-            <rect x={s.x} y={s.y} width={s.w} height={s.h} rx={10} className="bc-station__platform" />
+            {/* 構内の地面 */}
+            <rect x={s.x} y={s.y} width={s.w} height={s.h} rx={10} className="bc-station__yard" />
+            {/* 看板から駅舎への支柱 */}
+            <line x1={s.cx} y1={LAYOUT.slotsY + 16} x2={s.cx} y2={s.y - house.h} className="bc-station__post" />
+            {/* 番線ごとのホーム（駅にある番線だけ） */}
+            {station.blockIds.map((id) => {
+              const n = layout.nodes[id];
+              return (
+                n && (
+                  <rect
+                    key={id}
+                    x={n.cx - n.w / 2 - PLATFORM.over}
+                    y={n.cy + PLATFORM.dy}
+                    width={n.w + PLATFORM.over * 2}
+                    height={PLATFORM.h}
+                    rx={2}
+                    className="bc-station__platform"
+                  />
+                )
+              );
+            })}
+            <StationHouse
+              major={station.structure === "major"}
+              x={s.cx - house.w / 2}
+              y={s.y - house.h}
+              w={house.w}
+              h={house.h}
+            />
             {/* 駅名看板 */}
             <g className="bc-sign">
               <title>{`${station.name}（${station.company}社・${STRUCTURE_LABEL[station.structure]}・最大待機${station.capacity}人）`}</title>
