@@ -1,12 +1,13 @@
 /**
  * ストーリーのステージ画面（docs/20）。台本の進行、同じ練習盤面での会話と操作、BGM、設定、クリアをまとめる。
+ * BGMは再生せず、台本の現在の指示を onBgmChange で伝える（再生は App が決める）。
  * 進行と盤面の状態はこの画面が持つので、画面を離れると破棄され、次に開くと冒頭から始まる。
  */
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { GameState } from "../../shared/types/game";
 import { getTrainBlock, type TrainControl } from "../../shared/types/train";
-import { setBgm } from "../audio/gameAudio";
+import type { BgmSource } from "../audio/gameAudio";
 import { BoardCanvas } from "../components/BoardCanvas";
 import { StoryDialogue, type Portrait } from "./StoryDialogue";
 import { nextLine, notifyStory, startStory, type StoryCondition, type StoryProgress } from "./storyProgress";
@@ -20,6 +21,8 @@ interface StoryScreenProps {
   paused: boolean;
   onOpenSettings: (trigger: HTMLElement) => void;
   onExit: () => void;
+  /** 台本が指定している曲（無音は null）。指定が変わるたびに呼ぶ。 */
+  onBgmChange: (source: BgmSource | null) => void;
 }
 
 export function StoryScreen(props: StoryScreenProps) {
@@ -61,6 +64,7 @@ function StoryPlayer({
   paused,
   onOpenSettings,
   onExit,
+  onBgmChange,
 }: StoryScreenProps & { loaded: LoadedStoryStage }) {
   const [progress, setProgress] = useState<StoryProgress>(() => startStory(loaded.commands));
   const gearRef = useRef<HTMLButtonElement>(null);
@@ -71,20 +75,11 @@ function StoryPlayer({
     for (const url of [...Object.values(stage.backgrounds), ...Object.values(stage.portraits)]) new Image().src = url;
   }, [stage]);
 
-  // BGM：同じ再生区間の間は位置を保ち、停止後の再生や曲の切り替えは先頭から
-  const bgmSession = useRef<number | null>(null);
+  // BGM：台本の指示と再生区間を伝える。会話・盤面操作・設定の開閉では区間が変わらない。クリア時は無音になる
+  const bgmUrl = bgm ? stage.bgm[bgm.track] : undefined;
   useEffect(() => {
-    const url = bgm ? stage.bgm[bgm.track] : undefined;
-    if (!bgm || !url) {
-      setBgm(null);
-      bgmSession.current = null;
-      return;
-    }
-    if (bgmSession.current !== bgm.session) setBgm(null);
-    bgmSession.current = bgm.session;
-    setBgm({ url, loop: bgm.loop });
-  }, [stage, bgm?.track, bgm?.loop, bgm?.session]);
-  useEffect(() => () => setBgm(null), []);
+    onBgmChange(bgm && bgmUrl ? { url: bgmUrl, loop: bgm.loop, session: bgm.session } : null);
+  }, [bgmUrl, bgm?.loop, bgm?.session]);
 
   // Esc で設定を開く。開いている間の Esc はダイアログが受け取って閉じる
   useEffect(() => {
