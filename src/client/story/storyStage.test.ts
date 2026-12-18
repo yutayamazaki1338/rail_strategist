@@ -88,7 +88,12 @@ describe("ステージ1の通し進行", () => {
     state = reach.after;
     expect(blockOf(state)).toBe("dn-03");
     progress = notifyStory(progress, reach.event);
+    expect(progress.mode).toBe("dialogue");
+    const stopInstructions = readLines(progress);
+    expect(stopInstructions.lines[0]).toContain("列車が駅に入りましたね");
+    progress = stopInstructions.progress;
     expect(progress.condition).toMatchObject({ type: "awaitStop" });
+    expect(progress.board?.generation).toBe(shown);
 
     // 進行の指示では達成しない
     progress = notifyStory(progress, { ...stopOrder, key: "order:0", motion: "go" });
@@ -100,7 +105,7 @@ describe("ステージ1の通し進行", () => {
 
     const talk = readLines(progress);
     progress = talk.progress;
-    expect(talk.tracks).toEqual(["Punctuality_at_Platform_Four"]);
+    expect(talk.tracks).toEqual(["3Miscalculation_on_Platform_Four", "Punctuality_at_Platform_Four"]);
     expect(progress.condition).toMatchObject({ type: "awaitReach", blockId: "dn-04" });
     expect(progress.board?.generation).toBe(shown);
 

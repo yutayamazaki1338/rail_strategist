@@ -1,8 +1,8 @@
 import type { GameState } from "../../shared/types/game";
 import { parsePracticeBoards } from "./practiceBoard";
 import { parseStoryScript, type StoryCommand, type StoryError } from "./storyScript";
-import stageOneScript from "../../../docs/assets/story/stage-01/ステージ1 (2).txt?raw";
-import stageOneBoards from "../../../docs/assets/story/stage-01/ステージ1.boards (2).json?raw";
+import stageOneScript from "../../../docs/assets/story/stage-01/ステージ1_99.txt?raw";
+import stageOneBoards from "../../../docs/assets/story/stage-01/ステージ1_99.boards.json?raw";
 import stationBackground from "../../../docs/assets/story/stage-01/アッシュベリーコモンの駅舎.png?url";
 import signalRoomBackground from "../../../docs/assets/story/stage-01/鉄道信号室.png?url";
 import thomasPortrait from "../../../docs/assets/story/stage-01/トーマス・リード.png?url";
@@ -18,8 +18,8 @@ export const STORY_STAGES = [
   {
     id: "stage-01",
     title: "1.駅長就任！",
-    scriptFile: "ステージ1 (2).txt",
-    boardsFile: "ステージ1.boards (2).json",
+    scriptFile: "ステージ1_99.txt",
+    boardsFile: "ステージ1_99.boards.json",
     scriptSource: stageOneScript,
     boardsSource: stageOneBoards,
     backgrounds: {
