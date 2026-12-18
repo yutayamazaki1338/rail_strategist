@@ -5,13 +5,13 @@
  */
 
 import { STORY_STAGES } from "../story/storyStages";
-import { MenuPlate } from "./TitleMenu";
+import { MenuPlate } from "./MenuPlate";
 import "./Screens.css";
 
 interface Plate {
   id: string;
   name: string;
-  reading: string;
+  reading?: string;
   description: string;
   onClick: () => void;
 }
@@ -39,7 +39,6 @@ export function SoloModeMenu({
       : STORY_STAGES.map((stage) => ({
           id: stage.id,
           name: stage.title,
-          reading: stage.id.toUpperCase(),
           description: "駅舎の場面から始める",
           onClick: () => onSelectStage(stage.id),
         }));
@@ -53,8 +52,8 @@ export function SoloModeMenu({
         </header>
 
         <nav className="sc-menu" aria-label={view === "mode" ? "モード選択" : "ステージ選択"}>
-          {plates.map(({ id, ...plate }, i) => (
-            <MenuPlate key={id} no={i + 1} {...plate} />
+          {plates.map(({ id, ...plate }) => (
+            <MenuPlate key={id} {...plate} />
           ))}
         </nav>
 
