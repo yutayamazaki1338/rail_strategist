@@ -315,6 +315,18 @@ describe("景観の帯とラベルの余白", () => {
     });
   });
 
+  it("全盤面の高さは 640px 以内に収まる（ツールバーを除く 1920×1080 の画面向け）", () => {
+    expect(fullLayout.height).toBeLessThanOrEqual(640);
+  });
+
+  it("景観帯・駅名看板・待機スロット・駅舎・1行目の列車は、上から重ならずに並ぶ", () => {
+    // 駅舎（主要駅の高さ 42px）は構内の上端（1行目の中心の 36px 上）の直上に置く
+    const houseTop = LAYOUT.padTop - 36 - 42;
+    expect(LAYOUT.signTop).toBeGreaterThan(LAYOUT.sceneryH);
+    expect(LAYOUT.signTop + LAYOUT.signH).toBeLessThanOrEqual(LAYOUT.slotsY - 13);
+    expect(houseTop).toBeGreaterThanOrEqual(LAYOUT.slotsY + 13);
+  });
+
   it("上の行のラベルは、下の行の列車アイコンに重ならない", () => {
     // 列車は中心の 34px 上から描く
     expect(LAYOUT.labelDy + 4).toBeLessThan(LAYOUT.rowH - 34);
