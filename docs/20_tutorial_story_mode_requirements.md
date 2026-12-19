@@ -77,7 +77,7 @@ BGMは台本の再生・停止・ループの指定に従う。同じ再生指�
 | 立ち絵 | `トーマス・リード.png`、`モリー・フィンチ.png`、`エレノア・ウォード.png`。`レジナルド・ペンバートン.png` も参照用に保管する。ステージ1の台本ではペンバートンの立ち絵は登場しない。 |
 | BGM | `Punctuality_at_Platform_Four`、`2The_Mannerly_Tussle`、`3Miscalculation_on_Platform_Four`、`4Punctual_Panic`、`5A_Very_Polite_Delay`。対応する音源ファイルを用意する。 |
 
-台本・盤面データ・画像・音源は [ステージ1参照素材](assets/story/stage-01/) に配置済み。画像はローカルにある同名のPNG版を参照する。音源のファイル名は表の名前に `.mp3` を付けたものを使う。
+台本・盤面データは [stage-01](assets/story/stage-01/)、画像・音源は全ステージ共通の [shared](assets/story/shared/) に配置している。画像はPNG版を参照する。音源のファイル名は表の名前に `.mp3` を付けたものを使う。素材の配置・登録・ビルドの現行仕様は [23 共通素材管理](23_story_asset_management_requirements.md) に従う（9章の工程表はステージ1専用配置だった Issue #26 当時の記録）。
 
 ## 7. ステージ中の設定
 
