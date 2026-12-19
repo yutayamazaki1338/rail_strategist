@@ -32,6 +32,7 @@ RAIL STRATEGIST は、A社とB社の運行指令を分担するブラウザ向�
 | [17 運行開始・入出庫・特別列車の設計](17_train_dispatch_design.md) | 各社18編成の初期格納、上下線への出庫、入庫制限、特別列車の発車日程と実装工程 |
 | [20 ストーリーモード基盤・ステージ1](20_tutorial_story_mode_requirements.md) | 台本と練習盤面の読み込み、会話と操作の切り替え、BGM、中央配置、練習盤面の景観 |
 | [21 運行盤面の2Dグラフィック・駅別景観](21_board_graphics_requirements.md) | Issue #27 の表示要件、10駅の景観、描画設計、受け入れ検証（工程表は [issue-27-implementation-plan.md](issue-27-implementation-plan.md)） |
+| [22 盤面表示の改善・発生予告・解決演出](22_board_ui_and_turn_animation_requirements.md) | 盤面の縦方向のコンパクト化、乗客の発生予定の表示、減点と乗客発生の1件ずつの演出（工程表は [22_board_ui_and_turn_animation_implementation_plan.md](22_board_ui_and_turn_animation_implementation_plan.md)） |
 
 ## 運用
 
