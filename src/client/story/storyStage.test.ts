@@ -134,7 +134,16 @@ describe("ステージ1の通し進行", () => {
 
   it("BGMは台本の順に5曲を切り替える", () => {
     const played = loaded.commands.flatMap((c) => (c.type === "bgmPlay" ? [c] : []));
-    expect(new Set(played.map((c) => c.track))).toEqual(new Set(Object.keys(stage.bgm)));
+    // 共通素材の曲は他のステージ用に増えるので、ステージ1で使う曲を列挙して確かめる
+    const tracks = [
+      "Punctuality_at_Platform_Four",
+      "2The_Mannerly_Tussle",
+      "3Miscalculation_on_Platform_Four",
+      "4Punctual_Panic",
+      "5A_Very_Polite_Delay",
+    ];
+    expect(new Set(played.map((c) => c.track))).toEqual(new Set(tracks));
+    expect(tracks.filter((track) => !Object.hasOwn(stage.bgm, track))).toEqual([]);
     expect(played.every((c) => c.loop)).toBe(true);
     expect(played.map((c) => c.track).slice(0, 2)).toEqual(["Punctuality_at_Platform_Four", "2The_Mannerly_Tussle"]);
   });
