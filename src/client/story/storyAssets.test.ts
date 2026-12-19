@@ -58,6 +58,27 @@ describe("台本で使う画像の抽出", () => {
     expect(collectStageImageUrls(commands, assets)).toEqual(["sea", "a"]);
   });
 
+  it("分岐内だけで使う画像も含め、未使用の画像は含めない", () => {
+    const { commands, errors } = parseStoryScript(
+      [
+        "@場面 海",
+        "@IF",
+        "@盤面操作 停止指示 列車=t",
+        "@THEN",
+        "@登場 左 甲",
+        "@ELSEIF",
+        "@盤面操作 進行指示 列車=t",
+        "@THEN",
+        "@場面 山",
+        "@登場 左 甲",
+        "@ENDIF",
+      ].join("\n"),
+      "s.txt",
+    );
+    expect(errors).toEqual([]);
+    expect(collectStageImageUrls(commands, assets)).toEqual(["sea", "a", "mountain"]);
+  });
+
   it("ステージ1では、台本に登場しない立ち絵を含まない", () => {
     const stage = STORY_STAGES[0];
     const urls = collectStageImageUrls(loadStoryStage(stage).commands, stage);
