@@ -15,7 +15,7 @@
  * 移動の可否・候補は有向エッジのみで判定し、座標は描画にだけ使う。
  */
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { getIntendedEdge, getMoveOptions } from "../../shared/engine/resolveSampleTurn";
 import type { SampleMessage } from "../../shared/engine/resolveSampleTurn";
@@ -27,7 +27,7 @@ import { isPlayerControllable } from "../../shared/types/train";
 import { playClick, playSwitch, playWhistle } from "../audio/gameAudio";
 import type { CoopRoomSession } from "../network/roomClient";
 import { computeWarnings } from "./boardOrders";
-import { computeBoardLayout } from "./boardLayout";
+import { LAYOUT, computeBoardLayout } from "./boardLayout";
 import { BlockShape, FacilityShape } from "./BoardNodes";
 import { BoardRails } from "./BoardRails";
 import { BoardScenery } from "./BoardScenery";
@@ -40,7 +40,8 @@ import { StepBar, TopBar } from "./BoardTopBar";
 import { TrainToken } from "./BoardTrains";
 import type { BoardViewState } from "./boardView";
 import { fromClientGameView, fromGameState, isHiddenBorder } from "./boardView";
-import type { ResolutionFx, TurnLog } from "./resolutionFx";
+import { forecastSpawns } from "./passengerForecast";
+import type { FxFocus, ResolutionFx, TurnLog } from "./resolutionFx";
 import { AFTER_PENALTY } from "./resolutionFx";
 import type { BoardMode } from "./screenPhase";
 import type { ResolveTurn, TurnControlOptions } from "./useBoardTurn";
@@ -57,6 +58,59 @@ const PLAYER: CompanyId = "A";
 // ---------------------------------------------------------------------------
 // 共通の描画部分
 // ---------------------------------------------------------------------------
+
+/** 盤面の枠線の太さ（BoardCanvas.css の .bc-board）。 */
+const BOARD_BORDER = 3;
+/** 対象がこの余白より内側に見えていれば、横スクロールしない。 */
+const SCROLL_MARGIN = 80;
+
+/** 個別演出の対象を囲み、理由や発生内容を添える。 */
+export function FxMarker({ focus, boardWidth }: { focus: FxFocus; boardWidth: number }) {
+  const text = `${focus.kind === "penalty" ? "👎" : "🧍"} ${focus.label}`;
+  const w = text.length * 13 + 20;
+  const x = Math.min(Math.max(focus.x, w / 2 + 2), boardWidth - w / 2 - 2);
+  // 待機スロットを指すときは、駅名看板を隠さないように上の景観帯へ出す
+  const y = focus.y === LAYOUT.slotsY ? LAYOUT.signTop - 16 : focus.y - 46;
+  return (
+    <g className={`bc-fx bc-fx--${focus.kind}`} pointerEvents="none">
+      <rect x={focus.x - 58} y={focus.y - 20} width={116} height={40} rx={10} className="bc-fx__ring" />
+      <rect x={x - w / 2} y={y - 14} width={w} height={28} rx={8} className="bc-fx__badge" />
+      <text x={x} y={y + 5} textAnchor="middle" className="bc-fx__text">
+        {text}
+      </text>
+    </g>
+  );
+}
+
+/**
+ * 解決演出の間、対象が見えるように盤面だけを横スクロールし、終わったら演出前の位置へ戻す。
+ * 戻す処理は、呼び出し元の effect（次ターンの開始通知）より先に動く。
+ */
+function useFxScroll(enabled: boolean, resolving: boolean, focus: FxFocus | null | undefined) {
+  const stage = useRef<HTMLElement>(null);
+  const saved = useRef<number | null>(null);
+
+  useLayoutEffect(() => {
+    const el = stage.current;
+    if (!el || !enabled) return;
+    if (resolving) saved.current ??= el.scrollLeft;
+    else if (saved.current !== null) {
+      el.scrollLeft = saved.current;
+      saved.current = null;
+    }
+  }, [enabled, resolving]);
+
+  useEffect(() => {
+    const el = stage.current;
+    if (!el || !enabled || !resolving || !focus) return;
+    const x = BOARD_BORDER + focus.x;
+    if (x >= el.scrollLeft + SCROLL_MARGIN && x <= el.scrollLeft + el.clientWidth - SCROLL_MARGIN) return;
+    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    el.scrollTo({ left: x - el.clientWidth / 2, behavior: reduced ? "auto" : "smooth" });
+  }, [enabled, resolving, focus?.key]);
+
+  return stage;
+}
 
 /**
  * Ready 待ちの1行の会社名。表示名が未設定または会社名と同じなら「A社」、別の表示名があれば「A社（表示名）」。
@@ -103,6 +157,8 @@ interface BoardScreenProps {
   onExit?: () => void;
   /** 音量設定を開く（上部バーの「設定」ボタン）。押したボタンを渡す。 */
   onOpenSettings?: (trigger: HTMLElement) => void;
+  /** 発生予定の表示と、1件ずつの解決演出を使う（ストーリーでは使わない）。 */
+  detailed: boolean;
 }
 
 function BoardScreen({
@@ -128,6 +184,7 @@ function BoardScreen({
   onReset,
   onExit,
   onOpenSettings,
+  detailed,
 }: BoardScreenProps) {
   const [hoveredTrainId, setHoveredTrainId] = useState<TrainId | null>(null);
 
@@ -161,13 +218,31 @@ function BoardScreen({
 
   const { readyByCompany } = view.turnState;
 
+  // 発生予定：操作中は現在の指示から見込み、解決中は確定した値に置き換える。「操作終了」の間は直前の見込みを保つ
+  const live = useMemo(() => forecastSpawns(view, company, view.normalDrawsPerTurn), [view, company]);
+  const lastLive = useRef(live);
+  if (phase !== "closing" && phase !== "resolving") lastLive.current = live;
+  const forecast =
+    phase === "resolving" ? (fx?.forecast ?? lastLive.current) : phase === "finished" ? (fx?.forecast ?? live) : lastLive.current;
+
+  const resolving = phase === "closing" || phase === "resolving";
+  const stageRef = useFxScroll(detailed, resolving, fx?.focus);
+
   return (
     <div className="bc-app">
-      <TopBar view={view} company={company} phase={phase} modeLabel={modeLabel} remainingMs={remainingMs} onOpenSettings={onOpenSettings} />
+      <TopBar
+        view={view}
+        company={company}
+        phase={phase}
+        modeLabel={modeLabel}
+        remainingMs={remainingMs}
+        onOpenSettings={onOpenSettings}
+        forecast={detailed ? forecast : null}
+      />
       <StepBar fx={fx} messages={pendingMessages} />
 
       <div className="bc-body">
-        <main className="bc-stage">
+        <main className="bc-stage" ref={stageRef}>
           <div className="bc-board" style={{ width: layout.width, height: layout.height }}>
             <svg className="bc-svg" width={layout.width} height={layout.height} role="img" aria-label={`${company}社の路線図`}>
               <defs>
@@ -184,7 +259,8 @@ function BoardScreen({
               </defs>
 
               <BoardScenery board={board} layout={layout} context={sceneryContext} />
-              <BoardStations board={board} layout={layout} fx={fx} />
+              {/* 個別演出のあとは強調を残さない（消えた「新しい客」の動きを繰り返さない） */}
+              <BoardStations board={board} layout={layout} fx={detailed && fx?.step === "done" ? null : fx} />
               <BoardRails board={board} layout={layout} />
               <g className="bc-layer-blocks">
                 {Object.values(board.nodes).map((node) => {
@@ -241,6 +317,7 @@ function BoardScreen({
                   );
                 })}
               </g>
+              {phase === "resolving" && fx?.focus && <FxMarker key={fx.focus.key} focus={fx.focus} boardWidth={layout.width} />}
             </svg>
 
             {phase === "closing" && (
@@ -345,7 +422,7 @@ export function BoardCanvas({
   const { display, phase, busy, locked, fx, pendingMessages, log, commitError, cycleTrain, cycleExit, next, ready, reset } = useBoardTurn(
     mode,
     PLAYER,
-    { initialState, resolveTurn, ...turnControl },
+    { initialState, resolveTurn, ...turnControl, individualFx: !story },
   );
   const view = useMemo(() => fromGameState(display, PLAYER), [display]);
 
@@ -381,6 +458,7 @@ export function BoardCanvas({
       onReset={story ? undefined : reset}
       onExit={onExit}
       onOpenSettings={onOpenSettings}
+      detailed={!story}
     />
   );
 }
@@ -527,6 +605,7 @@ export function CoopBoardCanvas({
       helpNote="第1ターンは両社の Ready で始まります。第2ターン以降は、自社の演出が終わると自動で操作が始まり、自社だけ60秒の持ち時間が進みます（相手の開始は待ちません）。操作は「操作を確定する」を押すまで送信されません。確定しないまま自社の締切になると、前のターンの指示が引き継がれます。"
       onExit={onExit ? exit : undefined}
       onOpenSettings={onOpenSettings}
+      detailed
     />
   );
 }
