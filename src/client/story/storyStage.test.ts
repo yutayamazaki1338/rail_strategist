@@ -6,7 +6,7 @@ import type { GameState } from "../../shared/types/game";
 import { getTrainBlock } from "../../shared/types/train";
 import { getTrainCycle } from "../components/boardOrders";
 import { parsePracticeBoards } from "./practiceBoard";
-import { parseStoryScript } from "./storyScript";
+import { allCommands, parseStoryScript } from "./storyScript";
 import { nextLine, notifyStory, startStory, type StoryEvent, type StoryProgress } from "./storyProgress";
 import { STORY_STAGES, loadStoryStage, type StoryStage } from "./storyStages";
 
@@ -106,7 +106,13 @@ describe("ステージ1の通し進行", () => {
 
     const talk = readLines(progress);
     progress = talk.progress;
-    expect(talk.tracks).toEqual(["3Miscalculation_on_Platform_Four", "Punctuality_at_Platform_Four"]);
+    // 発車を促すナレーションは、曲を切り替えた後に読む（台本の追記）
+    expect(talk.tracks).toEqual([
+      "3Miscalculation_on_Platform_Four",
+      "Punctuality_at_Platform_Four",
+      "3Miscalculation_on_Platform_Four",
+    ]);
+    expect(talk.lines.at(-1)).toContain("再び列車を走らせましょう");
     expect(progress.operation?.items[0]?.condition).toMatchObject({ type: "awaitReach", blockId: "dn-04" });
     expect(progress.board?.generation).toBe(shown);
 
@@ -147,6 +153,13 @@ describe("ステージ1の通し進行", () => {
     expect(tracks.filter((track) => !Object.hasOwn(stage.bgm, track))).toEqual([]);
     expect(played.every((c) => c.loop)).toBe(true);
     expect(played.map((c) => c.track).slice(0, 2)).toEqual(["Punctuality_at_Platform_Four", "2The_Mannerly_Tussle"]);
+  });
+
+  it("操作区間は到達・停止指示・到達の順で、条件分岐と再試行を含まない", () => {
+    const types = allCommands(loaded.commands).map((c) => c.type);
+    expect(types.filter((t) => t.startsWith("await"))).toEqual(["awaitReach", "awaitStop", "awaitReach"]);
+    expect(types).not.toContain("branch");
+    expect(types).not.toContain("retry");
   });
 
   it("対象マスにいることの確認だけでは到達としない", () => {
