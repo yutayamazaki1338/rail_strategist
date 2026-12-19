@@ -1,6 +1,6 @@
 /**
  * 台本の進行（docs/20 4章・5章、docs/24 4章）。条件分岐と再試行は docs/20 4.2節。描画・音声・盤面に依存しない純粋な関数。
- * 演出・BGM・盤面表示は記載順にまとめて処理し、台詞／ナレーション、盤面の操作条件・条件分岐、再試行の指示、台本の終端のいずれかで止まる。
+ * 演出・BGM・盤面表示は記載順にまとめて処理し、台詞／ナレーション、盤面の操作条件・条件分岐、再試行の指示、チェックポイントの保存と復帰、台本の終端のいずれかで止まる。
  * 盤面の状態はここでは持たず、「どの盤面を表示しているか」だけを持つ。同じ表示の間は呼び出し側が同じ盤面を使い続ける。
  */
 
@@ -46,8 +46,13 @@ export interface StoryProgress {
   board: { boardId: string; generation: number } | null;
   /** 再生中のBGM。session は停止後の再生や曲の切り替え・再試行で増え、同じ値の間は再生位置を保つ。 */
   bgm: { track: string; loop: boolean; session: number } | null;
-  /** retry は再試行を選ぶ状態。 */
-  mode: "dialogue" | "operation" | "retry" | "cleared";
+  /**
+   * retry は再試行を選ぶ状態。checkpoint と restore は呼び出し側が盤面を保存・復元するまで止まる内部の境界で、
+   * それぞれ continueStory と restoreStory で先へ進める。
+   */
+  mode: "dialogue" | "operation" | "retry" | "checkpoint" | "restore" | "cleared";
+  /** 保存・復帰するチェックポイントのID（mode が checkpoint か restore のとき）。 */
+  checkpointId: string | null;
   /** 達成を待っている操作区間（mode が operation のとき）。 */
   operation: Operation | null;
   /** 監視中の条件分岐（mode が operation で、operation がないとき）。 */
@@ -77,7 +82,7 @@ function toOperation(operator: StoryOperator, conditions: readonly StoryConditio
 }
 
 function advance(state: StoryProgress): StoryProgress {
-  const next: StoryProgress = { ...state, stage: { ...state.stage }, line: null, operation: null, choice: null };
+  const next: StoryProgress = { ...state, stage: { ...state.stage }, line: null, operation: null, choice: null, checkpointId: null };
   while (next.cursor < next.commands.length) {
     const command = next.commands[next.cursor++]!;
     switch (command.type) {
@@ -130,6 +135,11 @@ function advance(state: StoryProgress): StoryProgress {
       case "retry":
         next.mode = "retry";
         return next;
+      case "checkpoint":
+      case "restore":
+        next.mode = command.type;
+        next.checkpointId = command.id;
+        return next;
     }
   }
   next.mode = "cleared";
@@ -147,6 +157,7 @@ export function startStory(commands: readonly StoryCommand[]): StoryProgress {
     board: null,
     bgm: null,
     mode: "dialogue",
+    checkpointId: null,
     operation: null,
     choice: null,
     retryPoint: null,
@@ -211,12 +222,31 @@ export function notifyStory(state: StoryProgress, event: StoryEvent): StoryProgr
   return isComplete(next) ? advance({ ...state, handled }) : { ...state, handled, operation: next };
 }
 
+/** チェックポイントの状態を保存した後に、次の行へ進む。 */
+export function continueStory(state: StoryProgress): StoryProgress {
+  return state.mode === "checkpoint" ? advance(state) : state;
+}
+
+/**
+ * 指定されたチェックポイントで保存した進行（mode が checkpoint の状態）へ戻り、保存した行の直後から進める。
+ * 命令列・カーソル・演出は保存時のものに戻し、盤面とBGMは新しい世代にする。
+ */
+export function restoreStory(state: StoryProgress, saved: StoryProgress): StoryProgress {
+  if (state.mode !== "restore" || saved.mode !== "checkpoint" || saved.checkpointId !== state.checkpointId) return state;
+  return advance(renew(saved, state));
+}
+
+/** 戻り先の進行に、盤面とBGMの新しい世代を割り当てる。通し番号と処理済みの通知は巻き戻さない。 */
+function renew(point: StoryProgress, current: StoryProgress): StoryProgress {
+  let { serial } = current;
+  const board = point.board && { ...point.board, generation: ++serial };
+  const bgm = point.bgm && { ...point.bgm, session: ++serial };
+  return { ...point, board, bgm, serial, handled: current.handled };
+}
+
 /** 直近の条件分岐の開始時点へ戻り、全条件を未達成から監視し直す。盤面とBGMは新しい世代にする。 */
 export function retryOperation(state: StoryProgress): StoryProgress {
   const point = state.retryPoint;
   if (state.mode !== "retry" || !point) return state;
-  let { serial } = state;
-  const board = point.board && { ...point.board, generation: ++serial };
-  const bgm = point.bgm && { ...point.bgm, session: ++serial };
-  return advance({ ...point, board, bgm, serial, handled: state.handled });
+  return advance(renew(point, state));
 }
