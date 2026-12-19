@@ -30,18 +30,18 @@ const WIDTH_PER_PART = 40;
 
 /** 部品の大きさ。w が Infinity の部品は区間の幅いっぱい、h が Infinity の部品は帯の高さいっぱい。 */
 export const SCENERY_PART_SIZE: Record<SceneryPartKind, { w: number; h: number }> = {
-  house: { w: 34, h: 30 },
-  brickHouse: { w: 30, h: 34 },
-  oldHouse: { w: 38, h: 32 },
-  shop: { w: 36, h: 32 },
-  commercial: { w: 34, h: 52 },
-  warehouse: { w: 56, h: 34 },
-  farmhouse: { w: 54, h: 36 },
-  tree: { w: 20, h: 28 },
-  forest: { w: 56, h: 40 },
-  hill: { w: 150, h: 60 },
-  field: { w: 150, h: 60 },
-  meadow: { w: 170, h: 64 },
+  house: { w: 28, h: 24 },
+  brickHouse: { w: 22, h: 25 },
+  oldHouse: { w: 30, h: 25 },
+  shop: { w: 28, h: 25 },
+  commercial: { w: 22, h: 30 },
+  warehouse: { w: 42, h: 25 },
+  farmhouse: { w: 40, h: 26 },
+  tree: { w: 17, h: 24 },
+  forest: { w: 40, h: 28 },
+  hill: { w: 150, h: 46 },
+  field: { w: 150, h: 46 },
+  meadow: { w: 170, h: 48 },
   road: { w: Infinity, h: 14 },
   crossroad: { w: 140, h: Infinity },
   water: { w: Infinity, h: 46 },
@@ -119,7 +119,9 @@ function placeStation(
     const w = Math.floor(Math.min(size.w, area.w));
     const h = Math.floor(Math.min(size.h, area.h));
     const x = Math.round(clamp(area.x + landmark.x * area.w - w / 2, area.x, area.x + area.w - w));
-    const y = Math.round(clamp(area.y + landmark.y * area.h - h / 2, area.y, area.y + area.h - h));
+    // 低い帯では横向きの道路が中ほどにあると建物が入らないため、線路側の端に寄せる
+    const bandY = landmark.type !== "road" ? landmark.y : landmark.band === "top" ? 1 : 0;
+    const y = Math.round(clamp(area.y + bandY * area.h - h / 2, area.y, area.y + area.h - h));
     add(landmark.type, `mark${i}`, { x, y, w, h });
     if (BLOCKING.has(landmark.type)) blockers.push({ x, y, w, h });
   });

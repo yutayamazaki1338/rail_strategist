@@ -20,7 +20,7 @@ import type {
   RequestState,
   ResolutionSummary,
 } from "../../shared/types/game";
-import { DECK_KINDS } from "../../shared/types/passenger";
+import { DECK_KINDS, DEFAULT_NORMAL_DRAWS_PER_TURN } from "../../shared/types/passenger";
 import type { Train } from "../../shared/types/train";
 
 /** 盤面と列車だけを参照する部品（進路の警告・進行矢印・操作の抽出）向けの部分型。 */
@@ -38,6 +38,8 @@ export interface BoardViewState
   request: RequestState;
   /** 直前の自動解決で自社に共有された結果（ソロ・Bot 相手では null）。 */
   lastResolution: ResolutionSummary | null;
+  /** 通常の山札から毎ターン発生する予定の人数。 */
+  normalDrawsPerTurn: number;
 }
 
 /** ソロ・Bot 相手の確定状態から、指定会社の画面表示用データを作る。盤面と列車は従来どおり全体を表示する。 */
@@ -61,6 +63,7 @@ export function fromGameState(state: GameState, viewer: CompanyId): BoardViewSta
     score: state.score,
     countdowns: state.countdowns,
     lastResolution: null,
+    normalDrawsPerTurn: state.normalDrawsPerTurn ?? DEFAULT_NORMAL_DRAWS_PER_TURN,
   });
 }
 
@@ -80,6 +83,7 @@ export function fromClientGameView(view: ClientGameView): BoardViewState {
     score: view.score,
     countdowns: view.countdowns,
     lastResolution: view.lastResolution,
+    normalDrawsPerTurn: view.normalDrawsPerTurn ?? DEFAULT_NORMAL_DRAWS_PER_TURN,
   });
 }
 

@@ -4,11 +4,24 @@
 
 import type { NodeId, StationId, TrainId } from "../../shared/types/board";
 import { isBlock, isFacility } from "../../shared/types/board";
-import type { PassengerColor, PassengerCounts } from "../../shared/types/passenger";
+import type {
+  PassengerCollection,
+  PassengerColor,
+  PassengerCounts,
+  YellowHandover,
+} from "../../shared/types/passenger";
+import type { Board } from "../../shared/types/board";
+import type { CompanyId, GameState, PenaltyEvent, PenaltyKind } from "../../shared/types/game";
+import type { Train } from "../../shared/types/train";
 import type { ResolutionStep, SampleMessage } from "../../shared/engine/resolveSampleTurn";
 import { getNodeDisplayName, getTrainNodeId } from "../../shared/engine/resolveSampleTurn";
-import type { ClientTurnResolution } from "../../shared/messages/protocol";
+import { DEFAULT_NORMAL_DRAWS_PER_TURN } from "../../shared/types/passenger";
+import type { ClientTurnResolution, TurnResolvedMessage } from "../../shared/messages/protocol";
 import type { ClientGameView } from "../../shared/types/game";
+import type { BoardLayout } from "./boardLayout";
+import { LAYOUT, computeBoardLayout } from "./boardLayout";
+import type { PassengerForecast } from "./passengerForecast";
+import { confirmedSpawns, forecastSpawns } from "./passengerForecast";
 
 /** 直前に解決したターンの結果（ログに表示する）。 */
 export interface TurnLog {
@@ -25,6 +38,27 @@ export interface ResolutionFx {
   overflow: Set<StationId>;
   /** 発生ステップ前（回収後）の待機乗客。新しく入った客を見分けるために使う。 */
   beforeSpawn: Record<StationId, PassengerCounts>;
+  /** 今、個別に演出している1件（個別演出でない段階は null・省略）。 */
+  focus?: FxFocus | null;
+  /** この段階で表示する発生人数。 */
+  forecast?: PassengerForecast;
+  /** 発生の演出中に、確定状態の代わりに表示する待機乗客（自社の駅だけ）。 */
+  waiting?: Record<StationId, PassengerCounts>;
+}
+
+/** 個別演出の対象1件。x・y は盤面の描画座標。 */
+export interface FxFocus {
+  /** ターン内で一意。 */
+  key: string;
+  kind: "penalty" | "spawn";
+  x: number;
+  y: number;
+  label: string;
+  stationId?: StationId;
+  trainId?: TrainId;
+  nodeId?: NodeId;
+  /** 発生した乗客の色（kind が spawn のとき）。 */
+  color?: PassengerColor;
 }
 
 /** 解決ステップの表示名（ステップ帯とログで使う）。 */
@@ -172,4 +206,177 @@ export function buildClientResolutionFx(
     },
     messages,
   };
+}
+
+// ---------------------------------------------------------------------------
+// 個別演出の時系列（docs/22 4章）。解決結果を表示する順番を作るだけで、結果は変えない。
+// ---------------------------------------------------------------------------
+
+export const PENALTY_FX_MS = 3000;
+export const SPAWN_FX_MS = 2000;
+
+const PENALTY_LABEL: Record<PenaltyKind, string> = {
+  overCapacity: "定員超過",
+  blockedAhead: "閉塞",
+  royalTrainStopped: "王宮列車停止",
+  freightNotArrived: "貨物列車未到着",
+  yellowNotDelivered: "黄色の乗客未配送",
+};
+
+/** 演出の1コマ。duration の間、fx を表示する。 */
+export interface FxFrame {
+  fx: ResolutionFx;
+  duration: number;
+  /** このコマで減点音を鳴らす対象（自社の減点）。 */
+  penalties: PenaltyEvent[];
+}
+
+interface FrameSource {
+  company: CompanyId;
+  board: Board;
+  beforeBoard: Board;
+  beforeTrains: Record<TrainId, Train>;
+  afterMoveTrains: Record<TrainId, Train>;
+  afterCollectBoard: Board;
+  penaltyEvents: PenaltyEvent[];
+  collections: PassengerCollection[];
+  handovers: YellowHandover[];
+  spawns: { stationId: StationId; color: PassengerColor; added: number; overflowed: number }[];
+  normalDraws: number;
+}
+
+/** 減点の発生箇所。場所を特定できないものは null（結果のログだけに出す）。 */
+function locatePenalty(source: FrameSource, layout: BoardLayout, e: PenaltyEvent): { x: number; y: number } | null {
+  const train = e.trainId ? (source.afterMoveTrains[e.trainId] ?? source.beforeTrains[e.trainId]) : undefined;
+  const nodeId = e.nodeId ?? (train ? getTrainNodeId(train) : null);
+  const node = nodeId ? layout.nodes[nodeId] : undefined;
+  if (node) return { x: node.cx, y: node.cy };
+  const station = e.stationId ? layout.stations[e.stationId] : undefined;
+  return station ? { x: station.cx, y: LAYOUT.slotsY } : null;
+}
+
+function penaltyFocus(e: PenaltyEvent, at: { x: number; y: number }, key: string): FxFocus {
+  const label = `${PENALTY_LABEL[e.kind]} 減点${e.points}`;
+  return { key, kind: "penalty", ...at, label, stationId: e.stationId, trainId: e.trainId, nodeId: e.nodeId };
+}
+
+function planFrames(base: Omit<ResolutionFx, "step">, source: FrameSource): FxFrame[] {
+  const { company, board } = source;
+  const layout = computeBoardLayout(board);
+  const confirmed = confirmedSpawns(board, company, source.collections, source.handovers, source.normalDraws);
+  const before = forecastSpawns(
+    { board: source.beforeBoard, trains: source.beforeTrains },
+    company,
+    source.normalDraws,
+  );
+  const frames: FxFrame[] = [];
+  const push = (fx: Pick<ResolutionFx, "step" | "focus" | "forecast" | "waiting">, duration: number, penalties: PenaltyEvent[] = []) =>
+    frames.push({ fx: { ...base, forecast: confirmed, ...fx }, duration, penalties });
+
+  push({ step: "move", forecast: { ...before, yellow: confirmed.yellow } }, RESOLUTION_STEP_MS);
+  push({ step: "collect" }, RESOLUTION_STEP_MS);
+
+  // 第3段階：定員超過を除く減点を、左から右へ（同じ位置は解決結果の順）
+  const own = source.penaltyEvents.filter((e) => e.company === company);
+  const moving = own.filter((e) => e.kind !== "overCapacity");
+  const located = moving
+    .flatMap((e) => {
+      const at = locatePenalty(source, layout, e);
+      return at ? [{ e, at }] : [];
+    })
+    .sort((a, b) => a.at.x - b.at.x);
+  if (located.length === 0) push({ step: "penalty" }, RESOLUTION_STEP_MS, moving);
+  located.forEach(({ e, at }, i) => push({ step: "penalty", focus: penaltyFocus(e, at, `penalty:${i}`) }, PENALTY_FX_MS, [e]));
+
+  // 第4段階：自社の駅の発生を、左の駅から1人ずつ。あふれは、その発生に続けて減点として見せる
+  const cards = source.spawns
+    .flatMap((s) => {
+      const station = source.afterCollectBoard.stations[s.stationId];
+      const at = layout.stations[s.stationId];
+      return station?.company === company && at ? [{ ...s, name: station.name, x: at.cx }] : [];
+    })
+    .sort((a, b) => a.x - b.x);
+  const waiting: Record<StationId, PassengerCounts> = {};
+  for (const c of cards) waiting[c.stationId] ??= { ...source.afterCollectBoard.stations[c.stationId]!.waiting };
+  const snapshot = () => structuredClone(waiting);
+  const overflows = own.filter((e) => e.kind === "overCapacity");
+
+  cards.forEach((card, i) => {
+    for (let n = 0; n < card.added; n++) {
+      waiting[card.stationId]![card.color] += 1;
+      const focus: FxFocus = {
+        key: `spawn:${i}:${n}`,
+        kind: "spawn",
+        x: card.x,
+        y: LAYOUT.slotsY,
+        label: `${card.name} ${COLOR_NAME[card.color]}の乗客 +1`,
+        stationId: card.stationId,
+        color: card.color,
+      };
+      push({ step: "spawn", focus, waiting: snapshot() }, SPAWN_FX_MS);
+    }
+    if (card.overflowed > 0) {
+      const index = overflows.findIndex((e) => e.stationId === card.stationId);
+      if (index < 0) return;
+      const [e] = overflows.splice(index, 1) as [PenaltyEvent];
+      const focus = penaltyFocus(e, { x: card.x, y: LAYOUT.slotsY }, `overflow:${i}`);
+      push({ step: "spawn", focus, waiting: snapshot() }, PENALTY_FX_MS, [e]);
+    }
+  });
+  if (frames.at(-1)!.fx.step !== "spawn") push({ step: "spawn" }, RESOLUTION_STEP_MS);
+  frames.at(-1)!.duration += RESOLUTION_DONE_EXTRA_MS;
+  return frames;
+}
+
+/** ソロ・Bot相手の解決結果（両社分）から、自社の個別演出の時系列を作る。before は解決前の状態。 */
+export function planSoloFrames(
+  base: Omit<ResolutionFx, "step">,
+  result: TurnResolvedMessage,
+  before: GameState,
+  company: CompanyId,
+): FxFrame[] {
+  return planFrames(base, {
+    company,
+    board: before.board,
+    beforeBoard: before.board,
+    beforeTrains: before.trains,
+    afterMoveTrains: result.stages.afterMove.trains,
+    afterCollectBoard: result.stages.afterCollect.board,
+    penaltyEvents: result.log.penaltyEvents,
+    collections: result.log.collections,
+    handovers: result.log.handovers,
+    spawns: result.log.spawns.map((s) => ({
+      stationId: s.card.stationId,
+      color: s.card.color,
+      added: s.added,
+      overflowed: s.overflowed,
+    })),
+    normalDraws: before.normalDrawsPerTurn ?? DEFAULT_NORMAL_DRAWS_PER_TURN,
+  });
+}
+
+/**
+ * 協力プレイの公開された解決結果から、自社の個別演出の時系列を作る。
+ * before は解決前の確定状態に、解決に使われた操作が反映されたもの。ないときは移動後の状態で代える。
+ */
+export function planClientFrames(
+  base: Omit<ResolutionFx, "step">,
+  resolution: ClientTurnResolution,
+  before: ClientGameView | null,
+): FxFrame[] {
+  const { stages, events, viewer } = resolution;
+  const previous = before && before.turnState.turn === resolution.turn ? before : stages.afterMove;
+  return planFrames(base, {
+    company: viewer,
+    board: stages.afterMove.board,
+    beforeBoard: previous.board,
+    beforeTrains: previous.trains,
+    afterMoveTrains: stages.afterMove.trains,
+    afterCollectBoard: stages.afterCollect.board,
+    penaltyEvents: events.penaltyEvents,
+    collections: events.collections,
+    handovers: events.handoversReceived,
+    spawns: events.spawns,
+    normalDraws: resolution.state.normalDrawsPerTurn ?? DEFAULT_NORMAL_DRAWS_PER_TURN,
+  });
 }

@@ -21,21 +21,21 @@ import type {
 import { LINE_DIRECTIONS, isBlock } from "../../shared/types/board";
 
 /** 景観専用の帯の高さ（px）。上下で同じ。 */
-const SCENERY_H = 96;
+const SCENERY_H = 56;
 
 /** レイアウトの基本寸法（px）。 */
 export const LAYOUT = {
   colW: 150,
-  rowH: 88,
+  rowH: 78,
   padX: 120,
   sceneryH: SCENERY_H,
   /** 1行目のブロックの中心 y。上部は景観の帯・駅名看板・待機スロット・駅舎。 */
-  padTop: SCENERY_H + 168,
+  padTop: SCENERY_H + 148,
   /** 駅名看板の上端 y。 */
-  signTop: SCENERY_H + 14,
-  signH: 34,
+  signTop: SCENERY_H + 6,
+  signH: 32,
   /** 待機スロット列の中心 y。 */
-  slotsY: SCENERY_H + 72,
+  slotsY: SCENERY_H + 54,
   /** ブロックの中心から区間・番線ラベルのベースラインまで。列車の絵と列車IDより下に置く。 */
   labelDy: 38,
   /** ブロックの中心から、そのブロックの表示が占める下端まで。 */
