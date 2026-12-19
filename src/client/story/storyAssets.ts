@@ -3,7 +3,7 @@
  * shared/ に置いたファイルはビルド時に取り込まれ、拡張子を除いたファイル名で参照できる。
  */
 
-import type { StoryCommand } from "./storyScript";
+import { allCommands, type StoryCommand } from "./storyScript";
 
 /** 参照名 → 配信用URL。 */
 export type AssetTable = Readonly<Record<string, string>>;
@@ -57,13 +57,13 @@ export const STORY_ASSETS: StoryAssets = {
   ),
 };
 
-/** 台本で指定される背景と立ち絵のURL（重複なし）。未登録の名前は含めない。 */
+/** 台本で指定される背景と立ち絵のURL（全分岐が対象、重複なし）。未登録の名前は含めない。 */
 export function collectStageImageUrls(
   commands: readonly StoryCommand[],
   assets: Pick<StoryAssets, "backgrounds" | "portraits">,
 ): string[] {
   const urls = new Set<string>();
-  for (const command of commands) {
+  for (const command of allCommands(commands)) {
     const table = command.type === "scene" ? assets.backgrounds : command.type === "enter" ? assets.portraits : null;
     if (table && "name" in command && Object.hasOwn(table, command.name)) urls.add(table[command.name]!);
   }
