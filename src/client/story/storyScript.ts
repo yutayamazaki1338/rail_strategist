@@ -41,7 +41,11 @@ export type StoryCommandBody =
   /** 条件分岐。line は @IF の行。branches は記述順（IF、ELSEIF…）。 */
   | { type: "branch"; branches: StoryBranch[] }
   /** 操作区間の再試行。分岐の実行部の末尾にだけ置ける。 */
-  | { type: "retry" };
+  | { type: "retry" }
+  /** 名前付きチェックポイントの保存（docs/20 4.3節）。台本の直下にだけ置ける。name は説明用。 */
+  | { type: "checkpoint"; id: string; name: string }
+  /** チェックポイントへの復帰。分岐の実行部の末尾にだけ置ける。 */
+  | { type: "restore"; id: string };
 
 /** 台本の1命令。line は台本の行番号（1始まり）。 */
 export type StoryCommand = StoryCommandBody & { line: number };
@@ -90,6 +94,17 @@ const GROUP_START = "@盤面操作開始";
 function parseDirective(text: string): StoryCommandBody | Marker | string {
   const [head = "", ...args] = text.split(/\s+/);
   switch (head) {
+    case "@チェックポイント": {
+      // 名前は空白を含められるので、名前= 以降をすべて名前とする
+      const v = /^\S+\s+ID=(\S+)\s+名前=(.+)$/.exec(text);
+      return v
+        ? { type: "checkpoint", id: v[1]!, name: v[2]! }
+        : "@チェックポイント は ID=<識別子> 名前=<表示名> を指定します";
+    }
+    case "@チェックポイントへ戻る": {
+      const v = readArgs(args, ["ID"]);
+      return typeof v === "string" ? v : { type: "restore", id: v["ID"]! };
+    }
     case "@場面":
       return args.length === 1 ? { type: "scene", name: args[0]! } : "@場面 には場面名を1つ指定します";
     case "@登場": {
@@ -172,6 +187,11 @@ function parseLine(text: string): StoryCommandBody | Marker | string {
     : { type: "speech", speaker, text: speech[2]! };
 }
 
+/** 分岐の実行部をそこで終え、後続の共通命令へ合流しない命令。 */
+export function isTerminal(command: StoryCommand | undefined): boolean {
+  return command?.type === "retry" || command?.type === "restore";
+}
+
 function isCondition(body: StoryCommandBody): body is StoryConditionBody {
   return body.type === "awaitReach" || body.type === "awaitStop" || body.type === "awaitCollect" || body.type === "awaitGo";
 }
@@ -229,12 +249,16 @@ export function parseStoryScript(source: string, file: string): StoryScript {
     const { line } = command;
     if (!block) {
       if (command.type === "retry") return fail(line, "@操作区間再試行 は分岐の実行部の末尾にだけ書けます");
+      if (command.type === "restore") return fail(line, "@チェックポイントへ戻る は分岐の実行部の末尾にだけ書けます");
       commands.push(command);
     } else if (!block.inBody) {
       if (isCondition(command)) block.clause.conditions.push(command);
       else fail(line, "@IF / @ELSEIF の条件部には @盤面操作 の条件だけを書けます");
-    } else if (block.clause.commands.at(-1)?.type === "retry") {
-      fail(line, "@操作区間再試行 は分岐の実行部の末尾にだけ書けます");
+    } else if (isTerminal(block.clause.commands.at(-1))) {
+      const last = block.clause.commands.at(-1)!.type === "retry" ? "@操作区間再試行" : "@チェックポイントへ戻る";
+      fail(line, `${last} は分岐の実行部の末尾にだけ書けます`);
+    } else if (command.type === "checkpoint") {
+      fail(line, "@チェックポイント は分岐の中に書けません");
     } else {
       block.clause.commands.push(command);
     }
