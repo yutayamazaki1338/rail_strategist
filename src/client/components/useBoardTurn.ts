@@ -14,6 +14,7 @@
  *   演出を終えて確定した結果は onResolved で通知する
  * - individualFx を指定すると、減点と乗客発生を1件ずつ見せる可変時間の演出にする（docs/22 4章）。
  *   省略時（ストーリー）は固定間隔の4段階のまま
+ *   演出を終えて確定した結果と解決ログは onResolved で通知する
  */
 
 import { useEffect, useRef, useState } from "react";
@@ -52,7 +53,7 @@ export interface TurnControlOptions {
   /** 列車の指示を受理した。 */
   onOrderAccepted?: (trainId: TrainId, control: TrainControl) => void;
   /** 解決演出が終わり、ターンの結果を確定した。 */
-  onResolved?: (before: GameState, after: GameState) => void;
+  onResolved?: (before: GameState, after: GameState, log: TurnResolvedMessage["log"]) => void;
 }
 
 function initialPhaseFor(mode: BoardMode): ScreenPhase {
@@ -228,7 +229,7 @@ export function useBoardTurn(
       setFx({ ...base, step: "done" });
       setLog({ turn: before.turnState.turn, messages: result.messages });
       setPhase(finished ? "finished" : mode === "coop" ? "ready" : "operation");
-      onResolvedRef.current?.(before, result.state);
+      onResolvedRef.current?.(before, result.state, result.log);
     });
     runQueue();
   };

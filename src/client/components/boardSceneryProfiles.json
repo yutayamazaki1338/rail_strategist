@@ -105,6 +105,7 @@
     }
   },
   "practiceAliases": [
-    { "stageId": "stage-01", "boardId": "practice-mxsih5gk", "stationId": "central-station", "profileId": "A-ST-ASH" }
+    { "stageId": "stage-01", "boardId": "practice-mxsih5gk", "stationId": "central-station", "profileId": "A-ST-ASH" },
+    { "stageId": "stage-02", "boardId": "practice-mxt56rv8", "stationId": "central-station", "profileId": "A-ST-ASH" }
   ]
 }

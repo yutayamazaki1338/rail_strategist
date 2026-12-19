@@ -11,8 +11,8 @@ RUN npm ci
 COPY tsconfig.json vite.config.ts index.html ./
 COPY public ./public
 COPY src ./src
-# ストーリーの台本・盤面・画像・音源（src から相対パスで取り込む）
-COPY docs/assets/story/stage-01 ./docs/assets/story/stage-01
+# ストーリーの共通素材と各ステージの台本・盤面（src から相対パスで取り込む）
+COPY docs/assets/story ./docs/assets/story
 RUN npm run build
 
 # ---- 実行段: ビルド結果とサーバーのソース、ゲーム設定だけを置いて起動する ----

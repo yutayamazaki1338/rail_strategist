@@ -394,6 +394,8 @@ export interface StoryBoardControl extends TurnControlOptions {
   objective?: string;
   /** 練習盤面の景観を解決する文脈。ターン進行には渡さない。 */
   sceneryContext?: SceneryContext;
+  /** 確定済みの盤面状態を書き出す先（再試行の開始時点の保存に使う）。 */
+  stateRef?: { current: GameState | null };
 }
 
 export function BoardCanvas({
@@ -418,13 +420,17 @@ export function BoardCanvas({
   /** 音量設定を開く。押したボタンを渡す。 */
   onOpenSettings?: (trigger: HTMLElement) => void;
 }) {
-  const { sceneryContext, ...turnControl } = story ?? {};
-  const { display, phase, busy, locked, fx, pendingMessages, log, commitError, cycleTrain, cycleExit, next, ready, reset } = useBoardTurn(
+  const { sceneryContext, stateRef, ...turnControl } = story ?? {};
+  const { state, display, phase, busy, locked, fx, pendingMessages, log, commitError, cycleTrain, cycleExit, next, ready, reset } = useBoardTurn(
     mode,
     PLAYER,
     { initialState, resolveTurn, ...turnControl, individualFx: !story },
   );
   const view = useMemo(() => fromGameState(display, PLAYER), [display]);
+  // 子の効果は親より先に実行されるので、ストーリー側の効果ではこの描画の状態を読める
+  useEffect(() => {
+    if (stateRef) stateRef.current = state;
+  }, [stateRef, state]);
 
   const primary: PrimaryAction =
     phase === "ready"
