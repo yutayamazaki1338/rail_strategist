@@ -3,9 +3,9 @@
 import { describe, expect, it } from "vitest";
 import type { GameState } from "../../shared/types/game";
 import { getTrainBlock } from "../../shared/types/train";
-import { resolvePracticeTurn } from "./practiceTurn";
-import { restoreCheckpoint, saveCheckpoint, type Checkpoints } from "./storyCheckpoint";
-import { continueStory, nextLine, notifyStory, restoreStory, startStory, type StoryProgress } from "./storyProgress";
+import { getBlockMoves, resolvePracticeTurn } from "./practiceTurn";
+import { passCheckpoint, type Checkpoints } from "./storyCheckpoint";
+import { checkpointIdOf, nextLine, notifyStory, startStory, type StoryProgress } from "./storyProgress";
 import { STORY_STAGES, loadStoryStage } from "./storyStages";
 
 const loaded = loadStoryStage(STORY_STAGES[1]);
@@ -36,17 +36,14 @@ function createPlay() {
         generation = progress.board.generation;
         board = structuredClone(loaded.boards[progress.board.boardId]!);
       }
-      if (progress.mode === "checkpoint") {
-        saved = saveCheckpoint(saved, progress, board!);
-        progress = continueStory(progress);
-      } else if (progress.mode === "restore") {
-        const found = restoreCheckpoint(saved, progress.checkpointId!);
-        restored.push(found.checkpoint.id);
-        saved = found.saved;
-        progress = restoreStory(progress, found.checkpoint.progress);
-        generation = progress.board!.generation;
-        board = found.checkpoint.board;
-      } else return;
+      const passed = passCheckpoint(saved, progress, board);
+      if (!passed) return;
+      if (passed.restored) {
+        restored.push(checkpointIdOf(progress)!);
+        board = passed.restored;
+        generation = passed.progress.board!.generation;
+      }
+      ({ saved, progress } = passed);
     }
   };
 
@@ -79,7 +76,7 @@ function createPlay() {
       const before = board!;
       const { state, log } = resolvePracticeTurn(before, loaded.events[BOARD]!);
       board = state;
-      const moves = Object.fromEntries(Object.keys(before.trains).map((id) => [id, { from: blockOf(before, id), to: blockOf(state, id) }]));
+      const moves = getBlockMoves(before, state);
       progress = notifyStory(progress, { kind: "turnResolved", key: `t${++key}`, generation, moves, collections: log.collections });
       sync();
       return play;

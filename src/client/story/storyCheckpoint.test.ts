@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import type { GameState } from "../../shared/types/game";
 import { restoreCheckpoint, saveCheckpoint, type Checkpoints } from "./storyCheckpoint";
 import {
+  checkpointIdOf,
   continueStory,
   nextLine,
   notifyStory,
@@ -64,7 +65,7 @@ function save(saved: Checkpoints, progress: StoryProgress, turn: number) {
 
 function restore(saved: Checkpoints, progress: StoryProgress) {
   expect(progress.mode).toBe("restore");
-  const found = restoreCheckpoint(saved, progress.checkpointId!);
+  const found = restoreCheckpoint(saved, checkpointIdOf(progress)!);
   return { ...found, progress: restoreStory(progress, found.checkpoint.progress) };
 }
 

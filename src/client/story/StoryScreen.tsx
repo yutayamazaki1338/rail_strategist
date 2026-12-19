@@ -6,19 +6,17 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { GameState } from "../../shared/types/game";
-import { getTrainBlock, type TrainControl } from "../../shared/types/train";
+import type { TrainControl } from "../../shared/types/train";
 import type { BgmSource } from "../audio/gameAudio";
 import { BoardCanvas } from "../components/BoardCanvas";
 import type { ResolveTurn, TurnControlOptions } from "../components/useBoardTurn";
 import { StoryDialogue, type Portrait } from "./StoryDialogue";
-import { resolvePracticeTurn } from "./practiceTurn";
+import { getBlockMoves, resolvePracticeTurn } from "./practiceTurn";
 import { collectStageImageUrls } from "./storyAssets";
-import { restoreCheckpoint, saveCheckpoint, type Checkpoints } from "./storyCheckpoint";
+import { passCheckpoint, type Checkpoints } from "./storyCheckpoint";
 import {
-  continueStory,
   nextLine,
   notifyStory,
-  restoreStory,
   retryOperation,
   startStory,
   type Choice,
@@ -152,19 +150,12 @@ function StoryPlayer({
 
   // チェックポイントの保存と復帰。盤面の効果は先に実行されるので、ここでは表示中の世代の確定状態を読める
   useEffect(() => {
-    if (mode === "checkpoint") {
-      const state = boardState.current;
-      if (!state) return;
-      checkpoints.current = saveCheckpoint(checkpoints.current, progress, state);
-      // 効果が二度実行されても、次のチェックポイントを飛ばさない
-      setProgress((p) => (p === progress ? continueStory(p) : p));
-    } else if (mode === "restore") {
-      const { checkpoint, saved } = restoreCheckpoint(checkpoints.current, progress.checkpointId!);
-      checkpoints.current = saved;
-      const next = restoreStory(progress, checkpoint.progress);
-      setRestored({ generation: next.board!.generation, state: checkpoint.board });
-      setProgress(next);
-    }
+    const passed = passCheckpoint(checkpoints.current, progress, boardState.current);
+    if (!passed) return;
+    checkpoints.current = passed.saved;
+    if (passed.restored) setRestored({ generation: passed.progress.board!.generation, state: passed.restored });
+    // 効果が二度実行されても、次のチェックポイントを飛ばさない
+    setProgress((p) => (p === progress ? passed.progress : p));
   }, [progress]);
 
   const retry = () => {
@@ -206,13 +197,7 @@ function StoryPlayer({
   const resolveTurn: ResolveTurn = async (draft) =>
     resolvePracticeTurn(draft, (board && loaded.events[board.boardId]) || []);
   const onResolved: TurnControlOptions["onResolved"] = (before, after, log) => {
-    const blockOf = (state: GameState, id: string) => {
-      const train = state.trains[id];
-      return train ? (getTrainBlock(state.board, train)?.id ?? null) : null;
-    };
-    const moves = Object.fromEntries(
-      Object.keys(before.trains).map((id) => [id, { from: blockOf(before, id), to: blockOf(after, id) }]),
-    );
+    const moves = getBlockMoves(before, after);
     const key = `turn:${board?.generation}:${before.turnState.turn}`;
     const generation = board?.generation;
     setProgress((p) => notifyStory(p, { kind: "turnResolved", key, generation, moves, collections: log.collections }));

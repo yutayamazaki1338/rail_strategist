@@ -187,9 +187,14 @@ function parseLine(text: string): StoryCommandBody | Marker | string {
     : { type: "speech", speaker, text: speech[2]! };
 }
 
-/** 分岐の実行部をそこで終え、後続の共通命令へ合流しない命令。 */
+/** 分岐の実行部の末尾にだけ置ける命令と、その指示名。そこで実行部を終え、後続の共通命令へ合流しない。 */
+const TERMINALS: Partial<Record<StoryCommand["type"], string>> = {
+  retry: "@操作区間再試行",
+  restore: "@チェックポイントへ戻る",
+};
+
 export function isTerminal(command: StoryCommand | undefined): boolean {
-  return command?.type === "retry" || command?.type === "restore";
+  return !!command && command.type in TERMINALS;
 }
 
 function isCondition(body: StoryCommandBody): body is StoryConditionBody {
@@ -247,16 +252,15 @@ export function parseStoryScript(source: string, file: string): StoryScript {
   /** 命令を、今いる場所（分岐の条件部・実行部、または台本の直下）に置く。 */
   const place = (command: StoryCommand) => {
     const { line } = command;
+    const misplaced = (terminal: StoryCommand) => fail(line, `${TERMINALS[terminal.type]} は分岐の実行部の末尾にだけ書けます`);
     if (!block) {
-      if (command.type === "retry") return fail(line, "@操作区間再試行 は分岐の実行部の末尾にだけ書けます");
-      if (command.type === "restore") return fail(line, "@チェックポイントへ戻る は分岐の実行部の末尾にだけ書けます");
+      if (isTerminal(command)) return misplaced(command);
       commands.push(command);
     } else if (!block.inBody) {
       if (isCondition(command)) block.clause.conditions.push(command);
       else fail(line, "@IF / @ELSEIF の条件部には @盤面操作 の条件だけを書けます");
     } else if (isTerminal(block.clause.commands.at(-1))) {
-      const last = block.clause.commands.at(-1)!.type === "retry" ? "@操作区間再試行" : "@チェックポイントへ戻る";
-      fail(line, `${last} は分岐の実行部の末尾にだけ書けます`);
+      misplaced(block.clause.commands.at(-1)!);
     } else if (command.type === "checkpoint") {
       fail(line, "@チェックポイント は分岐の中に書けません");
     } else {

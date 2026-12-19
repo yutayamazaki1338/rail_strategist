@@ -5,7 +5,17 @@
 
 import { getNodeDisplayName, getTrainOnBlock, resolveSampleTurn, type SampleTurnResolution } from "../../shared/engine/resolveSampleTurn";
 import type { GameState } from "../../shared/types/game";
+import { getTrainBlock } from "../../shared/types/train";
 import type { PracticeSpawnEvent } from "./practiceBoard";
+
+/** 解決の前後で、各列車がいたマス。台本の到達条件の判定に使う。 */
+export function getBlockMoves(before: GameState, after: GameState): Record<string, { from: string | null; to: string | null }> {
+  const blockOf = (state: GameState, id: string) => {
+    const train = state.trains[id];
+    return train ? (getTrainBlock(state.board, train)?.id ?? null) : null;
+  };
+  return Object.fromEntries(Object.keys(before.trains).map((id) => [id, { from: blockOf(before, id), to: blockOf(after, id) }]));
+}
 
 /** 出現先がふさがっている場合は、ターンを確定せずに例外を投げる。 */
 export function resolvePracticeTurn(prev: GameState, events: readonly PracticeSpawnEvent[]): SampleTurnResolution {

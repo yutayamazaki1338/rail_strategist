@@ -51,8 +51,6 @@ export interface StoryProgress {
    * それぞれ continueStory と restoreStory で先へ進める。
    */
   mode: "dialogue" | "operation" | "retry" | "checkpoint" | "restore" | "cleared";
-  /** 保存・復帰するチェックポイントのID（mode が checkpoint か restore のとき）。 */
-  checkpointId: string | null;
   /** 達成を待っている操作区間（mode が operation のとき）。 */
   operation: Operation | null;
   /** 監視中の条件分岐（mode が operation で、operation がないとき）。 */
@@ -82,7 +80,7 @@ function toOperation(operator: StoryOperator, conditions: readonly StoryConditio
 }
 
 function advance(state: StoryProgress): StoryProgress {
-  const next: StoryProgress = { ...state, stage: { ...state.stage }, line: null, operation: null, choice: null, checkpointId: null };
+  const next: StoryProgress = { ...state, stage: { ...state.stage }, line: null, operation: null, choice: null };
   while (next.cursor < next.commands.length) {
     const command = next.commands[next.cursor++]!;
     switch (command.type) {
@@ -138,7 +136,6 @@ function advance(state: StoryProgress): StoryProgress {
       case "checkpoint":
       case "restore":
         next.mode = command.type;
-        next.checkpointId = command.id;
         return next;
     }
   }
@@ -157,7 +154,6 @@ export function startStory(commands: readonly StoryCommand[]): StoryProgress {
     board: null,
     bgm: null,
     mode: "dialogue",
-    checkpointId: null,
     operation: null,
     choice: null,
     retryPoint: null,
@@ -222,6 +218,12 @@ export function notifyStory(state: StoryProgress, event: StoryEvent): StoryProgr
   return isComplete(next) ? advance({ ...state, handled }) : { ...state, handled, operation: next };
 }
 
+/** 保存・復帰の境界で止まっているチェックポイントのID。境界でなければ null。 */
+export function checkpointIdOf({ commands, cursor }: StoryProgress): string | null {
+  const command = commands[cursor - 1];
+  return command?.type === "checkpoint" || command?.type === "restore" ? command.id : null;
+}
+
 /** チェックポイントの状態を保存した後に、次の行へ進む。 */
 export function continueStory(state: StoryProgress): StoryProgress {
   return state.mode === "checkpoint" ? advance(state) : state;
@@ -232,7 +234,7 @@ export function continueStory(state: StoryProgress): StoryProgress {
  * 命令列・カーソル・演出は保存時のものに戻し、盤面とBGMは新しい世代にする。
  */
 export function restoreStory(state: StoryProgress, saved: StoryProgress): StoryProgress {
-  if (state.mode !== "restore" || saved.mode !== "checkpoint" || saved.checkpointId !== state.checkpointId) return state;
+  if (state.mode !== "restore" || saved.mode !== "checkpoint" || checkpointIdOf(saved) !== checkpointIdOf(state)) return state;
   return advance(renew(saved, state));
 }
 
