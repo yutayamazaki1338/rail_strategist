@@ -4,6 +4,8 @@ import { STORY_ASSETS } from "./storyAssets";
 import { isTerminal, parseStoryScript, type StoryCommand, type StoryCondition, type StoryError } from "./storyScript";
 import stageOneScript from "../../../docs/assets/story/stage-01/ステージ1_99.txt?raw";
 import stageOneBoards from "../../../docs/assets/story/stage-01/ステージ1_99.boards.json?raw";
+import stageTwoScript from "../../../docs/assets/story/stage-02/ステージ2.txt?raw";
+import stageTwoBoards from "../../../docs/assets/story/stage-02/ステージ2.boards.json?raw";
 
 export const STORY_STAGES = [
   {
@@ -13,6 +15,15 @@ export const STORY_STAGES = [
     boardsFile: "ステージ1_99.boards.json",
     scriptSource: stageOneScript,
     boardsSource: stageOneBoards,
+    ...STORY_ASSETS,
+  },
+  {
+    id: "stage-02",
+    title: "2.初めての客",
+    scriptFile: "ステージ2.txt",
+    boardsFile: "ステージ2.boards.json",
+    scriptSource: stageTwoScript,
+    boardsSource: stageTwoBoards,
     ...STORY_ASSETS,
   },
 ] as const satisfies readonly StoryStage[];
