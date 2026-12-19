@@ -1,9 +1,11 @@
 import type { GameState } from "../../shared/types/game";
 import { parsePracticeBoards, type PracticeSpawnEvent } from "./practiceBoard";
 import { STORY_ASSETS } from "./storyAssets";
-import { parseStoryScript, type StoryCommand, type StoryCondition, type StoryError } from "./storyScript";
+import { isTerminal, parseStoryScript, type StoryCommand, type StoryCondition, type StoryError } from "./storyScript";
 import stageOneScript from "../../../docs/assets/story/stage-01/ステージ1_99.txt?raw";
 import stageOneBoards from "../../../docs/assets/story/stage-01/ステージ1_99.boards.json?raw";
+import stageTwoScript from "../../../docs/assets/story/stage-02/ステージ2.txt?raw";
+import stageTwoBoards from "../../../docs/assets/story/stage-02/ステージ2.boards.json?raw";
 
 export const STORY_STAGES = [
   {
@@ -13,6 +15,15 @@ export const STORY_STAGES = [
     boardsFile: "ステージ1_99.boards.json",
     scriptSource: stageOneScript,
     boardsSource: stageOneBoards,
+    ...STORY_ASSETS,
+  },
+  {
+    id: "stage-02",
+    title: "2.初めての客",
+    scriptFile: "ステージ2.txt",
+    boardsFile: "ステージ2.boards.json",
+    scriptSource: stageTwoScript,
+    boardsSource: stageTwoBoards,
     ...STORY_ASSETS,
   },
 ] as const satisfies readonly StoryStage[];
@@ -88,6 +99,9 @@ function checkReferences(
     if (board) conditions.forEach((condition) => checkCondition(condition, board));
   };
 
+  /** ここまでに保存命令があったチェックポイントのID。 */
+  const checkpoints = new Set<string>();
+
   /** 命令列を順に照合し、終わった時点の表示盤面を返す。 */
   const walk = (list: StoryCommand[], start: BoardContext): BoardContext => {
     let shown = start;
@@ -124,13 +138,21 @@ function checkReferences(
         case "awaitGroup":
           checkConditions(command.line, command.conditions, shown);
           break;
+        case "checkpoint":
+          if (checkpoints.has(command.id)) report(command.line, `チェックポイントIDが重複しています：${command.id}`);
+          if (shown === AMBIGUOUS || !shown) report(command.line, "チェックポイントは練習盤面の表示後に保存します");
+          checkpoints.add(command.id);
+          break;
+        case "restore":
+          if (!checkpoints.has(command.id)) report(command.line, `保存していないチェックポイントです：${command.id}`);
+          break;
         case "branch": {
-          /** 分岐の後に合流する経路の表示盤面。再試行で終わる経路は合流しない。 */
+          /** 分岐の後に合流する経路の表示盤面。再試行・チェックポイント復帰で終わる経路は合流しない。 */
           const ends: BoardContext[] = [];
           for (const branch of command.branches) {
             checkConditions(branch.line, branch.conditions, shown);
             const end = walk(branch.commands, shown);
-            if (branch.commands.at(-1)?.type !== "retry") ends.push(end);
+            if (!isTerminal(branch.commands.at(-1))) ends.push(end);
           }
           const idOf = (context: BoardContext) => (context === AMBIGUOUS ? AMBIGUOUS : (context?.boardId ?? null));
           if (ends.length > 0) shown = ends.every((end) => idOf(end) === idOf(ends[0]!)) ? ends[0]! : AMBIGUOUS;
