@@ -166,6 +166,8 @@ export class CoopSession {
     this.game = structuredClone(initial);
     this.resolveTurn = options.resolve ?? resolveSampleTurn;
     this.turnRules = structuredClone(options.turnRules ?? {});
+    // 公開する発生予定人数を、解決で実際に引く枚数にそろえる
+    if (this.turnRules.normalDrawsPerTurn !== undefined) this.game.normalDrawsPerTurn = this.turnRules.normalDrawsPerTurn;
   }
 
   /** 確定状態。読み取り専用で、変更しないこと（配信は getStateMessage などで会社別に組み立てる）。 */

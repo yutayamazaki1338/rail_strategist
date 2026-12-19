@@ -32,6 +32,7 @@ RAIL STRATEGIST は、A社とB社の運行指令を分担するブラウザ向�
 | [17 運行開始・入出庫・特別列車の設計](17_train_dispatch_design.md) | 各社18編成の初期格納、上下線への出庫、入庫制限、特別列車の発車日程と実装工程 |
 | [20 ストーリーモード基盤・ステージ1](20_tutorial_story_mode_requirements.md) | 台本と練習盤面の読み込み、会話と操作の切り替え、BGM、中央配置、練習盤面の景観。4.1節はAND/OR条件グループ、4.2節はIF/ELSEIF分岐・再試行のゲームと台本エディターの共通文法（Issue #31 追加仕様） |
 | [21 運行盤面の2Dグラフィック・駅別景観](21_board_graphics_requirements.md) | Issue #27 の表示要件、10駅の景観、描画設計、受け入れ検証（工程表は [issue-27-implementation-plan.md](issue-27-implementation-plan.md)） |
+| [22 盤面表示の改善・発生予告・解決演出](22_board_ui_and_turn_animation_requirements.md) | 盤面の縦方向のコンパクト化、乗客の発生予定の表示、減点と乗客発生の1件ずつの演出（工程表は [22_board_ui_and_turn_animation_implementation_plan.md](22_board_ui_and_turn_animation_implementation_plan.md)） |
 | [22 タイトル・ゲームメニューの世界観統一と背景映像](22_menu_redesign_requirements.md) | Issue #30 のメニューの意匠、背景動画の再生・停止・障害時の扱い、受入検証、9章の風刺演出とタイトルBGMの追加改修（工程表は、初回が [issue-30-implementation-plan.md](issue-30-implementation-plan.md)、追加改修が [issue-30-satire-implementation-plan.md](issue-30-satire-implementation-plan.md)） |
 | [23 ストーリーモードの共通素材管理](23_story_asset_management_requirements.md) | Issue #31 の共通素材の配置・名前解決・ステージ登録・Dockerビルド・ファイル単位の移行工程 |
 | [24 ストーリーモード・ステージ2「初めての客」](24_story_stage_02_requirements.md) | Issue #31 のステージ2実装要件、初期待機客・ターン指定列車出現、乗客回収・進行指示、AND/OR・IF/ELSEIF・再試行、台本エディターとの連携、ファイル単位の実装工程（工程1〜11完了、追加工程以降は実装前） |

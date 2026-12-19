@@ -97,6 +97,16 @@ describe("buildClientGameView", () => {
     expectNoLeak(view, foreignIds(state, viewer));
   });
 
+  it.each(COMPANY_IDS)("%s社：通常発生の予定は枚数だけを公開し、解決の設定値にそろえる", (viewer) => {
+    const state = makeState();
+    const session = new CoopSession(state, { turnRules: { normalDrawsPerTurn: 3 } });
+    const view = buildClientGameView(session.state as GameState, viewer);
+    expect(view.normalDrawsPerTurn).toBe(3);
+    expectNoLeak(view, foreignIds(state, viewer));
+    const own = DECK_KINDS.flatMap((k) => state.decks[viewer][k].drawPile.map((c) => c.id));
+    expectNoLeak(view, own);
+  });
+
   it("両社に共通の情報は一致する", () => {
     const state = makeState();
     const a = buildClientGameView(state, "A");

@@ -38,13 +38,7 @@ import {
   reduceCoopClient,
 } from "./coopClientState";
 import type { ResolutionFx, TurnLog } from "./resolutionFx";
-import {
-  RESOLUTION_CLOSING_MS,
-  RESOLUTION_DONE_EXTRA_MS,
-  RESOLUTION_STEP_MS,
-  buildClientResolutionFx,
-  getClientStageView,
-} from "./resolutionFx";
+import { RESOLUTION_CLOSING_MS, buildClientResolutionFx, getClientStageView, planClientFrames } from "./resolutionFx";
 import type { ScreenPhase } from "./screenPhase";
 import type { SampleMessage } from "../../shared/engine/resolveSampleTurn";
 
@@ -89,6 +83,8 @@ export function useCoopBoardTurn(session: CoopRoomSession, company: CompanyId) {
   const [loadError, setLoadError] = useState<string | null>(null);
   /** 解決通知の受信時点の確定状態（ターン番号別）。送る側のログ・移動の比較に使う。 */
   const beforeByTurn = useRef(new Map<number, ClientGameView>());
+  /** 解決通知の受信時点の画面の状態（下書きを重ねたもの。ターン番号別）。移動中の発生予定に使う。 */
+  const shownByTurn = useRef(new Map<number, ClientGameView>());
 
   // ---- 購読と初期状態 ----
   useEffect(() => {
@@ -99,6 +95,8 @@ export function useCoopBoardTurn(session: CoopRoomSession, company: CompanyId) {
         const { confirmed } = stateRef.current;
         if (confirmed && !beforeByTurn.current.has(message.resolution.turn)) {
           beforeByTurn.current.set(message.resolution.turn, confirmed);
+          const shown = getDisplayView(stateRef.current);
+          if (shown) shownByTurn.current.set(message.resolution.turn, shown);
         }
         dispatch({ type: "resolved", message, now: performance.now() });
       },
@@ -150,9 +148,9 @@ export function useCoopBoardTurn(session: CoopRoomSession, company: CompanyId) {
   const [fx, setFx] = useState<ResolutionFx | null>(null);
   const [pendingMessages, setPendingMessages] = useState<SampleMessage[]>([]);
   const [log, setLog] = useState<TurnLog | null>(null);
-  /** 鳴らし済みの解決音（ターン番号と種類）。演出の再実行や同じ通知の再受信で重複して鳴らさない。 */
+  /** 鳴らし済みの解決音（ターン番号と対象）。演出の再実行や同じ通知の再受信で重複して鳴らさない。 */
   const playedSounds = useRef(new Set<string>());
-  const playOnce = (turn: number, kind: "phase" | "penalty", play: () => void) => {
+  const playOnce = (turn: number, kind: string, play: () => void) => {
     const key = `${turn}:${kind}`;
     if (playedSounds.current.has(key)) return;
     playedSounds.current.add(key);
@@ -167,24 +165,23 @@ export function useCoopBoardTurn(session: CoopRoomSession, company: CompanyId) {
     setPendingMessages(messages);
     const timers: number[] = [];
     const at = (ms: number, fn: () => void) => timers.push(window.setTimeout(fn, ms));
-    const show = (s: ResolutionFx["step"]) => {
-      setStep(s);
-      setFx({ ...base, step: s });
-    };
-    at(RESOLUTION_CLOSING_MS, () => {
-      show("move");
-      // 解決フェーズへ入った時点（締切による自動解決を含む）で、両者に切り替え音を鳴らす
-      playOnce(current.turn, "phase", playPhaseChange);
+    const frames = planClientFrames(base, current, shownByTurn.current.get(current.turn) ?? null);
+    // 自社の解決内容の件数だけコマが増える。相手社の演出の終了は待たない
+    let elapsed = RESOLUTION_CLOSING_MS;
+    frames.forEach((frame, i) => {
+      at(elapsed, () => {
+        setStep(frame.fx.step);
+        setFx(frame.fx);
+        // 解決フェーズへ入った時点（締切による自動解決を含む）で、両者に切り替え音を鳴らす
+        if (frame.fx.step === "move") playOnce(current.turn, "phase", playPhaseChange);
+        // 自社に実際に加算された減点があるコマだけ鳴らす
+        playOnce(current.turn, `penalty:${i}`, () => playPenaltyIfOwn(frame.penalties, company));
+      });
+      elapsed += frame.duration;
     });
-    at(RESOLUTION_CLOSING_MS + RESOLUTION_STEP_MS, () => show("collect"));
-    at(RESOLUTION_CLOSING_MS + RESOLUTION_STEP_MS * 2, () => {
-      show("penalty");
-      // 自社に実際に加算された減点があるときだけ、減点表示の段階で1回鳴らす
-      playOnce(current.turn, "penalty", () => playPenaltyIfOwn(current.events.penaltyEvents, company));
-    });
-    at(RESOLUTION_CLOSING_MS + RESOLUTION_STEP_MS * 3, () => show("spawn"));
-    at(RESOLUTION_CLOSING_MS + RESOLUTION_STEP_MS * 4 + RESOLUTION_DONE_EXTRA_MS, () => {
+    at(elapsed, () => {
       beforeByTurn.current.delete(current.turn);
+      shownByTurn.current.delete(current.turn);
       setFx({ ...base, step: "done" });
       setLog({ turn: current.turn, messages });
       // 演出の終了。次の結果が溜まっていればこの effect が続けて再生し、なければ最新の確定状態を表示する

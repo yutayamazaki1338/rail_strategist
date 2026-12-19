@@ -1,20 +1,25 @@
 /**
- * 運行画面の上部（山札・ターン・特殊列車の残りターン）と、解決ステップの帯。
+ * 運行画面の上部（乗客の発生予定・ターン・特殊列車の残りターン）と、解決ステップの帯。
  * BoardCanvas.tsx から切り出した表示専用コンポーネント。スタイルは BoardCanvas.css のクラスを使う。
  */
 
 import type { CompanyId } from "../../shared/types/game";
-import type { DeckKind } from "../../shared/types/passenger";
-import { DECK_KINDS } from "../../shared/types/passenger";
 import type { ResolutionStep, SampleMessage } from "../../shared/engine/resolveSampleTurn";
 import { RESOLUTION_STEPS } from "../../shared/engine/resolveSampleTurn";
 import type { ResolutionFx } from "./resolutionFx";
 import { STEP_LABEL } from "./resolutionFx";
 import type { BoardViewState } from "./boardView";
+import type { PassengerForecast } from "./passengerForecast";
 import type { CoopScreenPhase } from "./useCoopBoardTurn";
 import "./AudioSettingsDialog.css";
 
-const DECK_LABEL: Record<DeckKind, string> = { normal: "通常", green: "緑", blue: "青", yellow: "黄" };
+/** 発生予定の項目。色は新たに発生する乗客の色を表す。 */
+const FORECAST_ITEMS = [
+  { key: "normal", label: "通常発生", title: "通常の山札から発生する予定の人数（駅と色は無作為）" },
+  { key: "green", label: "緑・追加", title: "青の回収で追加発生する緑の乗客" },
+  { key: "blue", label: "青・追加", title: "緑の回収で追加発生する青の乗客" },
+  { key: "yellow", label: "黄・追加", title: "相手会社から直通で受け取る黄色の乗客（列車の移動後に確定）" },
+] as const;
 
 const PHASE_LABEL: Record<CoopScreenPhase, string> = {
   loading: "読込中",
@@ -38,6 +43,7 @@ export function TopBar({
   modeLabel,
   remainingMs,
   onOpenSettings,
+  forecast,
 }: {
   view: BoardViewState;
   company: CompanyId;
@@ -47,8 +53,9 @@ export function TopBar({
   remainingMs?: number | null;
   /** 音量設定を開く。押したボタンを渡す（閉じたときにフォーカスを戻す）。省略するとボタンを出さない。 */
   onOpenSettings?: (trigger: HTMLElement) => void;
+  /** 乗客の発生予定。省略すると欄を出さない（ストーリー）。 */
+  forecast?: PassengerForecast | null;
 }) {
-  const decks = view.deckCounts;
   const turn = view.turnState.turn;
   const countdown = (kind: "royal" | "freight") => {
     const next = view.countdowns.find((c) => c.kind === kind)?.nextTurn ?? null;
@@ -62,14 +69,14 @@ export function TopBar({
           {modeLabel}・{company}社 運行指令
         </span>
       </div>
-      <div className="bc-decks" aria-label="山札">
-        {DECK_KINDS.map((kind) => (
-          <div key={kind} className={`bc-deck bc-deck--${kind}`} title={`${DECK_LABEL[kind]}の山札（捨て札 ${decks[kind].discardPile}枚）`}>
-            <span className="bc-deck__card" />
-            <span className="bc-deck__label">{DECK_LABEL[kind]}</span>
-            <span className="bc-deck__count">{decks[kind].drawPile}</span>
-          </div>
-        ))}
+      <div className="bc-forecast" aria-label="乗客の発生予定">
+        {forecast &&
+          FORECAST_ITEMS.map(({ key, label, title }) => (
+            <div key={key} className={`bc-forecast__item bc-forecast__item--${key}`} title={title}>
+              <span className="bc-forecast__label">{label}</span>
+              <span className="bc-forecast__count">{forecast[key] ?? "—"}</span>
+            </div>
+          ))}
       </div>
       <div className="bc-top__status">
         <div className="bc-top__turn">

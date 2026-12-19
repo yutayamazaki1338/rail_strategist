@@ -529,6 +529,8 @@ export interface GameState {
   requests: PerCompany<RequestState>;
   score: ScoreState;
   countdowns: SpawnCountdown[];
+  /** 各社が毎ターン引く通常の山札の枚数（発生予定の表示用）。プリセットから生成した状態のみ持つ。 */
+  normalDrawsPerTurn?: number;
   /** 未登場の特殊車両のストック。プリセットから生成した状態のみ持つ（クライアントへは配信しない）。 */
   vehicleStock?: VehicleStock;
   /** 未発車の特殊列車の予定。プリセットから生成した状態のみ持つ（クライアントへは配信しない）。 */
@@ -567,6 +569,8 @@ export interface ClientGameView {
   /** スコア（協力ゲームのため、チームスコアと両社の内訳を表示する）。 */
   score: ScoreState;
   countdowns: SpawnCountdown[];
+  /** 自社が毎ターン引く通常の山札の枚数（山札の内容は含まない）。ない場合は既定値で表示する。 */
+  normalDrawsPerTurn?: number;
   /** 直前の自動解決で自社に共有された結果（受け渡し・減点など）。 */
   lastResolution: ResolutionSummary | null;
 }

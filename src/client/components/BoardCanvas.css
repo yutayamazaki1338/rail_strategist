@@ -72,7 +72,7 @@ body {
   display: flex;
   align-items: center;
   gap: 20px;
-  padding: 10px 20px;
+  padding: 6px 20px;
   background: #3b3429;
   color: #f6efdf;
   border-bottom: 4px solid #8c6f4e;
@@ -94,35 +94,26 @@ body {
   color: #cdbf9f;
 }
 
-.bc-decks {
+/* 乗客の発生予定（山札の枠色ではなく、新たに発生する乗客の色を示す） */
+.bc-forecast {
   display: flex;
-  gap: 10px;
+  gap: 8px;
   margin: 0 auto;
 }
-.bc-deck {
-  display: grid;
-  grid-template-columns: auto auto;
-  grid-template-rows: auto auto;
-  column-gap: 8px;
+.bc-forecast__item {
+  display: flex;
   align-items: center;
-  padding: 4px 10px 4px 6px;
+  gap: 8px;
+  padding: 4px 10px;
   background: rgba(255, 255, 255, 0.07);
+  border-left: 5px solid #f6efdf;
   border-radius: 8px;
 }
-.bc-deck__card {
-  grid-row: span 2;
-  width: 20px;
-  height: 28px;
-  border-radius: 4px;
-  background: #f6efdf;
-  border: 2px solid #f6efdf;
-  box-shadow: 2px 2px 0 #b8a988, 4px 4px 0 #8c7f66;
-}
-.bc-deck--green .bc-deck__card { background: var(--bc-green); }
-.bc-deck--blue .bc-deck__card { background: var(--bc-blue); }
-.bc-deck--yellow .bc-deck__card { background: var(--bc-yellow); }
-.bc-deck__label { font-size: 11px; color: #cdbf9f; }
-.bc-deck__count { font-weight: 800; font-size: 15px; }
+.bc-forecast__item--green { border-left-color: var(--bc-green); }
+.bc-forecast__item--blue { border-left-color: var(--bc-blue); }
+.bc-forecast__item--yellow { border-left-color: var(--bc-yellow); }
+.bc-forecast__label { font-size: 11px; color: #cdbf9f; }
+.bc-forecast__count { min-width: 1.2em; text-align: right; font-weight: 800; font-size: 17px; font-variant-numeric: tabular-nums; }
 
 .bc-top__status {
   display: flex;
@@ -161,7 +152,7 @@ body {
   display: flex;
   gap: 8px;
   margin: 0;
-  padding: 10px 20px;
+  padding: 6px 20px;
   list-style: none;
   background: #f3ead6;
   border-bottom: 1px solid var(--bc-board-edge);
@@ -171,7 +162,7 @@ body {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 6px 14px 6px 6px;
+  padding: 4px 14px 4px 6px;
   border-radius: 999px;
   background: #e6dcc6;
   color: var(--bc-muted);
@@ -209,7 +200,7 @@ body {
 .bc-body {
   display: flex;
   gap: 16px;
-  padding: 16px;
+  padding: 10px 16px;
   align-items: flex-start;
 }
 
@@ -342,6 +333,22 @@ body {
 .bc-station.is-overflow .bc-station__platform,
 .bc-station.is-overflow .bc-sign__board {
   animation: bc-blink-red 0.5s ease-in-out 4;
+}
+
+/* ---------- 個別の解決演出 ---------- */
+.bc-fx__ring {
+  fill: none;
+  stroke-width: 4;
+  animation: bc-fx-pulse 0.8s ease-in-out infinite;
+}
+.bc-fx__badge { stroke: #fffaf0; stroke-width: 2; }
+.bc-fx__text { font-size: 13px; font-weight: 800; fill: #fffaf0; }
+.bc-fx--penalty .bc-fx__ring { stroke: var(--bc-danger); }
+.bc-fx--penalty .bc-fx__badge { fill: var(--bc-danger); }
+.bc-fx--spawn .bc-fx__ring { stroke: var(--bc-accent); }
+.bc-fx--spawn .bc-fx__badge { fill: #3b3429; }
+@keyframes bc-fx-pulse {
+  50% { opacity: 0.35; }
 }
 
 /* ---------- 線路 ---------- */
@@ -599,7 +606,7 @@ body {
   display: flex;
   flex-wrap: wrap;
   gap: 8px 18px;
-  margin-top: 12px;
+  margin-top: 8px;
   font-size: 12px;
   color: var(--bc-muted);
 }
@@ -732,7 +739,7 @@ body {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .bc-train, .bc-arrow, .bc-slot.is-new, .bc-curtain, .bc-curtain span { animation: none; transition: none; }
+  .bc-train, .bc-arrow, .bc-slot.is-new, .bc-curtain, .bc-curtain span, .bc-fx__ring { animation: none; transition: none; }
 }
 
 /* ---------- サーバー同期の協力プレイ（docs/15） ---------- */

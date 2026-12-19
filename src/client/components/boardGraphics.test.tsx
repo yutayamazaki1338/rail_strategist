@@ -19,6 +19,9 @@ import { BoardRails } from "./BoardRails";
 import { RouteArrows } from "./BoardRouteArrows";
 import { BoardScenery } from "./BoardScenery";
 import { BoardStations } from "./BoardStations";
+import { FxMarker } from "./BoardCanvas";
+import { TopBar } from "./BoardTopBar";
+import { fromGameState } from "./boardView";
 import { TrainToken } from "./BoardTrains";
 import type { ResolutionFx } from "./resolutionFx";
 
@@ -243,5 +246,61 @@ describe("進行先の矢印", () => {
     expect(count(html, /class="bc-arrow is-ghost"/g)).toBe(1);
     expect(count(html, /class="bc-arrow is-exit"/g)).toBe(1);
     expect(html.lastIndexOf("bc-arrow-halo")).toBeLessThan(html.indexOf('class="bc-arrow '));
+  });
+});
+
+describe("発生予定のヘッダー", () => {
+  const view = fromGameState(state, "A");
+  const render = (forecast: Parameters<typeof TopBar>[0]["forecast"]) =>
+    renderToStaticMarkup(<TopBar view={view} company="A" phase="operation" modeLabel="ソロプレイ" forecast={forecast} />);
+
+  it("通常・緑・青・黄の予定を表示し、山札の残数は表示しない", () => {
+    const html = render({ normal: 2, green: 0, blue: 1, yellow: null });
+    expect(withClass(html, "bc-forecast__item")).toBe(4);
+    expect([...html.matchAll(/class="bc-forecast__count">([^<]*)</g)].map((m) => m[1])).toEqual(["2", "0", "1", "—"]);
+    expect(html).not.toContain("山札の残");
+    expect(html).not.toContain("bc-deck");
+  });
+
+  it("予定を渡さない画面（ストーリー）では欄を空にする", () => {
+    expect(withClass(render(null), "bc-forecast__item")).toBe(0);
+  });
+});
+
+describe("個別の解決演出", () => {
+  const station = Object.values(board.stations).find((s) => s.company === "A")!;
+  const waiting = { green: 1, blue: 1, yellow: 0 };
+  const stations = (fx: Partial<ResolutionFx>) =>
+    svg(
+      <BoardStations
+        board={board}
+        layout={layout}
+        fx={{
+          step: "spawn",
+          collected: new Set(),
+          blockedTrains: new Set(),
+          blockedFacilities: new Set(),
+          overflow: new Set([station.id]),
+          beforeSpawn: {},
+          waiting: { [station.id]: waiting },
+          ...fx,
+        }}
+      />,
+    );
+  const focus = { key: "k", x: layout.stations[station.id]!.cx, y: 0, stationId: station.id, label: "x" };
+
+  it("今発生した1人だけを新しい客にし、定員超過の強調は該当の1件を見せる間だけ", () => {
+    const spawned = stations({ focus: { ...focus, kind: "spawn", color: "blue" } });
+    expect(withClass(spawned, "is-new")).toBe(1);
+    expect(withClass(spawned, "is-overflow")).toBe(0);
+    const overflowed = stations({ focus: { ...focus, kind: "penalty" } });
+    expect(withClass(overflowed, "is-new")).toBe(0);
+    expect(withClass(overflowed, "is-overflow")).toBe(1);
+  });
+
+  it("対象を囲み、理由と点数を表示する", () => {
+    const html = svg(<FxMarker focus={{ ...focus, kind: "penalty", y: 200, label: "閉塞 減点1" }} boardWidth={layout.width} />);
+    expect(withClass(html, "bc-fx__ring")).toBe(1);
+    expect(html).toContain("👎 閉塞 減点1");
   });
 });

@@ -15,6 +15,7 @@ import { COMPANY_IDS, TOTAL_TURNS, createEmptyRequestState, createEmptyScoreStat
 import type { DeckSet } from "../types/passenger";
 import {
   DECK_KINDS,
+  DEFAULT_NORMAL_DRAWS_PER_TURN,
   createCardsFromSpecs,
   createEmptyCompanyDecks,
   createEmptyPassengerCounts,
@@ -103,6 +104,8 @@ export function createPresetGameState(
     score: createEmptyScoreState(),
     // 運行画面の次回の発車予定。以降は発車処理（resolveSampleTurn）が解決のたびに更新する
     countdowns: computeSpawnCountdowns(specialSchedule, 1),
+    // 解決で引く枚数と同じ値を、発生予定の表示に使う
+    normalDrawsPerTurn: preset.deck.normalDrawsPerTurn ?? DEFAULT_NORMAL_DRAWS_PER_TURN,
     vehicleStock: initialSetup.vehicleStock ? { ...initialSetup.vehicleStock } : undefined,
     specialSchedule,
     turnLogs: [],

@@ -93,10 +93,19 @@ export const BoardStations = memo(function BoardStations({ board, layout, fx }: 
       {Object.values(board.stations).map((station) => {
         const s = layout.stations[station.id];
         if (!s) return null;
-        const total = getTotalPassengers(station.waiting);
-        const overflow = !!fx && AFTER_SPAWN.has(fx.step) && fx.overflow.has(station.id);
+        // 個別の発生演出では、確定状態ではなく、ここまでに発生した分だけを表示する
+        const waiting = fx?.waiting?.[station.id] ?? station.waiting;
+        const total = getTotalPassengers(waiting);
+        const focus = fx?.focus?.stationId === station.id ? fx.focus : null;
+        // 個別演出の対象の駅（waiting にある駅）は、定員超過の1件を見せている間だけ強調する
+        const overflow = fx?.waiting?.[station.id]
+          ? focus?.kind === "penalty"
+          : !!fx && AFTER_SPAWN.has(fx.step) && fx.overflow.has(station.id);
         const collected = !!fx && fx.step === "collect" && fx.collected.has(station.id);
-        const before = fx && AFTER_SPAWN.has(fx.step) ? fx.beforeSpawn[station.id] ?? null : null;
+        // 新しく入った客。個別演出では今発生した1人だけ、それ以外は回収後から増えた全員
+        let before: PassengerCounts | null = null;
+        if (focus?.color) before = { ...waiting, [focus.color]: waiting[focus.color] - 1 };
+        else if (!fx?.waiting && fx && AFTER_SPAWN.has(fx.step)) before = fx.beforeSpawn[station.id] ?? null;
         const signW = signWidth(station.name);
         const house = HOUSE[station.structure];
         const cls = `${overflow ? " is-overflow" : ""}${collected ? " is-collected" : ""}`;
@@ -140,7 +149,7 @@ export const BoardStations = memo(function BoardStations({ board, layout, fx }: 
               </text>
             </g>
             {/* 待機スロット（定員分） */}
-            <WaitingSlots cx={s.cx} y={LAYOUT.slotsY} waiting={station.waiting} before={before} capacity={station.capacity} />
+            <WaitingSlots cx={s.cx} y={LAYOUT.slotsY} waiting={waiting} before={before} capacity={station.capacity} />
             <text
               x={s.cx + (station.capacity * (SLOT_W + SLOT_GAP)) / 2 + 6}
               y={LAYOUT.slotsY + 4}
