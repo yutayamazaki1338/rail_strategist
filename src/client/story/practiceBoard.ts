@@ -1,8 +1,8 @@
 /**
  * 練習盤面（rail-strategist-practice-boards-v1）を検証し、ゲーム本体の GameState に変換する（docs/20 4章）。
- * ステージ1で使う範囲（中間駅・駅間と駅の本線ブロック・同一路線の接続・普通列車）に対応し、
+ * ステージ1・2で使う範囲（中間駅・駅間と駅の本線ブロック・同一路線の接続・普通列車・普通列車の出現イベント）に対応し、
  * 盤面ID・マスID・列車ID・進路ID・東西方向・選択中の進路は書き出された値を保つ。
- * 山札・待機客・ターンイベントは空。変換した状態は既存の盤面表示・列車操作・ローカルのターン解決で扱える。
+ * 山札は空。初期待機客は色ごとの人数にし、出現イベントは盤面ごとに別に持つ（docs/24 3章）。変換した状態は既存の盤面表示・列車操作・ローカルのターン解決で扱える。
  */
 
 import type { AdvanceEdge, Board, LineColor, SectionBlock, Station, StationBlock } from "../../shared/types/board";
@@ -10,7 +10,7 @@ import { LINE_DIRECTIONS } from "../../shared/types/board";
 import { computeSpawnCountdowns } from "../../shared/engine/specialTrains";
 import type { GameState } from "../../shared/types/game";
 import { createEmptyRequestState, createEmptyScoreState } from "../../shared/types/game";
-import { createEmptyCompanyDecks, createEmptyPassengerCounts } from "../../shared/types/passenger";
+import { createEmptyCompanyDecks, createEmptyPassengerCounts, PASSENGER_COLORS } from "../../shared/types/passenger";
 import type { LocalTrain } from "../../shared/types/train";
 import type { StoryError } from "./storyScript";
 
@@ -19,9 +19,20 @@ export const PRACTICE_BOARDS_FORMAT = "rail-strategist-practice-boards-v1";
 /** 練習では終了判定に達しないターン数。 */
 const PRACTICE_TOTAL_TURNS = 999;
 
+/** 指定ターン数の解決後に普通列車を出現させるイベント。 */
+export interface PracticeSpawnEvent {
+  id: string;
+  /** 解決を完了したターン数。 */
+  afterTurns: number;
+  /** 出現する列車。使うときは structuredClone して渡す。 */
+  train: LocalTrain;
+}
+
 export interface PracticeBoards {
   /** 盤面ID → 初期配置の状態。使うときは structuredClone して渡す。 */
   boards: Record<string, GameState>;
+  /** 盤面ID → 出現イベント。 */
+  events: Record<string, PracticeSpawnEvent[]>;
   errors: StoryError[];
 }
 
@@ -83,25 +94,73 @@ function readBlock(id: string, raw: Obj): RawBlock {
   };
 }
 
-function createPracticeGameState(id: string, raw: Obj): GameState {
+/** 初期列車と出現する列車に共通の、位置と指示を読む。 */
+function readTrain(trainId: string, raw: Obj, blockId: string, board: Board): LocalTrain {
+  const what = `列車 ${trainId}`;
+  if (!board.nodes[blockId]) fail(`${what} のマスがありません：${blockId}`);
+  if (typeof raw.isRunning !== "boolean") fail(`${what} の isRunning が真偽値ではありません`);
+  const selected = raw.selectedEdgeId ?? null;
+  const selectedEdgeId = selected === null ? null : str(selected, `${what} の selectedEdgeId`);
+  if (selectedEdgeId !== null && board.edges[selectedEdgeId]?.from !== blockId) {
+    fail(`${what} の進路が現在のマスから出ていません：${selectedEdgeId}`);
+  }
+  return {
+    id: trainId,
+    kind: "local",
+    owner: "A",
+    placement: { where: "block", blockId },
+    control: { motion: raw.isRunning ? "go" : "stop", selectedEdgeId },
+    yellowPassengers: 0,
+  };
+}
+
+/** turnEvents を読む。対応するのは A社の普通列車を出現させる spawn_train だけ。 */
+function readEvents(raw: unknown, board: Board, initialTrainIds: string[]): PracticeSpawnEvent[] {
+  const eventIds = new Set<string>();
+  const trainIds = new Set(initialTrainIds);
+  return list(raw, "turnEvents").map((item) => {
+    const e = obj(item, "turnEvents の項目");
+    const id = str(e.id, "イベントの id");
+    const what = `イベント ${id}`;
+    if (eventIds.has(id)) fail(`イベントIDが重複しています：${id}`);
+    eventIds.add(id);
+    if (e.type !== "spawn_train") fail(`${what} の type に対応していません：${String(e.type)}`);
+    const afterTurns = num(e.afterTurns, `${what} の afterTurns`);
+    if (!Number.isInteger(afterTurns) || afterTurns < 1) fail(`${what} の afterTurns は正の整数にしてください`);
+    const trainId = str(e.trainId, `${what} の trainId`);
+    if (trainIds.has(trainId)) fail(`列車IDが重複しています：${trainId}`);
+    trainIds.add(trainId);
+    if (e.kind !== "local" || e.owner !== "A") fail(`${what} は A社の普通列車だけに対応しています`);
+    const blockId = str(e.blockId, `${what} の blockId`);
+    const node = board.nodes[blockId];
+    if (!node || node.kind !== "block") fail(`${what} のマスがありません：${blockId}`);
+    if (e.direction !== LINE_DIRECTIONS[node.line]) fail(`${what} の direction が路線の進行方向と一致しません`);
+    return { id, afterTurns, train: readTrain(trainId, e, blockId, board) };
+  });
+}
+
+function createPracticeGameState(id: string, raw: Obj): { state: GameState; events: PracticeSpawnEvent[] } {
   const network = obj(raw.network, "network");
   const initial = obj(raw.initialState, "initialState");
   if (list(raw.depots, "depots").length > 0) fail("車両基地のある練習盤面には対応していません");
-  if (list(raw.turnEvents, "turnEvents").length > 0) fail("ターンイベントには対応していません");
 
   const blocks = entries(network.blocks, "network.blocks").map(([blockId, b]) => readBlock(blockId, b));
   const board: Board = { nodes: {}, edges: {}, stations: {} };
 
   for (const [stationId, s] of entries(initial.stations, "initialState.stations")) {
     if (s.kind !== "intermediate") fail(`駅 ${stationId} の kind は intermediate だけに対応しています`);
-    if (list(s.waitingPassengers, `駅 ${stationId} の waitingPassengers`).length > 0) fail("初期待機客には対応していません");
+    const waiting = createEmptyPassengerCounts();
+    for (const value of list(s.waitingPassengers, `駅 ${stationId} の waitingPassengers`)) {
+      const color = PASSENGER_COLORS.find((c) => c === value) ?? fail(`駅 ${stationId} の乗客の色が不正です：${String(value)}`);
+      waiting[color] += 1;
+    }
     const station: Station = {
       id: stationId,
       name: str(s.name, `駅 ${stationId} の name`),
       company: "A",
       structure: "intermediate",
       capacity: num(s.capacity, `駅 ${stationId} の capacity`),
-      waiting: createEmptyPassengerCounts(),
+      waiting,
       blockIds: blocks.filter((b) => b.stationId === stationId).map((b) => b.id),
       reversal: null,
     };
@@ -151,32 +210,19 @@ function createPracticeGameState(id: string, raw: Obj): GameState {
   const trains: Record<string, LocalTrain> = {};
   const occupied = new Set<string>();
   for (const [trainId, t] of entries(initial.trains, "initialState.trains")) {
-    const what = `列車 ${trainId}`;
-    const blockId = str(t.currentBlockId, `${what} の currentBlockId`);
-    if (!board.nodes[blockId]) fail(`${what} のマスがありません：${blockId}`);
+    const blockId = str(t.currentBlockId, `列車 ${trainId} の currentBlockId`);
+    const train = readTrain(trainId, t, blockId, board);
     if (occupied.has(blockId)) fail(`マス ${blockId} に複数の列車があります`);
     occupied.add(blockId);
-    if (typeof t.isRunning !== "boolean") fail(`${what} の isRunning が真偽値ではありません`);
-    if (list(t.passengers, `${what} の passengers`).length > 0) fail("列車の初期乗客には対応していません");
-    const selected = t.selectedEdgeId ?? null;
-    const selectedEdgeId = selected === null ? null : str(selected, `${what} の selectedEdgeId`);
-    if (selectedEdgeId !== null && board.edges[selectedEdgeId]?.from !== blockId) {
-      fail(`${what} の進路が現在のマスから出ていません：${selectedEdgeId}`);
-    }
-    trains[trainId] = {
-      id: trainId,
-      kind: "local",
-      owner: "A",
-      placement: { where: "block", blockId },
-      control: { motion: t.isRunning ? "go" : "stop", selectedEdgeId },
-      yellowPassengers: 0,
-    };
+    if (list(t.passengers, `列車 ${trainId} の passengers`).length > 0) fail("列車の初期乗客には対応していません");
+    trains[trainId] = train;
   }
   for (const trainId of list(initial.trainOrder, "initialState.trainOrder")) {
     if (!trains[String(trainId)]) fail(`trainOrder の列車がありません：${String(trainId)}`);
   }
 
-  return {
+  const events = readEvents(raw.turnEvents, board, Object.keys(trains));
+  const state: GameState = {
     gameId: id,
     status: "playing",
     mode: "solo",
@@ -203,10 +249,11 @@ function createPracticeGameState(id: string, raw: Obj): GameState {
     startedAt: 0,
     endedAt: null,
   };
+  return { state, events };
 }
 
 export function parsePracticeBoards(source: string, file: string): PracticeBoards {
-  const result: PracticeBoards = { boards: {}, errors: [] };
+  const result: PracticeBoards = { boards: {}, events: {}, errors: [] };
   const report = (e: unknown, prefix: string) =>
     result.errors.push({ file, line: 0, reason: `${prefix}${e instanceof Error ? e.message : String(e)}` });
 
@@ -221,7 +268,9 @@ export function parsePracticeBoards(source: string, file: string): PracticeBoard
   }
   for (const [id, board] of raw) {
     try {
-      result.boards[id] = createPracticeGameState(id, board);
+      const { state, events } = createPracticeGameState(id, board);
+      result.boards[id] = state;
+      result.events[id] = events;
     } catch (e) {
       report(e, `盤面 ${id}：`);
     }

@@ -66,6 +66,17 @@ describe("景観の解決", () => {
     }
   });
 
+  it("ステージ2の練習盤面の別名を解決し、ステージと盤面の組が違えば汎用にする", () => {
+    const stage2 = { stageId: "stage-02", boardId: "practice-mxt56rv8" };
+    expect(resolveSceneryProfile("central-station", stage2)).toBe(ash);
+    for (const context of [
+      { ...stage2, stageId: "stage-01" },
+      { ...stage2, boardId: PRACTICE.boardId },
+    ]) {
+      expect(resolveSceneryProfile("central-station", context)).toBe(GENERIC_SCENERY_PROFILE);
+    }
+  });
+
   it("未知のIDは汎用の景観にする", () => {
     for (const id of ["X-ST-NONE", "toString", "アッシュベリー・コモン"]) {
       expect(resolveSceneryProfile(id), id).toBe(GENERIC_SCENERY_PROFILE);
