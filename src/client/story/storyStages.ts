@@ -40,7 +40,19 @@ export interface LoadedStoryStage {
   errors: StoryError[];
 }
 
-/** 台本の名前とIDを、登録した素材と各時点の練習盤面に照合する。 */
+/** 直前の場面より後に表示した盤面。trainIds は初期配置と出現予定の列車。 */
+interface ShownBoard {
+  boardId: string;
+  state: GameState;
+  trainIds: Set<string>;
+}
+
+/** 分岐の経路ごとに表示盤面が異なり、どれを指すか決まらない状態。 */
+const AMBIGUOUS = "ambiguous";
+
+type BoardContext = ShownBoard | null | typeof AMBIGUOUS;
+
+/** 台本の名前とIDを、登録した素材と各時点の練習盤面に照合する。条件分岐はすべての経路を辿る。 */
 function checkReferences(
   stage: StoryStage,
   commands: StoryCommand[],
@@ -48,12 +60,18 @@ function checkReferences(
   events: Record<string, PracticeSpawnEvent[]>,
 ): StoryError[] {
   const errors: StoryError[] = [];
-  /** 直前の場面より後に表示した盤面。trainIds は初期配置と出現予定の列車。 */
-  let shown: { state: GameState; trainIds: Set<string> } | null = null;
   const report = (line: number, reason: string) => errors.push({ file: stage.scriptFile, line, reason });
-  const checkCondition = (condition: StoryCondition) => {
+
+  /** 盤面操作の前提となる盤面がなければ理由を報告する。 */
+  const requireBoard = (line: number, shown: BoardContext): ShownBoard | null => {
+    if (shown === AMBIGUOUS) report(line, "分岐で表示する盤面が異なるため、先に @盤面表示 が必要です");
+    else if (!shown) report(line, "盤面表示より前に盤面操作があります");
+    else return shown;
+    return null;
+  };
+
+  const checkCondition = (condition: StoryCondition, shown: ShownBoard) => {
     const { line } = condition;
-    if (!shown) return report(line, "盤面表示より前に盤面操作があります");
     const { board } = shown.state;
     if (condition.type === "awaitCollect") {
       if (!Object.hasOwn(board.stations, condition.stationId)) report(line, `駅がありません：${condition.stationId}`);
@@ -64,39 +82,66 @@ function checkReferences(
       report(line, `マスがありません：${condition.blockId}`);
     }
   };
-  for (const command of commands) {
-    switch (command.type) {
-      case "scene":
-        shown = null;
-        if (!Object.hasOwn(stage.backgrounds, command.name)) report(command.line, `背景が登録されていません：${command.name}`);
-        break;
-      case "enter":
-      case "exit":
-        if (!Object.hasOwn(stage.portraits, command.name)) report(command.line, `立ち絵が登録されていません：${command.name}`);
-        break;
-      case "bgmPlay":
-        if (!Object.hasOwn(stage.bgm, command.track)) report(command.line, `音源が登録されていません：${command.track}`);
-        break;
-      case "boardShow": {
-        const state = Object.hasOwn(boards, command.boardId) ? boards[command.boardId]! : null;
-        shown = state && {
-          state,
-          trainIds: new Set([...Object.keys(state.trains), ...(events[command.boardId] ?? []).map((e) => e.train.id)]),
-        };
-        if (!state) report(command.line, `練習盤面がありません：${command.boardId}`);
-        break;
+
+  const checkConditions = (line: number, conditions: StoryCondition[], shown: BoardContext) => {
+    const board = requireBoard(line, shown);
+    if (board) conditions.forEach((condition) => checkCondition(condition, board));
+  };
+
+  /** 命令列を順に照合し、終わった時点の表示盤面を返す。 */
+  const walk = (list: StoryCommand[], start: BoardContext): BoardContext => {
+    let shown = start;
+    for (const command of list) {
+      switch (command.type) {
+        case "scene":
+          shown = null;
+          if (!Object.hasOwn(stage.backgrounds, command.name)) report(command.line, `背景が登録されていません：${command.name}`);
+          break;
+        case "enter":
+        case "exit":
+          if (!Object.hasOwn(stage.portraits, command.name)) report(command.line, `立ち絵が登録されていません：${command.name}`);
+          break;
+        case "bgmPlay":
+          if (!Object.hasOwn(stage.bgm, command.track)) report(command.line, `音源が登録されていません：${command.track}`);
+          break;
+        case "boardShow": {
+          const { boardId } = command;
+          const state = Object.hasOwn(boards, boardId) ? boards[boardId]! : null;
+          shown = state && {
+            boardId,
+            state,
+            trainIds: new Set([...Object.keys(state.trains), ...(events[boardId] ?? []).map((e) => e.train.id)]),
+          };
+          if (!state) report(command.line, `練習盤面がありません：${boardId}`);
+          break;
+        }
+        case "awaitReach":
+        case "awaitStop":
+        case "awaitCollect":
+        case "awaitGo":
+          checkConditions(command.line, [command], shown);
+          break;
+        case "awaitGroup":
+          checkConditions(command.line, command.conditions, shown);
+          break;
+        case "branch": {
+          /** 分岐の後に合流する経路の表示盤面。再試行で終わる経路は合流しない。 */
+          const ends: BoardContext[] = [];
+          for (const branch of command.branches) {
+            checkConditions(branch.line, branch.conditions, shown);
+            const end = walk(branch.commands, shown);
+            if (branch.commands.at(-1)?.type !== "retry") ends.push(end);
+          }
+          const idOf = (context: BoardContext) => (context === AMBIGUOUS ? AMBIGUOUS : (context?.boardId ?? null));
+          if (ends.length > 0) shown = ends.every((end) => idOf(end) === idOf(ends[0]!)) ? ends[0]! : AMBIGUOUS;
+          break;
+        }
       }
-      case "awaitReach":
-      case "awaitStop":
-      case "awaitCollect":
-      case "awaitGo":
-        checkCondition(command);
-        break;
-      case "awaitGroup":
-        command.conditions.forEach(checkCondition);
-        break;
     }
-  }
+    return shown;
+  };
+
+  walk(commands, null);
   return errors;
 }
 
