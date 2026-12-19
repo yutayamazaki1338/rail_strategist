@@ -1,5 +1,5 @@
 /**
- * ストーリーのステージ画面（docs/20、docs/24）。台本の進行、同じ練習盤面での会話と操作、条件分岐と再試行、BGM、設定、クリアをまとめる。
+ * ストーリーのステージ画面（docs/20、docs/24）。台本の進行、同じ練習盤面での会話と操作、条件分岐と再試行、チェックポイント、BGM、設定、クリアをまとめる。
  * BGMは再生せず、台本の現在の指示を onBgmChange で伝える（再生は App が決める）。
  * 進行と盤面の状態はこの画面が持つので、画面を離れると破棄され、次に開くと冒頭から始まる。
  */
@@ -13,9 +13,12 @@ import type { ResolveTurn, TurnControlOptions } from "../components/useBoardTurn
 import { StoryDialogue, type Portrait } from "./StoryDialogue";
 import { resolvePracticeTurn } from "./practiceTurn";
 import { collectStageImageUrls } from "./storyAssets";
+import { restoreCheckpoint, saveCheckpoint, type Checkpoints } from "./storyCheckpoint";
 import {
+  continueStory,
   nextLine,
   notifyStory,
+  restoreStory,
   retryOperation,
   startStory,
   type Choice,
@@ -138,12 +141,31 @@ function StoryPlayer({
   const boardState = useRef<GameState | null>(null);
   /** 条件分岐に入った時点の盤面。 */
   const retrySnapshot = useRef<GameState | null>(null);
-  /** 再試行で作り直す盤面の初期状態（その世代の盤面だけに使う）。 */
+  /** このプレイで保存したチェックポイント。画面を離れると破棄される。 */
+  const checkpoints = useRef<Checkpoints>([]);
+  /** 再試行・チェックポイント復帰で作り直す盤面の初期状態（その世代の盤面だけに使う）。 */
   const [restored, setRestored] = useState<{ generation: number; state: GameState } | null>(null);
   // 分岐に入った直後（操作できるようになる前）の盤面を保存する
   useEffect(() => {
     if (choice) retrySnapshot.current = structuredClone(boardState.current);
   }, [choice?.command, board?.generation]);
+
+  // チェックポイントの保存と復帰。盤面の効果は先に実行されるので、ここでは表示中の世代の確定状態を読める
+  useEffect(() => {
+    if (mode === "checkpoint") {
+      const state = boardState.current;
+      if (!state) return;
+      checkpoints.current = saveCheckpoint(checkpoints.current, progress, state);
+      // 効果が二度実行されても、次のチェックポイントを飛ばさない
+      setProgress((p) => (p === progress ? continueStory(p) : p));
+    } else if (mode === "restore") {
+      const { checkpoint, saved } = restoreCheckpoint(checkpoints.current, progress.checkpointId!);
+      checkpoints.current = saved;
+      const next = restoreStory(progress, checkpoint.progress);
+      setRestored({ generation: next.board!.generation, state: checkpoint.board });
+      setProgress(next);
+    }
+  }, [progress]);
 
   const retry = () => {
     const next = retryOperation(progress);
