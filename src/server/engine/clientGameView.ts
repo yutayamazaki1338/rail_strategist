@@ -136,6 +136,8 @@ export function buildClientGameView(
     request: state.requests[viewer],
     score: state.score,
     countdowns: state.countdowns,
+    // 公開するのは枚数だけで、山札の内容と順序は送らない
+    normalDrawsPerTurn: state.normalDrawsPerTurn,
     lastResolution,
   });
 }
