@@ -54,7 +54,11 @@ rail_strategist/
 │   │   │   ├── storyStages.ts     # ステージの登録（ID・表示名・台本・盤面）と、読み込み時の参照の検証
 │   │   │   ├── storyScript.ts     # 台本の解析
 │   │   │   ├── practiceBoard.ts   # 練習盤面の読み込み
-│   │   │   ├── storyProgress.ts   # 台本の進行
+│   │   │   ├── practiceTurn.ts    # 練習盤面のターン解決と出現イベントの適用
+│   │   │   ├── storyCheckpoint.ts # 台本の進行と盤面を一組で保存・復帰するチェックポイント
+│   │   │   ├── storyProgress.ts   # 台本の進行、操作条件と分岐の判定、再試行・チェックポイントの境界
+│   │   │   ├── storyCheckpoint.test.ts # チェックポイントの解析・保存・復帰の検証
+│   │   │   ├── storyStage2.test.ts # ステージ2の通し進行と失敗ルートの検証
 │   │   │   ├── StoryScreen.tsx    # ステージ画面
 │   │   │   └── StoryDialogue.tsx  # 台詞と立ち絵の表示
 │   │   ├── components/
