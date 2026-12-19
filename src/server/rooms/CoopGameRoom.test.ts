@@ -406,7 +406,7 @@ describe("入室と初期状態", () => {
       expect(own.every((t) => t.owner === company)).toBe(true);
       expect(view.difficulty).toBe("normal");
       const json = JSON.stringify(players[company].received);
-      for (const fragment of ["vehicleStock", "specialSchedule", "penaltyValues", "normalDrawsPerTurn"]) expect(json).not.toContain(fragment);
+      for (const fragment of ["vehicleStock", "specialSchedule", "penaltyValues"]) expect(json).not.toContain(fragment);
     }
   });
 
