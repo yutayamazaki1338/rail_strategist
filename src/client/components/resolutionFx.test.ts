@@ -13,10 +13,15 @@ import type { CompanyId, GameState } from "../../shared/types/game";
 import type { LocalTrain } from "../../shared/types/train";
 import {
   AFTER_PENALTY,
+  PENALTY_FX_MS,
+  RESOLUTION_DONE_EXTRA_MS,
   RESOLUTION_STEP_MS,
+  SPAWN_FX_MS,
   STEP_LABEL,
   buildClientResolutionFx,
   getClientStageView,
+  planClientFrames,
+  planSoloFrames,
 } from "./resolutionFx";
 
 const NOW = Date.UTC(2026, 0, 1, 0, 0, 0);
@@ -166,5 +171,114 @@ describe("既存のソロ用演出の定義", () => {
     expect(AFTER_PENALTY.has("collect")).toBe(false);
     expect(AFTER_PENALTY.has("done")).toBe(true);
     expect(RESOLUTION_STEP_MS).toBe(1000);
+  });
+});
+
+describe("個別演出の時系列", () => {
+  const stationA = "A-ST-FENTON";
+  const stationB = "A-ST-BEXLEY";
+
+  /** 実際の解決結果の公開イベントだけを差し替えて、時系列を作る。 */
+  function frames(events: Partial<ClientTurnResolution["events"]>) {
+    const prev = makeState();
+    const resolution = buildClientTurnResolution(prev, resolveSampleTurn(prev, undefined, NOW), "A");
+    resolution.events = { ...resolution.events, penaltyEvents: [], collections: [], spawns: [], handoversReceived: [], ...events };
+    const { base } = buildClientResolutionFx(resolution, null);
+    return { resolution, list: planClientFrames(base, resolution, buildClientGameView(prev, "A")) };
+  }
+  const spawn = (stationId: string, color: "green" | "blue", added: number, overflowed = 0) => ({
+    turn: 1,
+    company: "A" as const,
+    stationId,
+    color,
+    count: added + overflowed,
+    reason: "turn" as const,
+    added,
+    overflowed,
+  });
+  const blocked = (nodeId: string, trainId: string) => ({
+    turn: 1,
+    company: "A" as const,
+    kind: "blockedAhead" as const,
+    count: 1,
+    points: 1,
+    trainId,
+    nodeId,
+  });
+  const focuses = (list: ReturnType<typeof frames>["list"]) => list.flatMap((f) => (f.fx.focus ? [f.fx.focus] : []));
+  const total = (list: ReturnType<typeof frames>["list"]) => list.reduce((sum, f) => sum + f.duration, 0);
+
+  it("対象がなければ個別の待ち時間を設けず、4段階を順に1コマずつ見せる", () => {
+    const { list } = frames({});
+    expect(list.map((f) => f.fx.step)).toEqual(["move", "collect", "penalty", "spawn"]);
+    expect(focuses(list)).toEqual([]);
+    expect(total(list)).toBe(RESOLUTION_STEP_MS * 4 + RESOLUTION_DONE_EXTRA_MS);
+  });
+
+  it("減点は左から右へ、同じ箇所も1件ずつ約3秒。減点2件と発生3人は個別演出で12秒", () => {
+    const { list } = frames({
+      penaltyEvents: [blocked("A-BEX-B-MAIN", "right"), blocked("A-FEN-G-MAIN", "left")],
+      spawns: [spawn(stationB, "green", 1), spawn(stationA, "blue", 2)],
+    });
+    const shown = focuses(list);
+    expect(shown.map((f) => f.kind)).toEqual(["penalty", "penalty", "spawn", "spawn", "spawn"]);
+    expect(shown.slice(0, 2).map((f) => f.trainId)).toEqual(["left", "right"]);
+    expect(shown.slice(2).map((f) => f.stationId)).toEqual([stationA, stationA, stationB]);
+    expect(new Set(shown.map((f) => f.key)).size).toBe(shown.length);
+    const individual = list.filter((f) => f.fx.focus);
+    expect(total(individual) - RESOLUTION_DONE_EXTRA_MS).toBe(PENALTY_FX_MS * 2 + SPAWN_FX_MS * 3);
+    expect(PENALTY_FX_MS * 2 + SPAWN_FX_MS * 3).toBe(12000);
+
+    const same = frames({ penaltyEvents: [blocked("A-FEN-G-MAIN", "first"), blocked("A-FEN-G-MAIN", "second")] });
+    expect(focuses(same.list).map((f) => f.trainId)).toEqual(["first", "second"]);
+  });
+
+  it("待機人数は回収後の値から1人ずつ増え、定員超過は待機に足さず減点として続ける", () => {
+    const { list, resolution } = frames({
+      spawns: [spawn(stationA, "green", 1, 1), spawn(stationA, "blue", 1)],
+      penaltyEvents: [{ turn: 1, company: "A", kind: "overCapacity", count: 1, points: 1, stationId: stationA }],
+    });
+    const start = resolution.stages.afterCollect.board.stations[stationA]!.waiting;
+    const spawnFrames = list.filter((f) => f.fx.step === "spawn");
+    expect(spawnFrames.map((f) => f.fx.focus!.kind)).toEqual(["spawn", "penalty", "spawn"]);
+    expect(spawnFrames.map((f) => f.fx.waiting![stationA])).toEqual([
+      { ...start, green: start.green + 1 },
+      { ...start, green: start.green + 1 },
+      { ...start, green: start.green + 1, blue: start.blue + 1 },
+    ]);
+    expect(spawnFrames[1]!.penalties).toHaveLength(1);
+    expect(list.filter((f) => f.fx.step === "penalty").map((f) => f.fx.focus)).toEqual([undefined]);
+  });
+
+  it("場所を特定できない減点は個別演出にせず、減点の段階で音の対象にする", () => {
+    const { list } = frames({
+      penaltyEvents: [{ turn: 50, company: "A", kind: "freightNotArrived", count: 1, points: 1, trainId: "none" }],
+    });
+    expect(focuses(list)).toEqual([]);
+    expect(list.find((f) => f.fx.step === "penalty")!.penalties).toHaveLength(1);
+  });
+
+  it("黄色は移動の段階から、緑・青は回収の段階から確定値になる", () => {
+    const { list } = frames({ handoversReceived: [{ turn: 1, trainId: "t", receiver: "A", passengers: 2 }] });
+    expect(list.map((f) => f.fx.forecast!.yellow)).toEqual([2, 2, 2, 2]);
+  });
+
+  it("ソロの結果は自社の分だけを演出し、待機人数は確定状態に一致する", () => {
+    const prev = makeState();
+    const result = resolveSampleTurn(prev, undefined, NOW);
+    const base = {
+      collected: new Set<string>(),
+      blockedTrains: new Set<string>(),
+      blockedFacilities: new Set<string>(),
+      overflow: new Set<string>(),
+      beforeSpawn: {},
+    };
+    const list = planSoloFrames(base, result, prev, "A");
+    for (const f of list) {
+      const id = f.fx.focus?.stationId;
+      if (id) expect(result.state.board.stations[id]!.company).toBe("A");
+    }
+    const last = list.at(-1)!.fx.waiting ?? {};
+    for (const [id, waiting] of Object.entries(last)) expect(waiting, id).toEqual(result.state.board.stations[id]!.waiting);
   });
 });
