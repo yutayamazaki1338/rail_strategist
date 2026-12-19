@@ -12,6 +12,8 @@
  * - ストーリー（docs/20 5章・7章）：inputLocked で操作とターン進行、turnLocked でターン進行だけを止める。
  *   paused の間は解決演出のタイマーを止め、解除すると残り時間から続ける。受理した停止指示は onOrderAccepted、
  *   演出を終えて確定した結果は onResolved で通知する
+ * - individualFx を指定すると、減点と乗客発生を1件ずつ見せる可変時間の演出にする（docs/22 4章）。
+ *   省略時（ストーリー）は固定間隔の4段階のまま
  */
 
 import { useEffect, useRef, useState } from "react";
@@ -26,6 +28,7 @@ import { playPenaltyIfOwn, playPhaseChange } from "../audio/gameAudio";
 import { markOpponentReady, pressReady } from "../mocks/mockMatchmaking";
 import { getExitCycle, getTrainCycle, getTrainOrder } from "./boardOrders";
 import type { ResolutionFx, TurnLog } from "./resolutionFx";
+import { planSoloFrames } from "./resolutionFx";
 import type { BoardMode, ScreenPhase } from "./screenPhase";
 
 /** 「操作終了」の暗転時間と、解決演出の1ステップの時間（ms）。 */
@@ -67,7 +70,8 @@ export function useBoardTurn(
     paused = false,
     onOrderAccepted,
     onResolved,
-  }: { initialState: GameState; resolveTurn?: ResolveTurn } & TurnControlOptions,
+    individualFx = false,
+  }: { initialState: GameState; resolveTurn?: ResolveTurn; individualFx?: boolean } & TurnControlOptions,
 ) {
   const [state, setState] = useState<GameState>(() => structuredClone(initialState));
   /** 解決演出中に盤面へ表示する途中経過（なければ state を表示）。 */
@@ -187,26 +191,36 @@ export function useBoardTurn(
     setFx(null);
     setPendingMessages(result.messages);
     const after = (delay: number, run: () => void) => queue.current.push({ delay, run });
-    after(CLOSING_MS, () => {
-      setPhase("resolving");
-      playPhaseChange();
-      setDisplayOverride(result.stages.afterMove);
-      setFx({ ...base, step: "move" });
-    });
-    after(STEP_MS, () => {
-      setDisplayOverride(result.stages.afterCollect);
-      setFx({ ...base, step: "collect" });
-    });
-    after(STEP_MS, () => {
-      setFx({ ...base, step: "penalty" });
-      // 自社に実際に加算された減点があるときだけ、減点表示の段階で1回鳴らす
-      playPenaltyIfOwn(result.log.penaltyEvents, player);
-    });
-    after(STEP_MS, () => {
-      setDisplayOverride(result.state);
-      setFx({ ...base, step: "spawn" });
-    });
-    after(STEP_MS + 300, () => {
+    /** 段階に入るときの盤面と音の切り替え。 */
+    const enter = (step: ResolutionFx["step"]) => {
+      if (step === "move") {
+        setPhase("resolving");
+        playPhaseChange();
+        setDisplayOverride(result.stages.afterMove);
+      } else if (step === "collect") {
+        setDisplayOverride(result.stages.afterCollect);
+      } else if (step === "spawn") {
+        setDisplayOverride(result.state);
+      }
+    };
+    const fixed = (["move", "collect", "penalty", "spawn"] as const).map((step) => ({
+      fx: { ...base, step } as ResolutionFx,
+      duration: step === "spawn" ? STEP_MS + 300 : STEP_MS,
+      penalties: step === "penalty" ? result.log.penaltyEvents : [],
+    }));
+    const frames = individualFx ? planSoloFrames(base, result, before, player) : fixed;
+    // 各コマは、直前のコマの表示時間が過ぎてから始める
+    let wait = CLOSING_MS;
+    for (const frame of frames) {
+      after(wait, () => {
+        enter(frame.fx.step);
+        setFx(frame.fx);
+        // 自社に実際に加算された減点があるコマだけ鳴らす
+        playPenaltyIfOwn(frame.penalties, player);
+      });
+      wait = frame.duration;
+    }
+    after(wait, () => {
       const finished = result.state.turnState.timer.phase === "finished";
       // 協力プレイは次ターンの Ready 待ちへ（相手は準備済みとして扱う）。ソロプレイは従来どおり続けて操作できる
       setState(mode === "coop" && !finished ? markOpponentReady(result.state) : result.state);
