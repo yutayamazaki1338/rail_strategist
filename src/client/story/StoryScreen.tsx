@@ -1,5 +1,5 @@
 /**
- * ストーリーのステージ画面（docs/20、docs/24）。台本の進行、同じ練習盤面での会話と操作、BGM、設定、クリアをまとめる。
+ * ストーリーのステージ画面（docs/20、docs/24）。台本の進行、同じ練習盤面での会話と操作、条件分岐と再試行、BGM、設定、クリアをまとめる。
  * BGMは再生せず、台本の現在の指示を onBgmChange で伝える（再生は App が決める）。
  * 進行と盤面の状態はこの画面が持つので、画面を離れると破棄され、次に開くと冒頭から始まる。
  */
@@ -13,7 +13,16 @@ import type { ResolveTurn, TurnControlOptions } from "../components/useBoardTurn
 import { StoryDialogue, type Portrait } from "./StoryDialogue";
 import { resolvePracticeTurn } from "./practiceTurn";
 import { collectStageImageUrls } from "./storyAssets";
-import { nextLine, notifyStory, startStory, type Operation, type OperationItem, type StoryProgress } from "./storyProgress";
+import {
+  nextLine,
+  notifyStory,
+  retryOperation,
+  startStory,
+  type Choice,
+  type Operation,
+  type OperationItem,
+  type StoryProgress,
+} from "./storyProgress";
 import { loadStoryStage, type LoadedStoryStage, type StoryStage } from "./storyStages";
 import "../components/AudioSettingsDialog.css";
 import "./StoryScreen.css";
@@ -80,6 +89,34 @@ function describeObjective({ operator, items }: Operation, board: GameState): st
   return `${heading}：${rest.join(" ／ ")}`;
 }
 
+/** 分岐の判定条件の説明。達成を求める目標ではないので、出来事として書く。 */
+function describeOutcome({ condition, collected, done }: OperationItem, board: GameState): string {
+  const mark = done ? "（済）" : "";
+  switch (condition.type) {
+    case "awaitStop":
+      return `列車（${condition.trainId}）への停止指示${mark}`;
+    case "awaitGo":
+      return `列車（${condition.trainId}）への進行指示${mark}`;
+    case "awaitCollect": {
+      const name = board.board.stations[condition.stationId]?.name ?? condition.stationId;
+      return `「${name}」で乗客を回収（${collected}/${condition.count}人）`;
+    }
+    case "awaitReach": {
+      const node = board.board.nodes[condition.blockId];
+      const name = node?.kind === "block" ? (node.label ?? node.id) : condition.blockId;
+      return `列車（${condition.trainId}）が「${name}」に到達${mark}`;
+    }
+  }
+}
+
+/** 条件分岐中の説明。どの結果で先に進むかを並べる。 */
+function describeChoice({ candidates }: Choice, board: GameState): string {
+  const outcomes = candidates.map(({ operator, items }) =>
+    items.map((item) => describeOutcome(item, board)).join(operator === "AND" ? " かつ " : " または "),
+  );
+  return `次のいずれかの結果で先に進みます：${outcomes.join(" ／ ")}`;
+}
+
 /** 未達成の条件が指示だけなら、ターンを進めさせない（駅を通過して達成できなくならないようにする）。 */
 function onlyOrdersLeft({ items }: Operation): boolean {
   return items.every(({ done, condition }) => done || condition.type === "awaitStop" || condition.type === "awaitGo");
@@ -95,7 +132,25 @@ function StoryPlayer({
 }: StoryScreenProps & { loaded: LoadedStoryStage }) {
   const [progress, setProgress] = useState<StoryProgress>(() => startStory(loaded.commands));
   const gearRef = useRef<HTMLButtonElement>(null);
-  const { mode, bgm, board, line, operation } = progress;
+  const { mode, bgm, board, line, operation, choice } = progress;
+
+  /** BoardCanvas が書き出す、確定済みの盤面状態。 */
+  const boardState = useRef<GameState | null>(null);
+  /** 条件分岐に入った時点の盤面。 */
+  const retrySnapshot = useRef<GameState | null>(null);
+  /** 再試行で作り直す盤面の初期状態（その世代の盤面だけに使う）。 */
+  const [restored, setRestored] = useState<{ generation: number; state: GameState } | null>(null);
+  // 分岐に入った直後（操作できるようになる前）の盤面を保存する
+  useEffect(() => {
+    if (choice) retrySnapshot.current = structuredClone(boardState.current);
+  }, [choice?.command, board?.generation]);
+
+  const retry = () => {
+    const next = retryOperation(progress);
+    const state = retrySnapshot.current;
+    setRestored(state && next.board ? { generation: next.board.generation, state } : null);
+    setProgress(next);
+  };
 
   // このステージの台本で使う画像は開始時に読み込み、場面の切り替えで表示が遅れないようにする
   useEffect(() => {
@@ -123,7 +178,8 @@ function StoryPlayer({
   const eventCount = useRef(0);
   const onOrderAccepted = (trainId: string, control: TrainControl) => {
     const key = `order:${board?.generation}:${++eventCount.current}`;
-    setProgress((p) => notifyStory(p, { kind: "orderAccepted", key, trainId, motion: control.motion }));
+    const generation = board?.generation;
+    setProgress((p) => notifyStory(p, { kind: "orderAccepted", key, generation, trainId, motion: control.motion }));
   };
   const resolveTurn: ResolveTurn = async (draft) =>
     resolvePracticeTurn(draft, (board && loaded.events[board.boardId]) || []);
@@ -136,14 +192,23 @@ function StoryPlayer({
       Object.keys(before.trains).map((id) => [id, { from: blockOf(before, id), to: blockOf(after, id) }]),
     );
     const key = `turn:${board?.generation}:${before.turnState.turn}`;
-    setProgress((p) => notifyStory(p, { kind: "turnResolved", key, moves, collections: log.collections }));
+    const generation = board?.generation;
+    setProgress((p) => notifyStory(p, { kind: "turnResolved", key, generation, moves, collections: log.collections }));
   };
 
-  const initialState = board ? loaded.boards[board.boardId] : undefined;
+  const initialState = !board
+    ? undefined
+    : restored?.generation === board.generation
+      ? restored.state
+      : loaded.boards[board.boardId];
   const portrait = (name: string | null): Portrait | null => {
     const url = name ? stage.portraits[name] : undefined;
     return name && url ? { name, url } : null;
   };
+
+  const operations = choice ? choice.candidates : operation ? [operation] : [];
+  const objective = (state: GameState) =>
+    choice ? describeChoice(choice, state) : operation ? describeObjective(operation, state) : undefined;
 
   return (
     <div className={`st-screen${initialState ? " st-screen--board" : ""}${mode === "dialogue" ? " is-dialogue" : ""}`}>
@@ -154,13 +219,14 @@ function StoryPlayer({
           resolveTurn={resolveTurn}
           story={{
             inputLocked: mode !== "operation",
-            turnLocked: !!operation && onlyOrdersLeft(operation),
+            turnLocked: operations.length > 0 && operations.every(onlyOrdersLeft),
             paused,
-            objective: operation ? describeObjective(operation, initialState) : undefined,
+            objective: objective(initialState),
             onOrderAccepted,
             onResolved,
             // 駅の景観を選ぶための描画専用の文脈
             sceneryContext: { stageId: stage.id, boardId: board!.boardId },
+            stateRef: boardState,
           }}
         />
       ) : (
@@ -179,6 +245,21 @@ function StoryPlayer({
           disabled={paused}
           onNext={() => setProgress(nextLine)}
         />
+      )}
+
+      {mode === "retry" && (
+        <div className="st-clear" role="dialog" aria-label="操作のやり直し">
+          <div className="st-clear__card">
+            <h1>もう一度挑戦できます</h1>
+            <p>{stage.title}</p>
+            <button type="button" className="st-clear__button" autoFocus disabled={paused} onClick={retry}>
+              操作をやり直す
+            </button>
+            <button type="button" className="st-clear__button" disabled={paused} onClick={onExit}>
+              タイトルに戻る
+            </button>
+          </div>
+        </div>
       )}
 
       {mode === "cleared" ? (
