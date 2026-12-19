@@ -30,10 +30,11 @@ RAIL STRATEGIST は、A社とB社の運行指令を分担するブラウザ向�
 | [15 協力プレイのクライアント・サーバー結合設計](15_coop_client_integration_design.md) | 通信ラッパー、担当会社別の盤面・操作、同期状態と下書き、自社の操作締切、演出後の自動開始、解決演出、画面統合、ブラウザ検証（実装済み。旧仕様では2つのブラウザでの検証を実施。50ターン・自動開始の新仕様のブラウザ確認は未実施） |
 | [16 ゲーム初期設定・初期配置管理設計](16_game_initial_setup_design.md) | 車両総数42、暫定初期配置（各社3人の初期黄色を含む）、単一プリセット、設定の検証・反映、工程と工数（実装前） |
 | [17 運行開始・入出庫・特別列車の設計](17_train_dispatch_design.md) | 各社18編成の初期格納、上下線への出庫、入庫制限、特別列車の発車日程と実装工程 |
-| [20 ストーリーモード基盤・ステージ1](20_tutorial_story_mode_requirements.md) | 台本と練習盤面の読み込み、会話と操作の切り替え、BGM、中央配置、練習盤面の景観 |
+| [20 ストーリーモード基盤・ステージ1](20_tutorial_story_mode_requirements.md) | 台本と練習盤面の読み込み、会話と操作の切り替え、BGM、中央配置、練習盤面の景観。4.1節はゲームと台本エディターのAND/OR条件グループ共通文法（Issue #31 追加仕様） |
 | [21 運行盤面の2Dグラフィック・駅別景観](21_board_graphics_requirements.md) | Issue #27 の表示要件、10駅の景観、描画設計、受け入れ検証（工程表は [issue-27-implementation-plan.md](issue-27-implementation-plan.md)） |
 | [22 タイトル・ゲームメニューの世界観統一と背景映像](22_menu_redesign_requirements.md) | Issue #30 のメニューの意匠、背景動画の再生・停止・障害時の扱い、受入検証、9章の風刺演出とタイトルBGMの追加改修（工程表は、初回が [issue-30-implementation-plan.md](issue-30-implementation-plan.md)、追加改修が [issue-30-satire-implementation-plan.md](issue-30-satire-implementation-plan.md)） |
-| [23 ストーリーモードの共通素材管理](23_story_asset_management_requirements.md) | Issue #31 の共通素材の配置・名前解決・ステージ登録・Dockerビルド・ファイル単位の移行工程（実装前） |
+| [23 ストーリーモードの共通素材管理](23_story_asset_management_requirements.md) | Issue #31 の共通素材の配置・名前解決・ステージ登録・Dockerビルド・ファイル単位の移行工程 |
+| [24 ストーリーモード・ステージ2「初めての客」](24_story_stage_02_requirements.md) | Issue #31 のステージ2実装要件、初期待機客・ターン指定列車出現、乗客回収・進行指示、AND/OR条件グループ、台本エディターとの連携、ファイル単位の実装工程（実装前） |
 
 ## 運用
 
@@ -46,7 +47,7 @@ RAIL STRATEGIST は、A社とB社の運行指令を分担するブラウザ向�
 - 運行盤面の見た目（線路・駅・列車・景観）を変える場合は、21 の要件と 06 の 6.3節、`issue-27-implementation-plan.md` を確認します。景観の定義は `src/client/components/boardSceneryProfiles.json` です。
 - 画面を実装する場合は、09 で画面の流れと遷移を確認し、運行画面の表示と操作は 08 を確認します。
 - タイトル・メニューの見た目や背景動画を変える場合は、09 の 3章と 22 の要件、`issue-30-implementation-plan.md`（追加改修は `issue-30-satire-implementation-plan.md`）を確認します。風刺の文面は `src/client/components/menuSatireContent.ts` です。運行盤面の見た目は対象外で、21 を参照します。
-- ストーリーモードのステージや共通素材を追加する場合は、20 の台本・練習盤面・画面の仕様と、23 の共通素材管理要件・移行工程を確認します。
+- ストーリーモードのステージや共通素材を追加する場合は、20 の台本・練習盤面・画面の仕様、23 の共通素材管理要件、24 のステージ2および追加操作条件・練習盤面イベントの仕様を確認します。
 - 今回のマッチングを実装する場合は、13 の機能仕様と完了条件を確認します。
 - サーバのターン処理を実装する場合は、01 の FR-13〜FR-15 でフェーズと解決順を確認し、05 と 07 で各処理の条件を確認します。ファイル配置は 03 を参照します。
 - 協力プレイのサーバー側同期基盤は 13 の入室仕様、14 の同期設計、03 の実装履歴を確認します。
