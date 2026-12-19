@@ -13,8 +13,6 @@ docs/*
 !docs/assets
 docs/assets/*
 !docs/assets/story
-docs/assets/story/*
-!docs/assets/story/stage-01
 README.md
 LICENSE
 test.txt

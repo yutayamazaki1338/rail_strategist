@@ -11,7 +11,7 @@
  *   アンマウント時もタイマーを解除し、届いていない解決結果は捨てる
  * - ストーリー（docs/20 5章・7章）：inputLocked で操作とターン進行、turnLocked でターン進行だけを止める。
  *   paused の間は解決演出のタイマーを止め、解除すると残り時間から続ける。受理した停止指示は onOrderAccepted、
- *   演出を終えて確定した結果は onResolved で通知する
+ *   演出を終えて確定した結果と解決ログは onResolved で通知する
  */
 
 import { useEffect, useRef, useState } from "react";
@@ -49,7 +49,7 @@ export interface TurnControlOptions {
   /** 列車の指示を受理した。 */
   onOrderAccepted?: (trainId: TrainId, control: TrainControl) => void;
   /** 解決演出が終わり、ターンの結果を確定した。 */
-  onResolved?: (before: GameState, after: GameState) => void;
+  onResolved?: (before: GameState, after: GameState, log: TurnResolvedMessage["log"]) => void;
 }
 
 function initialPhaseFor(mode: BoardMode): ScreenPhase {
@@ -214,7 +214,7 @@ export function useBoardTurn(
       setFx({ ...base, step: "done" });
       setLog({ turn: before.turnState.turn, messages: result.messages });
       setPhase(finished ? "finished" : mode === "coop" ? "ready" : "operation");
-      onResolvedRef.current?.(before, result.state);
+      onResolvedRef.current?.(before, result.state, result.log);
     });
     runQueue();
   };

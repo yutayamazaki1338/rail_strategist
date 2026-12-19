@@ -5,6 +5,9 @@
 ```text
 rail_strategist/
 ├── docs/                          # 要件・設計ドキュメント
+│   └── assets/story/              # ストーリーモードの素材（ビルドで取り込む。docs/23）
+│       ├── shared/                # 全ステージ共通の素材（backgrounds/・portraits/ はPNG、bgm/ はMP3）
+│       └── stage-NN/              # ステージ固有の台本（.txt）と練習盤面（.boards.json）
 ├── public/
 │   ├── favicon.svg                # タブのアイコン（ビルド時に dist/ の直下へコピーされる）
 │   ├── audio/table-a-minor.mp3    # タイトル系画面のBGM（旧曲 evening-commute.mp3 も残す。docs/18）
@@ -46,6 +49,14 @@ rail_strategist/
 │   │   │   ├── mockMatchmaking.ts        # 協力プレイのマッチング（模擬）と Ready の状態遷移
 │   │   │   ├── mockMatchmaking.test.ts
 │   │   │   └── fullBoardPreviewState.ts  # 全盤面に描画確認用の仮の列車・乗客・格納を載せたゲーム状態（正式な初期配置ではない）
+│   │   ├── story/                 # ストーリーモード（docs/20、docs/23）
+│   │   │   ├── storyAssets.ts     # 共通素材の登録・名前解決・重複検知と、台本で使う画像の抽出
+│   │   │   ├── storyStages.ts     # ステージの登録（ID・表示名・台本・盤面）と、読み込み時の参照の検証
+│   │   │   ├── storyScript.ts     # 台本の解析
+│   │   │   ├── practiceBoard.ts   # 練習盤面の読み込み
+│   │   │   ├── storyProgress.ts   # 台本の進行
+│   │   │   ├── StoryScreen.tsx    # ステージ画面
+│   │   │   └── StoryDialogue.tsx  # 台詞と立ち絵の表示
 │   │   ├── components/
 │   │   │   ├── TitleMenu.tsx      # タイトルメニュー（開発時のみ盤面デザインのプレビューへの項目を表示）
 │   │   │   ├── SoloModeMenu.tsx   # ソロのモード選択と、ストーリーのステージ選択
