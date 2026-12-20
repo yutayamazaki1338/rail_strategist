@@ -44,6 +44,7 @@ export function TopBar({
   remainingMs,
   onOpenSettings,
   forecast,
+  blankForecast = false,
 }: {
   view: BoardViewState;
   company: CompanyId;
@@ -53,8 +54,10 @@ export function TopBar({
   remainingMs?: number | null;
   /** 音量設定を開く。押したボタンを渡す（閉じたときにフォーカスを戻す）。省略するとボタンを出さない。 */
   onOpenSettings?: (trigger: HTMLElement) => void;
-  /** 乗客の発生予定。省略すると欄を出さない（ストーリー）。 */
+  /** 乗客の発生予定。省略すると欄を出さない。 */
   forecast?: PassengerForecast | null;
+  /** 予定の欄は出すが、人数を空欄にする（ストーリー。docs/25）。 */
+  blankForecast?: boolean;
 }) {
   const turn = view.turnState.turn;
   const countdown = (kind: "royal" | "freight") => {
@@ -70,11 +73,15 @@ export function TopBar({
         </span>
       </div>
       <div className="bc-forecast" aria-label="乗客の発生予定">
-        {forecast &&
+        {(forecast || blankForecast) &&
           FORECAST_ITEMS.map(({ key, label, title }) => (
-            <div key={key} className={`bc-forecast__item bc-forecast__item--${key}`} title={title}>
+            <div
+              key={key}
+              className={`bc-forecast__item bc-forecast__item--${key}`}
+              title={blankForecast && key === "normal" ? "乗客の発生はシナリオの設定に従います" : title}
+            >
               <span className="bc-forecast__label">{label}</span>
-              <span className="bc-forecast__count">{forecast[key] ?? "—"}</span>
+              <span className="bc-forecast__count">{blankForecast ? "" : (forecast![key] ?? "—")}</span>
             </div>
           ))}
       </div>

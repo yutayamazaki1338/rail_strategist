@@ -86,28 +86,28 @@ export function FxMarker({ focus, boardWidth }: { focus: FxFocus; boardWidth: nu
  * 解決演出の間、対象が見えるように盤面だけを横スクロールし、終わったら演出前の位置へ戻す。
  * 戻す処理は、呼び出し元の effect（次ターンの開始通知）より先に動く。
  */
-function useFxScroll(enabled: boolean, resolving: boolean, focus: FxFocus | null | undefined) {
+function useFxScroll(resolving: boolean, focus: FxFocus | null | undefined) {
   const stage = useRef<HTMLElement>(null);
   const saved = useRef<number | null>(null);
 
   useLayoutEffect(() => {
     const el = stage.current;
-    if (!el || !enabled) return;
+    if (!el) return;
     if (resolving) saved.current ??= el.scrollLeft;
     else if (saved.current !== null) {
       el.scrollLeft = saved.current;
       saved.current = null;
     }
-  }, [enabled, resolving]);
+  }, [resolving]);
 
   useEffect(() => {
     const el = stage.current;
-    if (!el || !enabled || !resolving || !focus) return;
+    if (!el || !resolving || !focus) return;
     const x = BOARD_BORDER + focus.x;
     if (x >= el.scrollLeft + SCROLL_MARGIN && x <= el.scrollLeft + el.clientWidth - SCROLL_MARGIN) return;
     const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     el.scrollTo({ left: x - el.clientWidth / 2, behavior: reduced ? "auto" : "smooth" });
-  }, [enabled, resolving, focus?.key]);
+  }, [resolving, focus?.key]);
 
   return stage;
 }
@@ -157,8 +157,8 @@ interface BoardScreenProps {
   onExit?: () => void;
   /** 音量設定を開く（上部バーの「設定」ボタン）。押したボタンを渡す。 */
   onOpenSettings?: (trigger: HTMLElement) => void;
-  /** 発生予定の表示と、1件ずつの解決演出を使う（ストーリーでは使わない）。 */
-  detailed: boolean;
+  /** 発生予定の枠を人数欄を空欄にして表示する（ストーリー）。 */
+  blankForecast?: boolean;
 }
 
 function BoardScreen({
@@ -184,7 +184,7 @@ function BoardScreen({
   onReset,
   onExit,
   onOpenSettings,
-  detailed,
+  blankForecast = false,
 }: BoardScreenProps) {
   const [hoveredTrainId, setHoveredTrainId] = useState<TrainId | null>(null);
 
@@ -226,7 +226,7 @@ function BoardScreen({
     phase === "resolving" ? (fx?.forecast ?? lastLive.current) : phase === "finished" ? (fx?.forecast ?? live) : lastLive.current;
 
   const resolving = phase === "closing" || phase === "resolving";
-  const stageRef = useFxScroll(detailed, resolving, fx?.focus);
+  const stageRef = useFxScroll(resolving, fx?.focus);
 
   return (
     <div className="bc-app">
@@ -237,7 +237,8 @@ function BoardScreen({
         modeLabel={modeLabel}
         remainingMs={remainingMs}
         onOpenSettings={onOpenSettings}
-        forecast={detailed ? forecast : null}
+        forecast={forecast}
+        blankForecast={blankForecast}
       />
       <StepBar fx={fx} messages={pendingMessages} />
 
@@ -260,7 +261,7 @@ function BoardScreen({
 
               <BoardScenery board={board} layout={layout} context={sceneryContext} />
               {/* 個別演出のあとは強調を残さない（消えた「新しい客」の動きを繰り返さない） */}
-              <BoardStations board={board} layout={layout} fx={detailed && fx?.step === "done" ? null : fx} />
+              <BoardStations board={board} layout={layout} fx={fx?.step === "done" ? null : fx} />
               <BoardRails board={board} layout={layout} />
               <g className="bc-layer-blocks">
                 {Object.values(board.nodes).map((node) => {
@@ -420,17 +421,33 @@ export function BoardCanvas({
   /** 音量設定を開く。押したボタンを渡す。 */
   onOpenSettings?: (trigger: HTMLElement) => void;
 }) {
-  const { sceneryContext, stateRef, ...turnControl } = story ?? {};
+  const { sceneryContext, stateRef, onResolved, ...turnControl } = story ?? {};
+  /** 解決演出が終わり、ストーリー側へまだ渡していない結果。 */
+  const [resolved, setResolved] = useState<Parameters<NonNullable<TurnControlOptions["onResolved"]>> | null>(null);
   const { state, display, phase, busy, locked, fx, pendingMessages, log, commitError, cycleTrain, cycleExit, next, ready, reset } = useBoardTurn(
     mode,
     PLAYER,
-    { initialState, resolveTurn, ...turnControl, individualFx: !story },
+    {
+      initialState,
+      resolveTurn,
+      ...turnControl,
+      // 結果を渡し終えるまで、次の操作を受け付けない
+      inputLocked: turnControl.inputLocked || !!resolved,
+      onResolved: onResolved && ((...result) => setResolved(result)),
+      individualFx: true,
+    },
   );
   const view = useMemo(() => fromGameState(display, PLAYER), [display]);
   // 子の効果は親より先に実行されるので、ストーリー側の効果ではこの描画の状態を読める
   useEffect(() => {
     if (stateRef) stateRef.current = state;
   }, [stateRef, state]);
+  // 盤面側のスクロール復帰（子のレイアウト効果）と上の状態の書き出しの後に、一度だけ渡す
+  useEffect(() => {
+    if (!resolved) return;
+    setResolved(null);
+    onResolved?.(...resolved);
+  }, [resolved]);
 
   const primary: PrimaryAction =
     phase === "ready"
@@ -464,7 +481,7 @@ export function BoardCanvas({
       onReset={story ? undefined : reset}
       onExit={onExit}
       onOpenSettings={onOpenSettings}
-      detailed={!story}
+      blankForecast={!!story}
     />
   );
 }
@@ -611,7 +628,6 @@ export function CoopBoardCanvas({
       helpNote="第1ターンは両社の Ready で始まります。第2ターン以降は、自社の演出が終わると自動で操作が始まり、自社だけ60秒の持ち時間が進みます（相手の開始は待ちません）。操作は「操作を確定する」を押すまで送信されません。確定しないまま自社の締切になると、前のターンの指示が引き継がれます。"
       onExit={onExit ? exit : undefined}
       onOpenSettings={onOpenSettings}
-      detailed
     />
   );
 }

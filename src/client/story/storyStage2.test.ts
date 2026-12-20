@@ -3,6 +3,7 @@
 import { describe, expect, it } from "vitest";
 import type { GameState } from "../../shared/types/game";
 import { getTrainBlock } from "../../shared/types/train";
+import { planSoloFrames } from "../components/resolutionFx";
 import { getBlockMoves, resolvePracticeTurn } from "./practiceTurn";
 import { passCheckpoint, type Checkpoints } from "./storyCheckpoint";
 import { checkpointIdOf, nextLine, notifyStory, startStory, type StoryProgress } from "./storyProgress";
@@ -28,6 +29,8 @@ function createPlay() {
   let key = 0;
   const lines: string[] = [];
   const restored: string[] = [];
+  /** ターンごとの個別演出（通常モードと同じ計画）。 */
+  const frames: ReturnType<typeof planSoloFrames>[] = [];
 
   /** 盤面の用意とチェックポイントの保存・復帰を済ませる。 */
   const sync = () => {
@@ -56,6 +59,7 @@ function createPlay() {
     },
     lines,
     restored,
+    frames,
     /** 操作区間かクリアまで台詞を読む。 */
     read() {
       sync();
@@ -74,7 +78,13 @@ function createPlay() {
     },
     turn() {
       const before = board!;
-      const { state, log } = resolvePracticeTurn(before, loaded.events[BOARD]!);
+      const result = resolvePracticeTurn(before, loaded.events[BOARD]!);
+      const { state, log } = result;
+      // 演出の計画は、解決前の状態と解決結果を書き換えない
+      const untouched = structuredClone({ before, result });
+      const base = { collected: new Set<string>(), blockedTrains: new Set<string>(), blockedFacilities: new Set<string>(), overflow: new Set<string>(), beforeSpawn: {} };
+      frames.push(planSoloFrames(base, result, before, "A"));
+      expect({ before, result }).toEqual(untouched);
       board = state;
       const moves = getBlockMoves(before, state);
       progress = notifyStory(progress, { kind: "turnResolved", key: `t${++key}`, generation, moves, collections: log.collections });
@@ -155,6 +165,16 @@ describe("ステージ2の通し進行", () => {
     expect(waiting(play.board).green).toBe(0);
     play.order("train-b", "go").order("train-c", "stop").turn().read();
     expect(play.progress.mode).toBe("cleared");
+  });
+
+  it("通常モードと同じ段階の順で演出し、列車の出現は乗客の発生に数えない", () => {
+    const play = createPlay().read().turn();
+    expect(play.board.trains["train-c"]).toBeDefined();
+    play.order("train-b", "stop").turn().read();
+    for (const turn of play.frames) {
+      expect(turn.map((f) => f.fx.step)).toEqual(["move", "collect", "penalty", "spawn"]);
+      expect(turn.filter((f) => f.fx.focus)).toEqual([]);
+    }
   });
 
   // docs/24 4.5節：台本が指定していない経路。救済の分岐はないので、行き詰まることを記録する
