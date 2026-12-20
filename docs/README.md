@@ -37,7 +37,7 @@ RAIL STRATEGIST は、A社とB社の運行指令を分担するブラウザ向�
 | [23 ストーリーモードの共通素材管理](23_story_asset_management_requirements.md) | Issue #31 の共通素材の配置・名前解決・ステージ登録・Dockerビルド・ファイル単位の移行工程 |
 | [24 ストーリーモード・ステージ2「初めての客」](24_story_stage_02_requirements.md) | Issue #31 のステージ2実装要件、初期待機客・ターン指定列車出現、乗客回収・進行指示、AND/OR・IF/ELSEIF・再試行・名前付きチェックポイント、台本エディターとの連携、ファイル単位の実装工程 |
 | [25 ストーリーモードの乗客発生予告・ターン解決演出の共通化](25_story_board_presentation_requirements.md) | Issue #37。通常モードの予告枠（ストーリーでは人数欄は空欄で可）・個別演出を共通化。エディター出力、ゲームルール、台本進行は維持（[実装工程表](25_story_board_presentation_implementation_plan.md)） |
-| [26 ストーリーモードの電話登場演出](26_story_phone_presentation_requirements.md) | Issue #38。電話登場の台本文法、共通背景枠、台本エディターとゲーム本体の対応、登場状態の復元と受け入れ条件（実装前） |
+| [26 ストーリーモードの電話登場演出](26_story_phone_presentation_requirements.md) | Issue #38。電話登場の台本文法、共通背景枠、台本エディターとゲーム本体の対応、登場状態の復元と受け入れ条件（実装前・[実装工程表](26_story_phone_presentation_implementation_plan.md)） |
 
 ## 運用
 
