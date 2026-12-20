@@ -36,7 +36,7 @@ RAIL STRATEGIST は、A社とB社の運行指令を分担するブラウザ向�
 | [22 タイトル・ゲームメニューの世界観統一と背景映像](22_menu_redesign_requirements.md) | Issue #30 のメニューの意匠、背景動画の再生・停止・障害時の扱い、受入検証、9章の風刺演出とタイトルBGMの追加改修（工程表は、初回が [issue-30-implementation-plan.md](issue-30-implementation-plan.md)、追加改修が [issue-30-satire-implementation-plan.md](issue-30-satire-implementation-plan.md)） |
 | [23 ストーリーモードの共通素材管理](23_story_asset_management_requirements.md) | Issue #31 の共通素材の配置・名前解決・ステージ登録・Dockerビルド・ファイル単位の移行工程 |
 | [24 ストーリーモード・ステージ2「初めての客」](24_story_stage_02_requirements.md) | Issue #31 のステージ2実装要件、初期待機客・ターン指定列車出現、乗客回収・進行指示、AND/OR・IF/ELSEIF・再試行・名前付きチェックポイント、台本エディターとの連携、ファイル単位の実装工程 |
-| [25 ストーリーモードの乗客発生予告・ターン解決演出の共通化](25_story_board_presentation_requirements.md) | Issue #37。通常モードの表示・個別演出をストーリーに適用する追加要件。エディター出力、ゲームルール、台本進行は維持 |
+| [25 ストーリーモードの乗客発生予告・ターン解決演出の共通化](25_story_board_presentation_requirements.md) | Issue #37。通常モードの予告枠（ストーリーでは人数欄は空欄で可）・個別演出を共通化。エディター出力、ゲームルール、台本進行は維持（[実装工程表](25_story_board_presentation_implementation_plan.md)） |
 
 ## 運用
 
