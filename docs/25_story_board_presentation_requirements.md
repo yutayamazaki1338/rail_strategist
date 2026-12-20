@@ -1,6 +1,6 @@
 # 25. ストーリーモードの乗客発生予告・ターン解決演出 共通化要件
 
-状態: 要件定義（実装前）。対象: [Issue #37](https://github.com/yutayamazaki1338/rail_strategist/issues/37) / `dev-issue-31-story-mode-expansion`。確認基準: `d4f4c0f`。
+状態: 実装済み（検証結果は9章）。対象: [Issue #37](https://github.com/yutayamazaki1338/rail_strategist/issues/37) / `dev-issue-31-story-mode-expansion`。確認基準: `d4f4c0f`。
 
 ## 1. 目的
 
@@ -101,3 +101,18 @@
 - [20 ストーリーモード共通仕様](20_tutorial_story_mode_requirements.md)、[22 運行盤面の表示改善](22_board_ui_and_turn_animation_requirements.md)、[24 ステージ2要件](24_story_stage_02_requirements.md)。
 
 ファイル単位の実装工程は [25_story_board_presentation_implementation_plan.md](25_story_board_presentation_implementation_plan.md) を参照する。人数欄の数値化やエディター出力への追加互換対応は、この工程に含めない。
+
+## 9. 検証結果（2026-12-20、Windows 11・Chrome）
+
+自動：型チェック、全691テスト、本番ビルドは成功。
+
+| ID | 結果 | 確認した内容と未確認 |
+| --- | --- | --- |
+| AC-01 | 確認済み | 台本・盤面JSONを変えずにステージ1・2を開始し、予告枠が表示された |
+| AC-02 | 確認済み | 4つの枠とラベルが表示され、人数欄は空欄（ブラウザと静的描画のテスト） |
+| AC-03 | 確認済み | 会話・操作・解決・次ターンで枠を維持。通常ソロ・協力プレイは人数を表示した |
+| AC-04 | 一部未確認 | 通常ソロ・協力プレイで乗客の個別表示を確認。減点の時間・定員超過・順序は自動テストのみ。ストーリーでは該当するイベントが起きず未確認 |
+| AC-05 | 一部未確認 | 演出中の操作ロック、通常ソロの横スクロールと復帰を確認。ストーリーの盤面は横スクロールが必要な幅にならず未確認 |
+| AC-06 | 確認済み | 会話は演出（約5秒）の後に表示され、台本は一度だけ進んだ |
+| AC-07 | 確認済み | ステージ1・2のクリア、`cp-01` / `cp-02` への復帰と再挑戦、ステージ1で設定を開いている間の停止と再開。`Esc` キーは未確認 |
+| AC-08 | 一部未確認 | 型チェック・テスト・ビルドは成功。通常ソロ・2人の協力プレイ・Bot相手を1ターンずつ確認。長いターン進行、Docker は未確認。`git diff --check` は CRLF のファイルの追加行と、工程表の既存の1行を行末の空白として報告する |
