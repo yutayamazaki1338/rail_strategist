@@ -19,7 +19,7 @@ import { BoardRails } from "./BoardRails";
 import { RouteArrows } from "./BoardRouteArrows";
 import { BoardScenery } from "./BoardScenery";
 import { BoardStations } from "./BoardStations";
-import { FxMarker } from "./BoardCanvas";
+import { BoardCanvas, FxMarker } from "./BoardCanvas";
 import { TopBar } from "./BoardTopBar";
 import { fromGameState } from "./boardView";
 import { TrainToken } from "./BoardTrains";
@@ -262,8 +262,28 @@ describe("発生予定のヘッダー", () => {
     expect(html).not.toContain("bc-deck");
   });
 
-  it("予定を渡さない画面（ストーリー）では欄を空にする", () => {
+  const counts = (html: string) => [...html.matchAll(/class="bc-forecast__count">([^<]*)</g)].map((m) => m[1]);
+  const labels = (html: string) => [...html.matchAll(/class="bc-forecast__label">([^<]*)</g)].map((m) => m[1]);
+
+  it("予定を渡さず、空欄の指定もなければ欄を出さない", () => {
     expect(withClass(render(null), "bc-forecast__item")).toBe(0);
+  });
+
+  it("空欄の指定では同じ4項目を出し、人数もゲームの山札の説明も出さない", () => {
+    const html = renderToStaticMarkup(
+      <TopBar view={view} company="A" phase="operation" modeLabel="ストーリー" forecast={{ normal: 2, green: 1, blue: 1, yellow: 1 }} blankForecast />,
+    );
+    expect(labels(html)).toEqual(labels(render({ normal: 2, green: 0, blue: 0, yellow: null })));
+    expect(labels(html)).toHaveLength(4);
+    expect(counts(html)).toEqual(["", "", "", ""]);
+    expect(html).toContain("シナリオの設定に従います");
+    expect(html).not.toContain("通常の山札");
+  });
+
+  it("ストーリーの盤面の入口は空欄の4枠を、通常の盤面は人数を表示する", () => {
+    const practice = parsePracticeBoards(boardsSource, "boards.json").boards["practice-mxsih5gk"]!;
+    expect(counts(renderToStaticMarkup(<BoardCanvas initialState={practice} story={{}} />))).toEqual(["", "", "", ""]);
+    expect(counts(renderToStaticMarkup(<BoardCanvas initialState={practice} />))).toEqual(["2", "0", "0", "—"]);
   });
 });
 
